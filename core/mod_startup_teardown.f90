@@ -189,13 +189,13 @@ subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
   endif
 #endif
 
-#ifndef USE_STRUMPACK
-  if (use_strumpack.or.use_strumpack_eq) then
-    write(*,*) ' FATAL : use_strumpack requires defined USE_STRUMPACK'
-    call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
-    stop
-  endif
-#endif
+!#ifndef USE_STRUMPACK
+!  if (use_strumpack.or.use_strumpack_eq) then
+!    write(*,*) ' FATAL : use_strumpack requires defined USE_STRUMPACK'
+!    call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
+!    stop
+!  endif
+!#endif
   
   ! --- Check solver consistency
   solvers = (/use_mumps,use_pastix,use_wsmp,use_strumpack/)

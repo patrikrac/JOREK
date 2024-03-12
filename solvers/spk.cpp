@@ -6,7 +6,7 @@
 #ifdef USE_STRUMPACK
 #include <iostream>
 #include <string>
-#include "hdf5.h"
+//#include "hdf5.h"
 #include <math.h>
 
 #include "StrumpackSparseSolverMPIDist.hpp"

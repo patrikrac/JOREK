@@ -58,7 +58,7 @@ module mod_sparse
     verbose = solver%verbose.and.(my_id.eq.0)
 #ifdef SAVEMATRIX
     write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
-    call save_mat_h5_ext(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+    call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
                            a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
                            ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
                            block_size=a_mat%block_size)
@@ -140,7 +140,7 @@ module mod_sparse
 #ifdef SAVEMATRIX
       if (.not.solver%solve_only) then
         write(fname,'(A3,I2.2,A3)') "pc_",my_id,".h5"
-        call save_mat_h5_ext(fname, a_mat%ng, solver%pc%mat%ng,solver%pc%mat%nnz, &
+        call save_mat_h5(fname, a_mat%ng, solver%pc%mat%ng,solver%pc%mat%nnz, &
                                        solver%pc%mat%irn, solver%pc%mat%jcn,solver%pc%mat%val, &
                                        l2g=solver%pc%row_index,rhs=solver%pc%rhs%val, block_size=solver%pc%mat%block_size)
       endif
