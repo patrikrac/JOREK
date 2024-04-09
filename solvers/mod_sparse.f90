@@ -28,7 +28,8 @@ module mod_sparse
 #ifdef USE_BICGSTAB
     use mod_bicgstab, only: bicgstab_driver
 #else
-    use mod_gmres, only: gmres_driver
+    !use mod_gmres, only: gmres_driver
+    use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
 
@@ -58,10 +59,10 @@ module mod_sparse
     verbose = solver%verbose.and.(my_id.eq.0)
 #ifdef SAVEMATRIX
     write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
-    call save_mat_h5_ext(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-                           a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
-                           ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
-                           block_size=a_mat%block_size)
+    call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+                           a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val, &
+                           a_mat%index_min(my_id+1),a_mat%index_max(my_id+1), &
+                           a_mat%block_size)
 #endif
 
     if (.not.solver%iterative) then
@@ -140,9 +141,9 @@ module mod_sparse
 #ifdef SAVEMATRIX
       if (.not.solver%solve_only) then
         write(fname,'(A3,I2.2,A3)') "pc_",my_id,".h5"
-        call save_mat_h5_ext(fname, a_mat%ng, solver%pc%mat%ng,solver%pc%mat%nnz, &
+        call save_mat_h5(fname, a_mat%ng, solver%pc%mat%ng,solver%pc%mat%nnz, &
                                        solver%pc%mat%irn, solver%pc%mat%jcn,solver%pc%mat%val, &
-                                       l2g=solver%pc%row_index,rhs=solver%pc%rhs%val, block_size=solver%pc%mat%block_size)
+                                       solver%pc%row_index,solver%pc%rhs%val, solver%pc%mat%block_size)
       endif
 #endif
       if (solver%library.eq.mumps) then
@@ -170,7 +171,8 @@ module mod_sparse
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
-      call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
+      !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
+      call gmres2_driver(a_mat,rhs_vec%val,sol_vec%val,sol_vec%n,solver)
 #endif
 
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres
