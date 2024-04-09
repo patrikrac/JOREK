@@ -125,7 +125,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
 
     enddo
     call dtrsv('U', 'N', 'N', nrit+1, hess, ldh, b_, 1)
-    call dgemv('N', n, nrit+1, 1.d0, V, n, b_, 1, 1.d0, x, 1)
+    call dgemv('N', n, nrit+1, 1.d0, V(1), n, b_(1), 1, 1.d0, x, 1)
 
   enddo
     
@@ -221,7 +221,7 @@ end subroutine gmres2_driver
       ix_start = a_mat%jcn(iA_start + 1)
       iy_start = a_mat%irn(iA_start + 1) - index_offset
 
-      call dgemv('T',blocksize,blocksize,1.d0,a_mat%val(iA_start + 1),blocksize,x(ix_start),1,0.d0,b_tmp_block,1)
+      call dgemv('T', blocksize, blocksize, 1.d0, a_mat%val(iA_start + 1), blocksize, x(ix_start), 1, 0.d0, b_tmp_block, 1)
 
       b_tmp(iy_start:iy_start + blocksize - 1) = b_tmp(iy_start:iy_start + blocksize - 1) + b_tmp_block(1:blocksize)
 
