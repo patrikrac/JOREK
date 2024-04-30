@@ -15,6 +15,8 @@
 
       real*8  :: DATA(*)
       integer :: nr, kr
+c23456789
+!$omp declare target
 
       CALL FFT2(DATA(1),DATA(KR+1),NR/2,-(KR+KR))
       CALL RTRAN2(DATA,NR,KR,1)
@@ -31,6 +33,9 @@
       !*****************************************************************
 
       real*8 DATA(*)
+
+c23456789
+!$omp declare target
 
       PI = 2.d0*asin(1.d0)
 
@@ -75,6 +80,9 @@
       !*****************************************************************
 
       DIMENSION DATAR(*), DATAI(*)
+
+c23456789
+!$omp declare target
 
       PI = 2.d0*asin(1.d0)
 

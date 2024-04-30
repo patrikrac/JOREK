@@ -6,6 +6,8 @@ module vacuum
   use phys_module, only: rst_hdf5_version, freeb_change_indices
   
   implicit none
+
+  !$omp declare target (current_FB_fact)
   
   !> @name General parameters
   logical, parameter  :: vacuum_debug          = .false. !< Enable additional output and tests

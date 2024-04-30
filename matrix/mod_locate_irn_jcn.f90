@@ -16,6 +16,8 @@ integer(kind=int_all) :: ijA_position, i
 logical               :: found_index
 type(type_SP_MATRIX)  :: a_mat
 
+!$omp declare target
+
 found_index = .false.
 
 index1_local = index_node1 - index_min + 1

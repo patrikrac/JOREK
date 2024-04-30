@@ -84,7 +84,11 @@ use matio_module, only: save_mat_h5
                                             stdout=>output_unit, &
                                             stderr=>error_unit
   use mod_newton_solver, only: solve_newton
-  
+
+  #ifdef USE_CUFFT
+    use cufft !< CuFFT for better FFT performance on GPU 
+  #endif
+
   implicit none
 
 #ifdef USE_FFTW
@@ -158,6 +162,12 @@ use matio_module, only: save_mat_h5
   real*8     :: in_fft(1:n_plane)
   complex*16 :: out_fft(1:n_plane)
 #endif
+!=================CuFFT================================
+#ifdef USE_CUFFT
+  integer(c_int)    ::  cufft_error
+  integer(c_int)    :: cufft_version
+#endif
+!======================================================
 
   real*8  :: DUMMY_REAL(1:1)
   integer :: DUMMY_INT (1:1)
@@ -526,6 +536,8 @@ mpi_required = 0
     call save_special_points('special_equilibrium_points.dat', .false., ierr)
   end if
 
+  call update_target_phys_module()
+
   !***********************************************************************
   !*                 end of initilisation/equilibrium                    *
   !***********************************************************************
@@ -580,6 +592,28 @@ mpi_required = 0
     write(*,*) '  on the resolution of your initial grid. In that case, you can run with reduced'
     write(*,*) '  values after restarting.'
   end if
+
+#ifdef USE_CUFFT
+  ! --- Initialize CuFFT
+  ! TODO: It is required to know the number of local elements... (Only working for a single task atm)
+  cufft_error = cufftGetVersion(cufft_version)
+  write(*,*) '******************************************************'
+  write(*,*) "Running CuFFT version: ", cufft_version
+  write(*,*) "Planning batchsize: ",  mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
+  write(*,*) '******************************************************'
+  cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
+  if(cufft_error .ne. CUFFT_SUCCESS) then
+    print *, "Failed to plan CuFFT. Error code: ", cufft_error
+    call exit(1)
+ endif
+ !Plan the fft for the rhs with a smaller batchsize
+ cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees) 
+ if(cufft_error .ne. CUFFT_SUCCESS) then
+   print *, "Failed to plan CuFFT. Error code: ", cufft_error
+   call exit(1)
+ endif
+ 
+#endif
   
   
   !***********************************************************************
@@ -669,7 +703,22 @@ mpi_required = 0
                            ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
                            block_size=a_mat%block_size)
 #endif
+  call MPI_Barrier(a_mat%comm,ierr)
+  ! Construct the matrix again for testing purposes
+
+  ! Build the matrix 
+  call clck_time_barrier(t0)
+
+  !--------- Constructing Global Matrix
+  mhd_sim%es => es ! assign pointer to the equilibrium state
+  call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, rhs_vec, harmonic_matrix=.false.)
+
+  call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
+  if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in 2nd construct global matrix :',tsecond
+
+    call MPI_Barrier(a_mat%comm,ierr)
     call MPI_FINALIZE(IERR)
+    call exit(0)
     
       
     solver%tstep = tstep

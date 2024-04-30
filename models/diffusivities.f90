@@ -45,9 +45,10 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
+!$omp declare target 
     implicit none
     
-    real*8, intent(in) :: psin
+    real*8, intent(in),value :: psin
     
     if ( num_d_perp ) then
       
@@ -74,6 +75,7 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
+!$omp declare target 
     implicit none
     
     real*8, intent(in)                     :: psin
@@ -96,6 +98,7 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
+!$omp declare target 
     implicit none
     
     real*8, intent(in)                     :: psin
@@ -112,9 +115,10 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
+!$omp declare target 
     implicit none
     
-    real*8, intent(in)  :: psin 
+    real*8, intent(in), value  :: psin 
     
     
     if ( num_zk_perp ) then
@@ -198,7 +202,6 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp2(psi, psi_norm, psi_axis, psi_bnd, Z, Z_xpoint)
-    
     implicit none
     
     real*8, intent(in) :: psi, psi_norm, psi_axis, psi_bnd, Z, Z_xpoint(2)

@@ -28,12 +28,13 @@ real*8 function corr_neg_temp1(val)
   !$omp declare simd 
 #endif
   use phys_module, only: T_1, T_min_neg, corr_neg_temp_coef
-  
+
   ! --- Routine parameters
-  real*8, intent(in)           :: val       !< Temperature value to be "corrected".
+  real*8, intent(in), value           :: val       !< Temperature value to be "corrected".
   
   real*8 :: L1, L2
-  
+  !$omp declare target
+
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1)  
 	L2 = T_min_neg * corr_neg_temp_coef(2) 
@@ -53,7 +54,7 @@ real*8 function corr_neg_temp2(val, coef)
   use phys_module, only: T_1, T_min_neg
 
   ! --- Routine parameters
-  real*8, intent(in)           :: val       !< Temperature value to be "corrected".
+  real*8, intent(in), value           :: val       !< Temperature value to be "corrected".
   real*8, intent(in) :: coef(2)   !< Optional coefficients, if not provided the
                                             !! input parameter corr_neg_temp2_coef is used instead.  
   real*8 :: L1, L2
@@ -61,6 +62,7 @@ real*8 function corr_neg_temp2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+!$omp declare target
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
@@ -82,15 +84,15 @@ real*8 function corr_neg_temp3(val, coef, val_1)
   use phys_module, only: T_1,T_min_neg
 
   ! --- Routine parameters
-  real*8, intent(in)           :: val       !< Temperature value to be "corrected".
+  real*8, intent(in), value           :: val       !< Temperature value to be "corrected".
   real*8, intent(in)           :: coef(2)   !< Optional coefficients
-  real*8, intent(in)           :: val_1     !< Temperature value floor
+  real*8, intent(in),value           :: val_1     !< Temperature value floor
   real*8 :: L1, L2
 
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
-
+!$omp declare target
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
 

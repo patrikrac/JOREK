@@ -35,6 +35,7 @@ module profiles
 #if _OPENMP >= 201511
     !$omp declare simd uniform(x,y,len)
 #endif
+!$omp declare target
     
     left  = 1
     right = len

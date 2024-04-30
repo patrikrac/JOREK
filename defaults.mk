@@ -12,9 +12,10 @@ $(shell mkdir -p $(MODDIR) $(OBJDIR) $(DEPDIR) >/dev/null)
 INCLUDES += -I$(MODDIR)
 
 # Detect the compiler vendors (sort to remove duplicates)
-F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
-C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
-CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
+F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
+#C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
+C_COMPILER_FAMILY := nvidia
+CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]\|nvidia' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
 ifneq ($(F_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
   $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
@@ -102,6 +103,14 @@ ifeq ($(COMPILER_FAMILY), intel)
     FFLAGS += -gen-interfaces -warn-interfaces
     F90FLAGS += -implicitnone
   endif
+
+  FFLAGS +=-module $(MODDIR)
+endif
+
+ifeq ($(COMPILER_FAMILY), nvidia)
+  FLAGS += -cpp -mp=gpu -Minfo=mp -gpu=cc80
+  #FFLAGS += -Mfree
+  FFLAGS += -r8
 
   FFLAGS +=-module $(MODDIR)
 endif
@@ -198,6 +207,13 @@ ifeq (1, $(USE_FFTW))
   LIBS     := $(LIBS) $(LIBFFTW)
   DEFINES  := $(DEFINES) -DUSE_FFTW
   INCLUDES := $(INCLUDES) $(INC_FFTW)
+endif
+
+# Check for CuFFT Flag
+ifeq (1, $(USE_CUFFT))
+  LIBS     := $(LIBS) $(LIBCUFFT)
+  DEFINES  := $(DEFINES) -DUSE_CUFFT
+  INCLUDES := $(INCLUDES) $(INC_CUFFT)
 endif
 
 # polynomial order > 3 requires more Gauss points
@@ -301,6 +317,11 @@ ifeq (1, $(USE_CATALYST))
   DEFINES  := $(DEFINES) -DUSE_CATALYST
 endif
 
+# Some custom stuff to make things work
+# =============================
+#INCLUDES := $(INCLUDES) -I$(MKLINC)
+#LIBS     := $(LIBS) $(MKLIB)
+# =============================
 
 # Do not check to make these files to speed up and clean -d output
 Makefile: ;

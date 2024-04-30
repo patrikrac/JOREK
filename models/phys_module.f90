@@ -9,6 +9,53 @@ module phys_module
 
   implicit none
   
+  !Target declaration for GPU offloading
+
+  ! Variables referenced from construct_matrix_global
+  !$omp declare target (n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const)
+
+  ! Various parameters
+  !$omp declare target (eta, eta_ohmic, eta_T_dependent, T_max_eta, T_max_eta_ohm, visco, visco_t_dependent)
+  !$omp declare target (F0, mode, keep_current_prof, D_par, ZK_par, D_prof_neg, D_prof_neg_thresh, ZK_prof_neg, ZK_prof_neg_thresh)
+
+  ! Hyper-resistivity, -viscosity and -diffusivities
+  !$omp declare target (eta_num, visco_num)
+
+  ! Timestepping
+  !$omp declare target (tstep, tstep_prev, time_evol_theta, time_evol_zeta)
+  
+  ! Dependence in diffusivities
+  !$omp declare target (num_d_perp, D_perp, num_d_perp_x, num_d_perp_y, num_d_perp_len) 
+  !$omp declare target (num_zk_perp, num_zk_e_perp, num_zk_i_perp, ZK_perp, ZK_e_perp) 
+  !$omp declare target (ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len) 
+  !$omp declare target (num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len) 
+  !$omp declare target (xpoint, xcase)
+
+  ! Dependence in corr_neg
+  !$omp declare target (T_min_neg, corr_neg_temp_coef)
+
+  ! Sources
+  !$omp declare target (particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig)
+  !$omp declare target (edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig)
+  !$omp declare target (heatsource, heatsource_psin, heatsource_sig, heatsource_gauss, heatsource_gauss_psin, heatsource_gauss_sig)
+
+  ! Density
+  !$omp declare target (rho_0, rho_1, rho_coef)
+  !$omp declare target (num_rho, num_rho_len, num_rho_x, num_rho_y0, num_rho_y1, num_rho_y2, num_rho_y3)
+
+  ! Temperature
+  !$omp declare target (T_0, T_1, T_coef, Ti_0, Ti_1, Ti_coef, Te_0, Te_1, Te_coef)
+  !$omp declare target (num_T, num_T_len, num_T_x, num_T_y0, num_T_y1, num_T_y2, num_T_y3)
+  !$omp declare target (num_Ti, num_Ti_len, num_Ti_x, num_Ti_y0, num_Ti_y1, num_Ti_y2, num_Ti_y3)
+  !$omp declare target (num_Te, num_Te_len, num_Te_x, num_Te_y0, num_Te_y1, num_Te_y2, num_Te_y3)
+
+  ! FFPrime
+  !$omp declare target (FF_0, FF_1, FF_coef)
+  !$omp declare target (num_ffprime, num_ffprime_len, num_ffprime_x, num_ffprime_y0, num_ffprime_y1, num_ffprime_y2)
+
+  ! Free boundary extension
+  !$omp declare target (freeboundary_equil)
+
   !> @name Various parameters
   real*8  :: eta                  !< Resistivity at plasma cener (normalized)
   real*8  :: eta_T_0              !< Initial resistivity
@@ -873,6 +920,8 @@ module phys_module
 
   integer             :: n_tor_fft_thresh   !< If n_tor >= n_tor_fft_thresh, element_matrix_fft will be used
   integer*8           :: fftw_plan          !< Required for FFTW library
+  integer               :: cufft_plan_elm   !< Required for CUFFT library
+  integer               :: cufft_plan_rhs   !< Required for CUFFT library
   real*8              :: corr_neg_temp_coef(2) !< Parameters used in models/corr_neg.f90
   real*8              :: corr_neg_dens_coef(2) !< Parameters used in models/corr_neg.f90
 
@@ -925,5 +974,30 @@ module phys_module
   integer :: ranks_per_family(n_fam_max)              !< Number of MPI ranks per mode families
  
   contains
+
+  subroutine update_target_phys_module()
+    !$omp target update to(n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const) &
+    !$omp& to(eta, eta_ohmic, eta_T_dependent, T_max_eta, T_max_eta_ohm, visco, visco_t_dependent) &
+    !$omp& to(F0, mode, keep_current_prof, D_par, ZK_par, D_prof_neg, D_prof_neg_thresh,ZK_prof_neg, ZK_prof_neg_thresh) &
+    !$omp& to(eta_num, visco_num) &
+    !$omp& to(tstep, tstep_prev,  time_evol_theta, time_evol_zeta) & 
+    !$omp& to(num_d_perp, D_perp, num_d_perp_x, num_d_perp_y, num_d_perp_len) &
+    !$omp& to(num_zk_perp, num_zk_e_perp, num_zk_i_perp, ZK_perp, ZK_e_perp) &
+    !$omp& to(ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len) &
+    !$omp& to(num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len) &
+    !$omp& to(xpoint, xcase) &
+    !$omp& to(T_min_neg, corr_neg_temp_coef) &
+    !$omp& to(particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig) &
+    !$omp& to(edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig) &
+    !$omp& to(heatsource, heatsource_psin, heatsource_sig, heatsource_gauss, heatsource_gauss_psin, heatsource_gauss_sig) &
+    !$omp& to(rho_0, rho_1, rho_coef) &
+    !$omp& to(num_rho, num_rho_len, num_rho_x, num_rho_y0, num_rho_y1, num_rho_y2, num_rho_y3) &
+    !$omp& to(T_0, T_1, T_coef, Ti_0, Ti_1, Ti_coef, Te_0, Te_1, Te_coef) &
+    !$omp& to(num_T, num_T_len, num_T_x, num_T_y0, num_T_y1, num_T_y2, num_T_y3) &
+    !$omp& to(num_Ti, num_Ti_len, num_Ti_x, num_Ti_y0, num_Ti_y1, num_Ti_y2, num_Ti_y3) &
+    !$omp& to(num_Te, num_Te_len, num_Te_x, num_Te_y0, num_Te_y1, num_Te_y2, num_Te_y3) &
+    !$omp& to(FF_0, FF_1, FF_coef, num_ffprime, num_ffprime_len, num_ffprime_x, num_ffprime_y0, num_ffprime_y1, num_ffprime_y2) &
+    !$omp& to(freeboundary_equil)
+  end subroutine update_target_phys_module
   
 end module phys_module

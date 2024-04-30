@@ -23,6 +23,11 @@ module basis_at_gaussian
   use gauss
   
   implicit none
+
+  !Target declaration for GPU offloading
+  !$omp declare target (H, H_s, H_t, H_st, H_ss, H_tt)
+  !$omp declare target (HZ, HZ_p, HZ_pp)
+  !$omp declare target (H1, H1_s, H1_ss)
   
   save
   
@@ -86,5 +91,7 @@ subroutine initialise_basis()
     enddo
 
   enddo
+
+  !$omp target update to(H, H_s, H_t, H_st, H_ss, H_tt, HZ, HZ_p, HZ_pp, H1, H1_s, H1_ss)
 end subroutine initialise_basis
 end module basis_at_gaussian

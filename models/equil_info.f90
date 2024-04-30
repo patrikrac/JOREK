@@ -24,6 +24,7 @@ module equil_info
   
   public
   
+  !$omp declare target (ES)
   
   
   !> This data structure contains information about the position of axis, limiter point,
@@ -931,15 +932,14 @@ module equil_info
   
   !> Calculate Psi_N for given Psi.
   pure real*8 function get_psi_n( psi, Z )
-    
     ! --- Routine parameters.
-    real*8,              intent(in) :: psi                      !< Poloidal flux value.
+    real*8,              intent(in), value :: psi                      !< Poloidal flux value.
     real*8,   optional,  intent(in) :: Z                        !< vertical position coordinate Z
     
     ! --- Local
     logical  :: correct_private
     real*8   :: psi_n_xpoint_upper, psi_n_xpoint_lower
-    
+    !$omp declare target
     ! --- If the user specifies Z, then treat private regions specially
     if (present(Z)) then
       correct_private = .true.

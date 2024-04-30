@@ -34,6 +34,14 @@ module data_structure
     logical    :: constrained                     !< Constrained node or not..."refinement"
     
   end type type_node
+!   !$omp declare mapper (type_node :: v) &
+!   !$omp&            map(v, v%x, v%values, v%deltas) &
+! #ifdef fullmhd
+!   !$omp&            map(v%psi_eq, v%Fprof_eq) &
+! #elif altcs
+!   !$omp&            map(v%psi_eq) &
+! #endif
+!   !$omp&            map(v%index, v%parents)
 
   type type_node_list                             !< type definition of a list of nodes
     integer            :: n_nodes                 !< the number of nodes in the list
@@ -41,6 +49,8 @@ module data_structure
     type (type_node)   :: node(n_nodes_max)       !< an allocatable list of nodes
     
   end type type_node_list
+  ! !$omp declare mapper(type_node_list :: v) &
+  ! !$omp& map(v, v%node(:n_nodes_max))
 
   type type_element                               !< type definition for one elements
     integer :: vertex(n_vertex_max)               !< nodes of the corners
@@ -53,11 +63,15 @@ module data_structure
     integer :: contain_node(5)                    !< nodes belonging to the element"refinement"
     integer :: nref                               !< How the element has been refined (if so)"refinement"
   end type type_element
+! !$omp declare mapper(type_element :: v) &
+! !$omp& map(v, v%vertex, v%neighbours, v%size, v%sons, v%contain_node)
 
   type type_element_list                          !< type definition for a list of elements
     integer :: n_elements                         !< number of elements in the list
     type (type_element) :: element(n_elements_max)!< list of elements
   end type type_element_list
+! !$omp declare mapper(type_element_list :: v) &
+! !$omp& map(v, v%element(:n_elements_max))
 
   type type_bnd_element                           !< type definition for one boundary element (1D element)
     integer :: vertex(2)                          !< indices of the nodes of the corners in the node list
@@ -121,6 +135,15 @@ module data_structure
 
      real*8, dimension(:), allocatable  :: synch_buff
   END TYPE type_thread_buffer
+
+  !$omp declare mapper(type_thread_buffer :: v) &
+  !$omp&            map(v, v%ELM_p(:,:,:), v%ELM_n(:,:,:), v%ELM_k(:,:,:), v%ELM_kn(:,:,:)) &
+  !$omp&            map(v%ELM_pnn(:,:,:), v%RHS_p(:,:), v%RHS_k(:,:), v%ELM(:,:), v%ELM2(:,:)) &
+  !$omp&            map(v%RHS(:), v%RHS2(:)) &
+  !$omp&            map(v%eq_g(:,:,:,:), v%eq_s(:,:,:,:), v%eq_t(:,:,:,:), v%eq_p(:,:,:,:), v%eq_pp(:,:,:,:)) &
+  !$omp&            map(v%eq_ss(:,:,:,:), v%eq_st(:,:,:,:), v%eq_tt(:,:,:,:), v%delta_g(:,:,:,:), v%delta_s(:,:,:,:)) &
+  !$omp&            map(v%delta_t(:,:,:,:), v%synch_buff(:))
+
 
   !> One shard of a shattered pellet (or the complete pellet if unshattered)
   type type_SPI
@@ -197,7 +220,9 @@ module data_structure
 #endif    
   end type type_PRECOND
 
+  !$omp declare target (thread_struct)
   integer                                         , public :: nbthreads
+  integer                                          ,public :: nteams
   TYPE(type_thread_buffer), dimension(:), pointer , public :: thread_struct => NULL()
   
 contains
@@ -216,6 +241,17 @@ contains
     nbthreads = 1
 #endif
   end subroutine init_threads
+
+  subroutine init_teams(num_teams)
+    use omp_lib
+    integer, intent(in)   :: num_teams
+    !$omp target teams num_teams(num_teams) map(tofrom: nteams)
+    if (omp_get_team_num() == 0) then 
+      nteams = omp_get_num_teams()
+    endif
+    !$omp end target teams
+    write(*,*) "omp_nteams = ", nteams
+  end subroutine init_teams
 
   subroutine new_thread_buffers()
     integer i

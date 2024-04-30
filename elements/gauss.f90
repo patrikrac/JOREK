@@ -7,7 +7,7 @@
 !! Taken from https://pomax.github.io/bezierinfo/legendre-gauss.html and
 !! converted to [0,1], with weights normalized to sum 1
 module gauss
-
+  !$omp declare target (Wgauss, n_gauss)
 #if GAUSS_ORDER == 8
  integer, parameter :: n_gauss   = 8                  !< Number of Gaussian points
  

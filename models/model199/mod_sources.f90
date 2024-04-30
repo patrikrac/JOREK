@@ -32,6 +32,8 @@ real*8,  intent(out)  :: heat_source
 integer :: i
 real*8  :: psi_n
 
+!$omp declare target
+
 psi_n = (psi - psi_axis) / (psi_bnd - psi_axis)
 
 if (xpoint2) then
