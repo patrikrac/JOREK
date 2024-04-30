@@ -85,6 +85,8 @@ use matio_module, only: save_mat_h5
                                             stderr=>error_unit
   use mod_newton_solver, only: solve_newton
 
+  use omp_lib, only: omp_set_default_device
+
   #ifdef USE_CUFFT
     use cufft !< CuFFT for better FFT performance on GPU 
   #endif
@@ -135,7 +137,8 @@ use matio_module, only: save_mat_h5
   integer, dimension(:), pointer :: local_elms => null()
   real*8                   :: zjz, E_min, E_max
   logical                  :: to_quit, freeb_equil2
-  integer*4                :: rank, comm_size 
+  integer*4                :: rank, comm_size, node_rank
+  integer                    :: node_comm
   real*8                   :: zn,  dn_dpsi,  dn_dz,  dn_dpsi2,  dn_dz2,  dn_dpsi_dz,  dn_dpsi3,  dn_dpsi_dz2,  dn_dpsi2_dz
   real*8                   :: zT,  dT_dpsi,  dT_dz,  dT_dpsi2,  dT_dz2,  dT_dpsi_dz,  dT_dpsi3,  dT_dpsi_dz2,  dT_dpsi2_dz
   real*8                   :: zTi, dTi_dpsi, dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz
@@ -218,6 +221,15 @@ mpi_required = 0
   ! --- Determine ID of each MPI proc
   call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
   my_id = rank
+
+  ! --- Determine the 'node local' ID of each MPI proc
+  call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
+                            MPI_INFO_NULL, node_comm,ierr)
+  
+  call MPI_COMM_RANK(node_comm, node_rank,ierr)
+
+  ! --- Set the appropriate GPU as device 
+  call omp_set_default_device(node_rank)
   
   ! --- Process command line arguments
   if ( my_id == 0 ) call jorek2help(n_cpu, nbthreads)
@@ -612,7 +624,7 @@ mpi_required = 0
    print *, "Failed to plan CuFFT. Error code: ", cufft_error
    call exit(1)
  endif
- 
+
 #endif
   
   

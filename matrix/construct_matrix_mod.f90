@@ -467,7 +467,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   use mod_simulation_data, only: type_MHD_SIM
   use global_distributed_matrix, only: global_matrix_structure_vacuum
   
-  !$ use omp_lib
+  use omp_lib
   implicit none
   
 #include "r3_info.h"
@@ -714,7 +714,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
 !   omp_nthreads = 1
 !   omp_tid      = 1
 ! #endif
-omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm
+omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently also unused)
  
   n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min + 1
   if(treat_axis) then
