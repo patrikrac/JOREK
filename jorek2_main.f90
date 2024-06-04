@@ -32,6 +32,7 @@ program JOREK2
   use pellet_module
   use equil_info
   use mod_boundary,            only: boundary_from_grid
+  use mod_color_elements, only: color_elements_greedy, group_elements
   use vacuum
   use vacuum_response,     only: get_vacuum_response, update_response, init_wall_currents, I_coils
   use vacuum_equilibrium,  only: import_external_fields
@@ -85,10 +86,10 @@ use matio_module, only: save_mat_h5
                                             stderr=>error_unit
   use mod_newton_solver, only: solve_newton
 
-  use omp_lib, only: omp_set_default_device
+  use omp_lib, only: omp_set_default_device, omp_get_num_devices
 
   #ifdef USE_CUFFT
-    use cufft !< CuFFT for better FFT performance on GPU 
+    use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
   #endif
 
   implicit none
@@ -127,17 +128,22 @@ use matio_module, only: save_mat_h5
   real*8                   :: t_matrix, t_send, t_solve
   type(clcktype)           :: t_itstart, t0, t1
   real*8                   :: mindelta, maxdelta
-  integer                  :: my_id
+  integer                  :: my_id, my_gpu
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
+  integer                  :: n_batch, n_color
+  logical                  :: use_coloring
   integer                  :: n_cpu
   character*8              :: label, itlabel
   character*14             :: fileout
   integer                  :: mpi_required,mpi_provided,StatInfo
   integer, dimension(:), pointer :: local_elms => null()
+  integer, dimension(:), pointer                :: local_elms_grouped => null()
+  integer, dimension(:), pointer                :: group_start_idx => null()
+  integer, dimension(:), pointer                :: group_size => null()
   real*8                   :: zjz, E_min, E_max
   logical                  :: to_quit, freeb_equil2
-  integer*4                :: rank, comm_size, node_rank
+  integer*4                :: rank, comm_size, node_rank, node_size
   integer                    :: node_comm
   real*8                   :: zn,  dn_dpsi,  dn_dz,  dn_dpsi2,  dn_dz2,  dn_dpsi_dz,  dn_dpsi3,  dn_dpsi_dz2,  dn_dpsi2_dz
   real*8                   :: zT,  dT_dpsi,  dT_dz,  dT_dpsi2,  dT_dz2,  dT_dpsi_dz,  dT_dpsi3,  dT_dpsi_dz2,  dT_dpsi2_dz
@@ -226,10 +232,27 @@ mpi_required = 0
   call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
                             MPI_INFO_NULL, node_comm,ierr)
   
-  call MPI_COMM_RANK(node_comm, node_rank,ierr)
+  call MPI_COMM_RANK(node_comm, node_rank, ierr)
+  call MPI_COMM_SIZE(node_comm, node_size, ierr)
+
+  if (my_id .eq. 0) then
+    if (node_size .gt. omp_get_num_devices()) then 
+      write(*,*) "Warning: More tasks than GPUs."
+      write(*,*) "Tasks per node: ", node_size
+      write(*,*)  "GPUs per node: ", omp_get_num_devices()
+      write(*,*)  "Oversubscribing GPUs"
+    elseif(node_size .lt. omp_get_num_devices()) then
+      write(*,*)  "Warning: More GPUs than tasks."
+      write(*,*) "Tasks per node: ", node_size
+      write(*,*)  "GPUs per node: ", omp_get_num_devices()
+      write(*,*)  "Not all GPUs will be used"
+    endif
+  endif
+
+  my_gpu = mod(node_rank, omp_get_num_devices())
 
   ! --- Set the appropriate GPU as device 
-  call omp_set_default_device(node_rank)
+  call omp_set_default_device(my_gpu)
   
   ! --- Process command line arguments
   if ( my_id == 0 ) call jorek2help(n_cpu, nbthreads)
@@ -578,6 +601,71 @@ mpi_required = 0
     call global_matrix_structure(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%bnd_elm_list, freeboundary,&
                                  mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, i_tor_min=1, i_tor_max=n_tor)
 
+    ! Temporary input data (to be set on compile time in the future)
+    n_batch = 4
+    n_color = 4
+    use_coloring = .true.
+    ! End Temporary input data
+
+             
+    if (use_coloring) then
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, mhd_sim%n_local_elms, a_mat)
+
+      call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+
+      write(*,*) '******************************************************'
+      write(*,*) "MyID: ", my_id, " Number of colors: ", n_color
+      write(*,*) '******************************************************'
+
+      if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
+      write(*,*) "WARNING: Balanced group size might be too small!" 
+      endif
+
+      ! Call color_elements again for optimal group balancing 
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
+
+      mhd_sim%n_batch = n_color
+    else
+      mhd_sim%n_batch = n_batch
+    endif
+    
+    
+    call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)
+    call tr_allocatep(group_start_idx, 1, mhd_sim%n_batch, "group_start_idx", CAT_FEM)
+    call tr_allocatep(group_size, 1, mhd_sim%n_batch, "group_size", CAT_FEM)
+    
+    mhd_sim%local_elms_grouped => local_elms_grouped
+    mhd_sim%group_start_idx => group_start_idx
+    mhd_sim%group_size => group_size
+
+    call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+                          mhd_sim%element_list, use_coloring)
+
+    
+    call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+ 
+
+    if (my_id >= 0) then
+    !   do istep = 1, n_color
+    !     write(*,*) istep, " group size: ", mhd_sim%group_size(istep), " group_start_idx: ", mhd_sim%group_start_idx(istep)
+    !     write(*,*) istep, " element: ", mhd_sim%local_elms_grouped(istep)
+    !   enddo
+    !   do istep = 1,mhd_sim%group_size(1)
+    !     write(*,*) istep, " element: ", mhd_sim%local_elms_grouped(mhd_sim%group_start_idx(1) + istep)
+    !   enddo
+      write(*,*) '**************************************'
+      write(*,*) 'MyID: ', my_id, ' MyGPU: ', my_gpu 
+      write(*,*) 'Number of batches/groups: ', mhd_sim%n_batch
+      write(*,*) 'Local elements: ',      mhd_sim%n_local_elms
+      write(*,*) 'Global size of batch/group: ', mhd_sim%max_batch_size
+      write(*,*) 'Max groupsize: ', maxval(mhd_sim%group_size)
+      write(*,*) 'Min groupsize: ', minval(mhd_sim%group_size)
+      write(*,*) 'Max start idx: ', maxval(mhd_sim%group_start_idx)
+      write(*,*) '**************************************'
+    endif
+    
     call MPI_Barrier(a_mat%comm,ierr)
 
   endif ! (nstep >0)
@@ -588,7 +676,8 @@ mpi_required = 0
 #endif
   
   ! --- Export a restart file before the first timestep
-  if ( (my_id == 0) .and. (.not. restart) ) then
+  !if ( (my_id == 0) .and. (.not. restart) ) then
+  if ( (my_id == 0)) then
     if ( freeboundary .and. freeb_change_indices ) call exchange_indices(node_list, my_id, n_cpu, .true.)
     fileout = 'jorek00000'
     call export_restart(node_list, element_list, fileout)
@@ -607,19 +696,18 @@ mpi_required = 0
 
 #ifdef USE_CUFFT
   ! --- Initialize CuFFT
-  ! TODO: It is required to know the number of local elements... (Only working for a single task atm)
   cufft_error = cufftGetVersion(cufft_version)
   write(*,*) '******************************************************'
   write(*,*) "Running CuFFT version: ", cufft_version
-  write(*,*) "Planning batchsize: ",  mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
+  write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
   write(*,*) '******************************************************'
-  cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
+  cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
   if(cufft_error .ne. CUFFT_SUCCESS) then
     print *, "Failed to plan CuFFT. Error code: ", cufft_error
     call exit(1)
  endif
- !Plan the fft for the rhs with a smaller batchsize
- cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%n_local_elms*n_vertex_max*n_var*n_degrees) 
+ ! Plan the fft for the rhs with a smaller batchsize
+ cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
  if(cufft_error .ne. CUFFT_SUCCESS) then
    print *, "Failed to plan CuFFT. Error code: ", cufft_error
    call exit(1)
@@ -703,7 +791,8 @@ mpi_required = 0
 
     !--------- Constructing Global Matrix
     mhd_sim%es => es ! assign pointer to the equilibrium state
-    call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, rhs_vec, harmonic_matrix=.false.)
+    call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, &
+                            mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, a_mat, rhs_vec, harmonic_matrix=.false., use_coloring=use_coloring)
   
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
     if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in construct global matrix :',tsecond
@@ -715,18 +804,18 @@ mpi_required = 0
                            ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
                            block_size=a_mat%block_size)
 #endif
-  call MPI_Barrier(a_mat%comm,ierr)
-  ! Construct the matrix again for testing purposes
+  ! call MPI_Barrier(a_mat%comm,ierr)
+  ! ! Construct the matrix again for testing purposes
 
-  ! Build the matrix 
-  call clck_time_barrier(t0)
+  ! ! Build the matrix 
+  ! call clck_time_barrier(t0)
 
-  !--------- Constructing Global Matrix
-  mhd_sim%es => es ! assign pointer to the equilibrium state
-  call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, rhs_vec, harmonic_matrix=.false.)
+  ! !--------- Constructing Global Matrix
+  ! mhd_sim%es => es ! assign pointer to the equilibrium state
+  ! call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, rhs_vec, harmonic_matrix=.false.)
 
-  call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
-  if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in 2nd construct global matrix :',tsecond
+  ! call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
+  ! if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in 2nd construct global matrix :',tsecond
 
     call MPI_Barrier(a_mat%comm,ierr)
     call MPI_FINALIZE(IERR)

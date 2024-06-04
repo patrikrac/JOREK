@@ -57,8 +57,6 @@ contains
 !     my_id = rank
 ! #endif
 
-    !$omp declare target
-
     ! --- Call element_matrix
     if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
       .or. (unified_element_matrix) ) then
@@ -444,7 +442,7 @@ end subroutine elementary_matrix_build3
 !! The element contributions are determined by element_matrix(_fft). Additional
 !! contributions from boundary conditions and the free boundary extension are
 !! added by external routine calls.
-subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, harmonic_matrix)
+subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_grouped, group_start_idx, group_size, n_batch, n_batch_elms_max, a_mat, rhs_vec, harmonic_matrix, use_coloring)
   
   use tr_module 
   use mod_parameters
@@ -458,6 +456,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   use mod_boundary_matrix_open
   use mod_elt_matrix
   use mod_elt_matrix_fft
+  use mod_elt_matrix_fft_gpu
   use mpi_mod
   use mod_boundary_conditions, only : boundary_conditions
   use mod_fix_axis_nodes, only : fix_nodes_on_axis
@@ -474,11 +473,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
 
   ! --- Routine parameters
   logical,              intent(in)    :: harmonic_matrix
+  logical,              intent(in)    :: use_coloring
   type(type_SP_MATRIX), intent(inout) :: a_mat
   type(type_RHS),       intent(inout) :: rhs_vec
   type(type_MHD_SIM),   intent(in)    :: mhd_sim
   integer, dimension(:), pointer      :: local_elms
-  integer                             :: n_local_elms  
+  integer                             :: n_local_elms 
+  integer, dimension(:), pointer                :: local_elms_grouped
+  integer, dimension(:), pointer                :: group_start_idx !< Starting index of each group
+  integer, dimension(:), pointer                :: group_size !< Detailed batch size per group n_batch_elms_max=max(group_size)
+  integer                             :: n_batch !< Number of batches the elements are subdivided in 
+  integer                             :: n_batch_elms_max !< Maximum number of elements per batch 
   
   integer  :: my_id
   integer  :: xcase2
@@ -497,7 +502,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   type (type_element)               :: element_father
   type (type_node)                  :: nodes_father(n_vertex_max)
   real*8,              allocatable  :: rhs_local(:)
-  integer                           :: i, ife, iv, iv2, inode, inode1, inode2, knode, j, k, l, index_ij, index_kl
+  integer                           :: i, ib, ife, iv, iv2, inode, inode1, inode2, knode, j, k, l, index_ij, index_kl
   integer                           :: index_node1, index_node2, index_min_loc, index_max_loc
   integer(kind=int_all)             :: ijA_position
   integer(kind=int_all)             :: index_large_i, index_large_k, ilarge2
@@ -518,30 +523,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   !--- Added internal variables
   integer                           :: omp_nteams, omp_tm 
   integer                           :: a_i
-  
-!===========================================
-! Demo variables used instead of the thread_struct
-!TODO: Fix with future adjustment (possibly after finalizing the strategy...)
-!TYPE(type_thread_buffer), dimension(:), allocatable :: team_struct
 
-  ! real*8, dimension (:,:,:,:), allocatable :: ELM_p
-  ! real*8, dimension (:,:,:,:), allocatable:: ELM_n
-  ! real*8, dimension (:,:,:,:), allocatable:: ELM_k
-  ! real*8, dimension (:,:,:,:), allocatable:: ELM_kn
-  ! real*8, dimension (:,:,:,:), allocatable:: ELM_pnn
-  ! real*8, dimension (:,:,:)  , allocatable:: RHS_p
-  ! real*8, dimension (:,:,:)  , allocatable:: RHS_k
-  real*8, dimension (:,:,:)  , allocatable :: ELM
-  real*8, dimension (:,:)    , allocatable :: RHS
-
-  ! real*8, dimension(:,:,:,:,:) , allocatable :: eq_g, eq_s, eq_t
-  ! real*8, dimension(:,:,:,:,:) , allocatable :: eq_p, eq_pp
-  ! real*8, dimension(:,:,:,:,:) , allocatable:: eq_ss, eq_st, eq_tt   
-  ! real*8, dimension(:,:,:,:,:) , allocatable :: delta_g, delta_s, delta_t
-
-  real*8, dimension(:,:), allocatable  :: synch_buff
-  ! End of demo variables used instead of thread_struct
-  !===========================================
 
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
@@ -572,79 +554,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
     endif
   endif
 
-  !Set number of teams. (In the future this should be golbaly set)
-  ! omp_nteams = 100
-  ! call init_teams(omp_nteams)
-  ! --- Initialise the buffers needed by OpenMP threads. The values of n_tor,
-  ! --- n_plane, n_var have to remain the same until the end of the program.
-  !call new_thread_buffers()
-  !call new_team_buffers(team_struct)
 
-  ! Demo allocations
-  ! allocate(ELM_p(n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(ELM_n(n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(ELM_k(n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(ELM_kn(n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(ELM_pnn(n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(RHS_p(n_plane, n_vertex_max*n_var*n_degrees, n_local_elms))
-  ! allocate(RHS_k(n_plane, n_vertex_max*n_var*n_degrees, n_local_elms))
-  allocate(ELM(n_tor*n_vertex_max*n_degrees*n_var,n_tor*n_vertex_max*n_degrees*n_var,n_local_elms))
-  allocate(RHS(n_tor*n_vertex_max*n_degrees*n_var, n_local_elms))
-  allocate(synch_buff(n_tor*n_var*n_tor*n_var, n_local_elms))
-  ! call tr_allocate(ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1, omp_nteams,"ELM_p",CAT_MATELEM)
-  ! call tr_allocate(ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"ELM_n",CAT_MATELEM)
-  ! call tr_allocate(ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"ELM_k",CAT_MATELEM)
-  ! call tr_allocate(ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"ELM_kn",CAT_MATELEM)
-  ! call tr_allocate(ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"ELM_pnn",CAT_MATELEM)
-  ! call tr_allocate(RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"RHS_p",CAT_MATELEM)                                     
-  ! call tr_allocate(RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1, omp_nteams,"RHS_k",CAT_MATELEM)                                     
-  ! call tr_allocate(ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1, omp_nteams,"ELM",CAT_MATELEM)       
-  ! call tr_allocate(RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,1, omp_nteams,"RHS",CAT_MATELEM)
-  ! call tr_allocate(synch_buff, 1,n_tor*n_var*n_tor*n_var,1, omp_nteams,"synch_buff",CAT_MATELEM)
-  ! ELM_p   = 0.d0
-  ! ELM_n   = 0.d0
-  ! ELM_k   = 0.d0
-  ! ELM_kn  = 0.d0
-  ! ELM_pnn = 0.d0
-  ! RHS_p   = 0.d0
-  ! RHS_k   = 0.d0
-  ELM     = 0.d0
-  RHS     = 0.d0
-  synch_buff     = 0.d0
-  ! allocate(eq_g(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_s(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_t(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_p(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_ss(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_st(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_tt(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(eq_pp(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(delta_g(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(delta_s(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! allocate(delta_t(n_plane, n_var, n_gauss, n_gauss, n_local_elms))
-  ! call tr_allocate(eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_g",CAT_MATELEM)
-  ! call tr_allocate(eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_s",CAT_MATELEM)
-  ! call tr_allocate(eq_t   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_t",CAT_MATELEM)
-  ! call tr_allocate(eq_p   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_p",CAT_MATELEM)
-  ! call tr_allocate(eq_ss  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_ss",CAT_MATELEM)
-  ! call tr_allocate(eq_st  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_st",CAT_MATELEM)
-  ! call tr_allocate(eq_tt  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_tt",CAT_MATELEM)
-  ! call tr_allocate(eq_pp  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"eq_pp",CAT_MATELEM) 
-  ! call tr_allocate(delta_g,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"delta_g",CAT_MATELEM) 
-  ! call tr_allocate(delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"delta_s",CAT_MATELEM)
-  ! call tr_allocate(delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1, omp_nteams,"delta_t",CAT_MATELEM)
-  ! eq_g    = 0.d0
-  ! eq_s    = 0.d0
-  ! eq_t    = 0.d0
-  ! eq_p    = 0.d0
-  ! eq_ss   = 0.d0
-  ! eq_st   = 0.d0
-  ! eq_tt   = 0.d0
-  ! eq_pp   = 0.d0
-  ! delta_g = 0.d0
-  ! delta_s = 0.d0
-  ! delta_t = 0.d0
-  ! End demo allocations
+  call new_gpu_buffer(n_batch_elms_max)
 
   my_ind_min = a_mat%index_min(my_id+1)
   my_ind_max = a_mat%index_max(my_id+1)
@@ -727,22 +638,18 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
      enddo
   endif
 
-!$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:)) &
-!$omp& map(to: n_local_elms, local_elms(:)) & 
-!$omp& map(to: element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis) & 
-!$omp& map(to: psi_bnd, R_xpoint, Z_xpoint) &
-!$omp& map(alloc: node_out(:n_vertex_max)) &
-!$omp& map(to: ELM(:,:,:), RHS(:,:)) &
-!$omp& map(to : synch_buff(:,:)) &
-!$omp& map(to: a_mat, a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) &
-!$omp& map(tofrom: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:)) &
-!$omp& map(tofrom: rhs_local(:), rhs_vec, rhs_vec%val(:))
+!$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
+!$omp                 n_local_elms, n_batch, n_batch_elms_max, local_elms(:n_local_elms), local_elms_grouped(:n_local_elms), group_start_idx(:n_batch), group_size(:n_batch), & 
+!$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
+!$omp                 psi_bnd, R_xpoint, Z_xpoint, &
+!$omp                 node_out(:n_vertex_max), &
+!$omp                 a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) &
+!$omp             map(tofrom: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:), rhs_local(:), rhs_vec, rhs_vec%val(:)) &
+!$omp use_device_addr(gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
+!$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
+!$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
+!$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 
-
-!Archive ======
-!  !$omp& map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:), ELM(:,:,:), RHS(:,:)) &
-  ! eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), 
-!End Archive ===
 
 !Archive ======
 ! !$omp target teams private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, omp_tm, iv) 
@@ -801,138 +708,205 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
 
 !   !$omp end target teams
   !End Archive ===
+  
+  do ib = 1, n_batch
+    !write(*,*) my_id, ": ", ib, " -> ", group_size(ib), " / ", n_batch_elms_max
 
-call element_matrix_fft_kern(local_elms, n_local_elms, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-  ELM, RHS, a_mat%i_tor_min, a_mat%i_tor_max, harmonic_matrix)
+    !Only process batch if it contains elements
+    if (group_size(ib) == 0) cycle 
 
-  if (my_id .eq. 0) then
-      write(*,*) '****************************************'
-      write(*,*) '*element matrix construction complete*'
-      write(*,*) '****************************************'
-  endif
+  ! First stage ========================================================
+  ! Compute the element matrices
+    call element_matrix_fft_kern(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
+      gpu_struct%ELM, gpu_struct%RHS, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, gpu_struct%RHS_p, gpu_struct%RHS_k, &
+      gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st,   &
+      gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, a_mat%i_tor_min, a_mat%i_tor_max, &
+      harmonic_matrix, gpu_struct%ELM_pnn)
 
-  ! Second stage ===============================================
-  ! Assembly into the global matrix
-  ! The assembly into the global matrix is done in a seperate kernel from the already computed ELM matrices (present on gpu)
-  !$omp target teams private(ife, ielm, element) &
-  !$omp& private(node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position) &
-  !$omp& private(i, j, k, l, a_i)
+    ! Second stage ===============================================
+    ! Assembly into the global matrix
+    ! The assembly into the global matrix is done in a seperate kernel from the already computed ELM matrices (present on gpu)
 
-  !$omp distribute
-  do ife = 1, n_local_elms
+    !$omp target teams private(ife, ielm, element, &
+    !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
+    !$omp         i, j, k, l, a_i)
 
-    ielm = local_elms(ife)
-    element = element_list%element(ielm)
+    !$omp distribute
+    do ife = 1, group_size(ib)
 
-    ! --- Define element nodes (depends if it's refined)
-    if (refinement .and. .not. harmonic_matrix) then   
-      !call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
-      !        thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,node_out)
-    else
-      do i=1, n_vertex_max
-        node_out(i) = element%vertex(i)   
-      enddo 
-    endif
+      ielm = local_elms_grouped(group_start_idx(ib)+ife)
+      element = element_list%element(ielm)
 
-    ! --- We only look at non-refined elements
-    if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
-    
-      do i=1,n_vertex_max
+      ! --- Define element nodes (depends if it's refined)
+      if (refinement .and. .not. harmonic_matrix) then   
+        !call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
+        !        thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,node_out)
+      else
+        do i=1, n_vertex_max
+          node_out(i) = element%vertex(i)   
+        enddo 
+      endif
 
-        inode1 = node_out(i)
+      ! --- We only look at non-refined elements
+      if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
+        
+        !!$omp parallel do simd private(inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2)
+        do i=1,n_vertex_max
 
-        do i_order = 1, n_degrees
+          inode1 = node_out(i)
 
-          index_node1 = node_list%node(inode1)%index(i_order)
+          do i_order = 1, n_degrees
 
-          index_large_i = n_tor_local * n_var * (index_node1 - 1)
+            index_node1 = node_list%node(inode1)%index(i_order)
 
-          if ((index_node1 .ge. my_ind_min) .and. (index_node1 .le. my_ind_max)) then
+            index_large_i = n_tor_local * n_var * (index_node1 - 1)
 
-            do j = 1, n_var * n_tor_local
+            if ((index_node1 .ge. my_ind_min) .and. (index_node1 .le. my_ind_max)) then
 
-              index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
-             !rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij) 
-              !$omp atomic
-              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + RHS(index_ij, ife) 
-              !$omp end atomic
-            enddo
+              if (use_coloring) then
 
-            do k=1,n_vertex_max
-
-              knode = node_out(k)
-
-              do k_order = 1, n_degrees
-
-                index_node2 = node_list%node(knode)%index(k_order)
-
-                index_large_k = n_tor_local * n_var * (index_node2 - 1)
-
-                call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
-
-                !TODO: Make synch buff (and potentially other buffers team local)
-                !thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
-                synch_buff(1:n_var*n_tor_local*n_var*n_tor_local, ife) = 0.d0
                 do j = 1, n_var * n_tor_local
+
                   index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
-                  do l = 1, n_var * n_tor_local
+                  rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
 
-                    index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
+                enddo
+  
+                do k=1,n_vertex_max
+  
+                  knode = node_out(k)
+  
+                  do k_order = 1, n_degrees
+  
+                    index_node2 = node_list%node(knode)%index(k_order)
+  
+                    index_large_k = n_tor_local * n_var * (index_node2 - 1)
+  
+                    call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
+  
+                    !thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
+                    !gpu_struct%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local, ife) = 0.d0
+  
+                    !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
+                    do j = 1, n_var * n_tor_local
+                      
+  
+                      do l = 1, n_var * n_tor_local
+  
+                        index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
+  
+                        index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
+  
+                        ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
+  
+                        a_mat%irn(ilarge2) = index_large_i	+ j
+                        a_mat%jcn(ilarge2) = index_large_k	+ l
+  
+                        !gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) = gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) + gpu_struct%ELM(index_ij,index_kl, ife)
+                        
+                        a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
+                      enddo ! n_var * n_tor_local
+  
+                    enddo ! n_var * n_tor_local
+  
+                  enddo ! n_degrees
+                enddo ! n_vertex_max
 
-                    ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
+              else !< use regular batching instead
 
-                    a_mat%irn(ilarge2) = index_large_i	+ j
-                    a_mat%jcn(ilarge2) = index_large_k	+ l
+                do j = 1, n_var * n_tor_local
 
-                    !thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
-                    !  thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl)
-                    synch_buff((j-1)*n_var*n_tor_local+l, ife) = synch_buff((j-1)*n_var*n_tor_local+l, ife) + ELM(index_ij,index_kl, ife)
-                  enddo ! n_var * n_tor_local
-
-                enddo ! n_var * n_tor_local
-
-                !!$omp critical
-                !a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) = &
-                 ! a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) +  &
-                 ! thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local)
-                !!$omp end critical 
-                do a_i = 1,n_var*n_tor_local*n_var*n_tor_local
-                  !$omp atomic 
-                    a_mat%val(a_i + ijA_position -1) = a_mat%val(a_i + ijA_position -1) + synch_buff(a_i, ife)
+                  index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
+                !rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij) 
+                  !$omp atomic
+                  rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
                   !$omp end atomic
-                end do
+                enddo
+  
+                do k=1,n_vertex_max
+  
+                  knode = node_out(k)
+  
+                  do k_order = 1, n_degrees
+  
+                    index_node2 = node_list%node(knode)%index(k_order)
+  
+                    index_large_k = n_tor_local * n_var * (index_node2 - 1)
+  
+                    call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
+  
+                    !thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
+                    gpu_struct%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local, ife) = 0.d0
+  
+                    !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
+                    do j = 1, n_var * n_tor_local
+                      
+  
+                      do l = 1, n_var * n_tor_local
+  
+                        index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
+  
+                        index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
+  
+                        ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
+  
+                        a_mat%irn(ilarge2) = index_large_i	+ j
+                        a_mat%jcn(ilarge2) = index_large_k	+ l
+  
+                        !thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
+                        !  thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl)
+                        gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) = gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) + gpu_struct%ELM(index_ij,index_kl, ife)
+                        
+                        !a_mat%val(ilarge2) = a_mat%val(ilarge2) + ELM(index_ij,index_kl, ife)
+                      enddo ! n_var * n_tor_local
+  
+                    enddo ! n_var * n_tor_local
+  
+                    !!$omp critical
+                    !a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) = &
+                    ! a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) +  &
+                    ! thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local)
+                    !!$omp end critical 
+  
+                    do a_i = 1, n_var*n_tor_local*n_var*n_tor_local
+                        !$omp atomic 
+                        a_mat%val(a_i + ijA_position -1) = a_mat%val(a_i + ijA_position -1) + gpu_struct%synch_buff(a_i, ife)
+                        !$omp end atomic
+                    end do
+  
+  
+                  enddo ! n_degrees
+                enddo ! n_vertex_max
+              endif !< use_coloring
 
+            endif ! my_ind_min < index < my_ind_max
 
-              enddo ! n_degrees
-            enddo ! n_vertex_max
+          enddo ! n_degrees
 
-          endif ! my_ind_min < index < my_ind_max
+        enddo ! n_vertex_max
+        
+      end if
 
-        enddo ! n_degrees
+    end do
 
-      enddo ! n_vertex_max
-      
-    end if
+    !$omp end target teams
 
-  end do
-
-  !$omp end target teams
+  enddo
 
   !$omp end target data
 
   if (my_id .eq. 0) then
     write(*,*) '****************************************'
-    write(*,*) '*        addto a_mat complete                  *'
+    write(*,*) '*     matrix construction complete     *'
     write(*,*) '****************************************'
-endif
-
+  endif
  
   ! --- Memory tracking
   call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
   
   ! --- Apply boundary conditions.
-  call boundary_conditions(my_id, node_list, element_list,  bnd_node_list,local_elms, n_local_elms,  &
+  call boundary_conditions(my_id, node_list, element_list,  bnd_node_list, local_elms, n_local_elms,  &
                            my_ind_min, my_ind_max, rhs_local, xpoint2, xcase2, R_axis, Z_axis,        & 
                            psi_axis, psi_bnd, R_xpoint, Z_xpoint, psi_xpoint, a_mat)
 
@@ -1004,9 +978,9 @@ endif
   
   ! --- Free the buffers needed by OpenMP threads (ELM-RHS etc.)
   !call del_thread_buffers()
-  deallocate(ELM)
-  deallocate(RHS)
-  deallocate(synch_buff)
+
+  ! --- Free the buffers in the GPU (ELM-RHS etc.)
+  call del_gpu_buffer()
 
   ! --- Timing
   call r3_info_end(r3_info_index_0)

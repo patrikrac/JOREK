@@ -321,6 +321,7 @@ subroutine export_hdf5_restart(node_list,element_list,filename)
   integer,     allocatable :: t_sons(:,:)                  ! 4
   integer,     allocatable :: t_contain_node(:,:)          ! 5
   integer,     allocatable :: t_nref(:)
+  integer,     allocatable :: t_color(:)
 
   ! for axis treatment setting
   character(len=50)        :: t_treat_axis
@@ -393,6 +394,7 @@ subroutine export_hdf5_restart(node_list,element_list,filename)
   call tr_allocate(t_sons,1,element_list%n_elements,1,4,"sons",CAT_UNKNOWN)
   call tr_allocate(t_contain_node,1,element_list%n_elements,1,5,"contain_node",CAT_UNKNOWN)
   call tr_allocate(t_nref,1,element_list%n_elements,"nref",CAT_UNKNOWN)
+  call tr_allocate(t_color, 1, element_list%n_elements, "color", CAT_UNKNOWN)
 
   ! index_now+nstep
   if (index_now .gt. 0) then
@@ -463,6 +465,7 @@ subroutine export_hdf5_restart(node_list,element_list,filename)
      t_sons(i,:)         = element_list%element(i)%sons
      t_contain_node(i,:) = element_list%element(i)%contain_node
      t_nref(i)           = element_list%element(i)%nref
+     t_color(i)          = element_list%element(i)%color
   end do
 
   ! -> Create and open HDF5 file
@@ -570,6 +573,8 @@ subroutine export_hdf5_restart(node_list,element_list,filename)
        element_list%n_elements,5,'contain_node'//char(0))
   call HDF5_array1D_saving_int(file_id,t_nref, &
        element_list%n_elements,'nref'//char(0))
+  call HDF5_array1D_saving_int(file_id,t_color, &
+       element_list%n_elements,'color'//char(0))
 
   call HDF5_real_saving(file_id,tstep,'tstep'//char(0))
   call HDF5_real_saving(file_id,eta,'eta'//char(0))

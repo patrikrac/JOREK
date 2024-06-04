@@ -39,6 +39,8 @@ real*8,  intent(out) :: heat_source_e
 integer :: i
 real*8  :: psi_n
 
+!$omp declare target
+
 psi_n = (psi - psi_axis) / (psi_bnd - psi_axis)
 
 if (xpoint2) then
@@ -88,6 +90,8 @@ real*8,  intent(out) :: heat_source
 ! --- Local variables
 integer :: i
 real*8  :: psi_n
+
+!$omp declare target
 
 psi_n = (psi - psi_axis) / (psi_bnd - psi_axis)
 
@@ -139,6 +143,8 @@ real*8  :: cosh3, cosh3_u, tanh2, tanh2_u
 ! for interpolating numerical profiles
 integer :: left, right, mid
 real*8  :: aux1, aux2
+
+!$omp declare target
 
 sig_n       = V_coef(4)
 psi_barrier = V_coef(5)

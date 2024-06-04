@@ -34,6 +34,9 @@ real*8  :: tanh2, atn_z, tanh2_u, atn_z_u
 integer :: left, right, mid
 real*8  :: aux1, aux2
 real*8  :: Z_star, Z_star_u
+
+!$omp declare target 
+
 psi_n = (psi_node - psi_axis) / (psi_bnd - psi_axis)
 psi_n = max( min(psi_n, 2.), 0. )
   

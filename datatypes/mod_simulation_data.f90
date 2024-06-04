@@ -3,7 +3,7 @@
 module mod_simulation_data
 
   use equil_info,       only: t_equil_state
-  use data_structure,   only: type_node_list, type_element_list, type_bnd_node_list, type_bnd_element_list
+  use data_structure,   only: type_node_list, type_element_list, type_bnd_node_list, type_bnd_element_list, type_index_colors
   use equil_info,       only: t_equil_state
   use mod_integer_types
   
@@ -22,7 +22,13 @@ module mod_simulation_data
     type(t_equil_state), pointer                  :: es => null() !< Pointer to the equilibrium state
     
     integer, dimension(:), pointer                :: local_elms => null()
+    !type(type_element_group), dimension(:), pointer:: local_elms_groups => null()
+    integer, dimension(:), pointer                :: local_elms_grouped => null()
+    integer, dimension(:), pointer                :: group_start_idx => null()
+    integer, dimension(:), pointer                :: group_size => null()
     integer                                       :: n_local_elms
+    integer                                       :: n_batch !< Number of batches/groups the elements are subdivided into
+    integer                                       :: max_batch_size !< Upper limit for the number of elements in a single group
 
     !< MPI settings
     integer                                       :: my_id = 0

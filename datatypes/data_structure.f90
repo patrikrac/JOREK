@@ -34,14 +34,6 @@ module data_structure
     logical    :: constrained                     !< Constrained node or not..."refinement"
     
   end type type_node
-!   !$omp declare mapper (type_node :: v) &
-!   !$omp&            map(v, v%x, v%values, v%deltas) &
-! #ifdef fullmhd
-!   !$omp&            map(v%psi_eq, v%Fprof_eq) &
-! #elif altcs
-!   !$omp&            map(v%psi_eq) &
-! #endif
-!   !$omp&            map(v%index, v%parents)
 
   type type_node_list                             !< type definition of a list of nodes
     integer            :: n_nodes                 !< the number of nodes in the list
@@ -52,6 +44,23 @@ module data_structure
   ! !$omp declare mapper(type_node_list :: v) &
   ! !$omp& map(v, v%node(:n_nodes_max))
 
+  !===
+  ! Datatype used for the element coloring routine
+  !===
+  type type_index_colors
+    integer                            :: n_colors = 0
+    integer, dimension(:), pointer :: colors => Null()
+  end type type_index_colors
+
+  !===
+  ! Datatype used for the element batches/groups for GPU batching
+  !===
+  ! type type_element_group
+  !   integer                     :: size = 0 !< Number of elements assigned to this element group
+  !   integer, dimension(:), pointer :: group_elms => null() !< Local indices of the elements
+  ! end type type_element_group
+
+   
   type type_element                               !< type definition for one elements
     integer :: vertex(n_vertex_max)               !< nodes of the corners
     integer :: neighbours(n_vertex_max)           !< neighbouring elements
@@ -62,16 +71,13 @@ module data_structure
     integer :: sons(4)                            !< Sons of the element (=0 if no son)"refinement"
     integer :: contain_node(5)                    !< nodes belonging to the element"refinement"
     integer :: nref                               !< How the element has been refined (if so)"refinement"
+    integer :: color                              !< Color of the element (locally relevant)
   end type type_element
-! !$omp declare mapper(type_element :: v) &
-! !$omp& map(v, v%vertex, v%neighbours, v%size, v%sons, v%contain_node)
 
   type type_element_list                          !< type definition for a list of elements
     integer :: n_elements                         !< number of elements in the list
     type (type_element) :: element(n_elements_max)!< list of elements
   end type type_element_list
-! !$omp declare mapper(type_element_list :: v) &
-! !$omp& map(v, v%element(:n_elements_max))
 
   type type_bnd_element                           !< type definition for one boundary element (1D element)
     integer :: vertex(2)                          !< indices of the nodes of the corners in the node list
@@ -136,13 +142,26 @@ module data_structure
      real*8, dimension(:), allocatable  :: synch_buff
   END TYPE type_thread_buffer
 
-  !$omp declare mapper(type_thread_buffer :: v) &
-  !$omp&            map(v, v%ELM_p(:,:,:), v%ELM_n(:,:,:), v%ELM_k(:,:,:), v%ELM_kn(:,:,:)) &
-  !$omp&            map(v%ELM_pnn(:,:,:), v%RHS_p(:,:), v%RHS_k(:,:), v%ELM(:,:), v%ELM2(:,:)) &
-  !$omp&            map(v%RHS(:), v%RHS2(:)) &
-  !$omp&            map(v%eq_g(:,:,:,:), v%eq_s(:,:,:,:), v%eq_t(:,:,:,:), v%eq_p(:,:,:,:), v%eq_pp(:,:,:,:)) &
-  !$omp&            map(v%eq_ss(:,:,:,:), v%eq_st(:,:,:,:), v%eq_tt(:,:,:,:), v%delta_g(:,:,:,:), v%delta_s(:,:,:,:)) &
-  !$omp&            map(v%delta_t(:,:,:,:), v%synch_buff(:))
+  TYPE type_gpu_buffer
+    real*8, dimension (:,:,:,:), pointer :: ELM_p
+    real*8, dimension (:,:,:,:), pointer:: ELM_n
+    real*8, dimension (:,:,:,:), pointer:: ELM_k
+    real*8, dimension (:,:,:,:), pointer:: ELM_kn
+    real*8, dimension (:,:,:,:), pointer:: ELM_pnn
+    real*8, dimension (:,:,:)  , pointer:: RHS_p
+    real*8, dimension (:,:,:)  , pointer:: RHS_k
+    real*8, dimension (:,:,:)  , pointer :: ELM
+    real*8, dimension (:,:,:)  , pointer :: ELM2
+    real*8, dimension (:,:)    , pointer :: RHS
+    real*8, dimension (:,:)    , pointer :: RHS2
+
+    real*8, dimension(:,:,:,:,:) , pointer :: eq_g, eq_s, eq_t
+    real*8, dimension(:,:,:,:,:) , pointer :: eq_p, eq_pp
+    real*8, dimension(:,:,:,:,:) , pointer:: eq_ss, eq_st, eq_tt   
+    real*8, dimension(:,:,:,:,:) , pointer :: delta_g, delta_s, delta_t
+
+    real*8, dimension(:, :), pointer  :: synch_buff !> Only nessecary when coloring is false
+  END TYPE type_gpu_buffer
 
 
   !> One shard of a shattered pellet (or the complete pellet if unshattered)
@@ -223,7 +242,8 @@ module data_structure
   !$omp declare target (thread_struct)
   integer                                         , public :: nbthreads
   integer                                          ,public :: nteams
-  TYPE(type_thread_buffer), dimension(:), pointer , public :: thread_struct => NULL()
+  TYPE(type_thread_buffer), dimension(:), pointer  ,public :: thread_struct => NULL()
+  TYPE(type_gpu_buffer)                            , public :: gpu_struct
   
 contains
 
@@ -311,6 +331,75 @@ contains
        end do
     end if
   end subroutine new_thread_buffers
+
+  subroutine new_gpu_buffer(n_batch_elms)
+    use omp_lib
+
+    integer, intent(in) :: n_batch_elms
+
+    type(c_ptr) :: c_ELM_p
+    type(c_ptr) :: c_ELM_n
+    type(c_ptr) :: c_ELM_k
+    type(c_ptr) :: c_ELM_kn
+    type(c_ptr) :: c_ELM
+    type(c_ptr)       :: c_RHS_p
+    type(c_ptr)      :: c_RHS_k
+    type(c_ptr)      ::c_RHS
+    type(c_ptr) :: c_ELM_pnn
+
+    type(c_ptr) :: c_eq_g, c_eq_s, c_eq_t
+    type(c_ptr) :: c_eq_p
+    type(c_ptr) :: c_eq_ss, c_eq_st, c_eq_tt
+    type(c_ptr) :: c_delta_g, c_delta_s, c_delta_t
+
+    type(c_ptr) ::  c_synch_buff
+
+    real*8  :: r8
+
+    c_ELM_p = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_ELM_n = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_ELM_k = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_ELM_kn = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_ELM_pnn = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_ELM = omp_target_alloc(n_tor*n_vertex_max*n_degrees*n_var*n_tor*n_vertex_max*n_degrees*n_var*n_batch_elms*sizeof(r8),  omp_get_default_device())
+    c_RHS_p = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_RHS_k = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_RHS = omp_target_alloc(n_tor*n_vertex_max*n_degrees*n_var*n_batch_elms*sizeof(r8), omp_get_default_device())
+    call c_f_pointer(c_ELM_p, gpu_struct%ELM_p, [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_ELM_n, gpu_struct%ELM_n,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_ELM_k, gpu_struct%ELM_k,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_ELM_kn, gpu_struct%ELM_kn,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_ELM_pnn, gpu_struct%ELM_pnn,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_ELM, gpu_struct%ELM, [n_tor*n_vertex_max*n_degrees*n_var,n_tor*n_vertex_max*n_degrees*n_var, n_batch_elms])
+    call c_f_pointer(c_RHS_p, gpu_struct%RHS_p,  [n_plane, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_RHS_k, gpu_struct%RHS_k,  [n_plane, n_vertex_max*n_var*n_degrees, n_batch_elms])
+    call c_f_pointer(c_RHS, gpu_struct%RHS, [n_tor*n_vertex_max*n_degrees*n_var, n_batch_elms])
+
+    c_eq_g = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_s = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_t = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_p = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_ss = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_st = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_eq_tt = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_delta_g = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_delta_s = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+    c_delta_t = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
+
+    call c_f_pointer(c_eq_g, gpu_struct%eq_g, [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_s, gpu_struct%eq_s,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_t, gpu_struct%eq_t,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_p, gpu_struct%eq_p,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_ss, gpu_struct%eq_ss,    [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_st, gpu_struct%eq_st,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_eq_tt, gpu_struct%eq_tt,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_delta_g, gpu_struct%delta_g,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_delta_s, gpu_struct%delta_s,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+    call c_f_pointer(c_delta_t, gpu_struct%delta_t,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
+
+    c_synch_buff = omp_target_alloc(n_tor*n_var*n_tor*n_var*n_batch_elms*sizeof(r8), omp_get_default_device())
+    call c_f_pointer(c_synch_buff, gpu_struct%synch_buff, [n_tor*n_var*n_tor*n_var, n_batch_elms])
+  end subroutine new_gpu_buffer
   
   subroutine del_thread_buffers()
     integer i
@@ -344,6 +433,33 @@ contains
     call tr_unregister_mem(sizeof(thread_struct),"thread_struct",CAT_MATELEM)
     deallocate(thread_struct)
   end subroutine del_thread_buffers
+
+  subroutine del_gpu_buffer()
+    use omp_lib
+
+    call omp_target_free(C_LOC(gpu_struct%ELM_p), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%ELM_n), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%ELM_k), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%ELM_kn), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%ELM), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%RHS_p), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%RHS_k), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%RHS), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%ELM_pnn), omp_get_default_device())
+    
+    call omp_target_free(C_LOC(gpu_struct%eq_g), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_s), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_t), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_p), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_ss), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_st), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%eq_tt), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%delta_g), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%delta_s), omp_get_default_device())
+    call omp_target_free(C_LOC(gpu_struct%delta_t), omp_get_default_device())
+
+    call omp_target_free(C_LOC(gpu_struct%synch_buff), omp_get_default_device())
+  end subroutine del_gpu_buffer
 
 end module data_structure
 
