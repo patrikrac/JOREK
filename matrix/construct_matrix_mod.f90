@@ -764,7 +764,8 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
             if ((index_node1 .ge. my_ind_min) .and. (index_node1 .le. my_ind_max)) then
 
               if (use_coloring) then
-
+                
+                !$omp parallel do simd private(j, index_ij)
                 do j = 1, n_var * n_tor_local
 
                   index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
@@ -791,7 +792,6 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
                     !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
                     do j = 1, n_var * n_tor_local
                       
-  
                       do l = 1, n_var * n_tor_local
   
                         index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
