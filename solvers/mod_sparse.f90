@@ -32,6 +32,7 @@ module mod_sparse
     use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
+    use sorting_module, only : convert_sorting
 
     implicit none
 
@@ -172,7 +173,10 @@ module mod_sparse
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
-      call gmres2_driver(a_mat,rhs_vec%val,sol_vec%val,sol_vec%n,solver)
+      call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size, a_mat%indexing)
+      a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
+      call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
+      !call gmres2_driver(a_mat,rhs_vec%val,sol_vec%val,sol_vec%n,solver)
 #endif
 
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres

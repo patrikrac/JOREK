@@ -207,7 +207,7 @@ contains
     real(kind=c_double),  dimension(:), allocatable :: val_tmp
 
     integer(kind=int_all) :: i, nloc, n1, n2, ni, irn0, cnt, idum
-    integer :: n_irn_block, ib
+    integer :: n_irn_block, ib, nvar
 
     logical :: check
 
@@ -234,7 +234,7 @@ contains
       indmin(irn(i)) = min(indmin(irn(i)),i)
       indmax(irn(i)) = max(indmax(irn(i)),i+block_size-1)
     enddo
-
+    
     do i = 2, nloc+1
       iptr(i) = iptr(i) + iptr(i-1)
     enddo
@@ -248,32 +248,33 @@ contains
       if (indmin(idum).gt.indmax(idum-1)) n_irn_block = n_irn_block + 1
     enddo
 
-    allocate(iblock(n_irn_block+1))
-    iblock(1) = 1; iblock(n_irn_block+1) = nloc + 1
-    ib = 2
+    ! determine size of irn-blocks
     do idum = 2, nloc
       if (indmin(idum).gt.indmax(idum-1)) then
-        iblock(ib) = idum ! min irn belonging to block
-        ib = ib + 1
+        nvar = idum - 1
+        exit
       endif
     enddo
     
-    ! find maximal block size for temporary buffer allocation
+    ! find maximal index range for temporary buffer allocation
     ni = 0
     do ib = 1, n_irn_block
       cnt = 1
-      n1 = indmin(iblock(ib))
-      n2 = indmax(iblock(ib+1)-1)
+      n1 = indmin(nvar*(ib-1)+1)
+      n2 = indmax(nvar*ib)
       ni = max(ni, n2 - n1 + 1)
     enddo
+    
     allocate(jcn_tmp(ni),val_tmp(ni))
 
+!$omp parallel do private(jcn_tmp, val_tmp, cnt, n1, n2, ni, idum, i, ib) shared(jcn, val, irn, nvar, block_size)
     do ib = 1, n_irn_block
       cnt = 1
-      n1 = indmin(iblock(ib))
-      n2 = indmax(iblock(ib+1)-1)
-      ni = n2 - n1 + 1
-      do idum = iblock(ib),iblock(ib+1)-1
+      n1 = indmin(nvar*(ib-1)+1)
+      n2 = indmax(nvar*ib)
+      ni = n2 - n1 + 1 ! global index range for a particular block
+
+      do idum = nvar*(ib-1)+1, nvar*ib
         do i = indmin(idum), indmax(idum), block_size
           if (irn(i).eq.idum) then
             jcn_tmp(cnt:cnt + block_size - 1) = jcn(i:i + block_size - 1)
@@ -291,7 +292,7 @@ contains
     irn(1:nloc+1) = iptr(1:nloc+1)
     
     deallocate(indmin, indmax, iptr)
-    deallocate(iblock)
+    
     
     ! check sorting consistency
     if (.false.) then
