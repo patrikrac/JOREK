@@ -8,6 +8,7 @@ use phys_module, only: central_density, central_mass, gamma, deuterium_adas, deu
 
 implicit none
 
+
 type(ADF11_all) :: ad_deuterium !< ADAS structure for deuterium 
 
 ! --- Fit coefficients
@@ -29,8 +30,7 @@ contains
 ! ---   * NOTE THAT THE DERIVATIVES ARE WITH RESPECT TO THE ELECTRON TEMPERATURE (not T=Te+Ti)
 ! ---   * The coeffiencts are calculated for ne = 1.e20  m^-3 for the fits
 subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT, &
-                                  ne0, rn0, correct_neg ) 
-
+                                  gamma_value, ne0, rn0, correct_neg) 
   implicit none
 
   ! --- Routine parameters
@@ -39,9 +39,11 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
   real*8, intent(inout) :: Srec_T, dSrec_dT           ! Normalized recombination coefficient and its temperature derivative
   real*8, intent(inout) :: LradDcont_T, dLradDcont_dT ! Normalized Bremss and recomb radiation coefficient and its temperature derivative
   real*8, intent(inout) :: LradDrays_T, dLradDrays_dT ! Normalized line radiation coefficient and its temperature derivative
+  real*8, intent(in)            :: gamma_value
   real*8, optional,  intent(in) :: ne0                ! Electron density in JOREK units (used only for ADAS data)
   real*8, optional,  intent(in) :: rn0                ! Neutral density, required for corrections                
   logical, optional, intent(in) :: correct_neg        ! Correct coefficients for small or negative densities?       
+
 
   ! --- Local
   real*8 :: coef_ion_1, coef_ion_2, coef_ion_3, T0 
@@ -58,10 +60,13 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
   real*8 :: zlt_log10, dzlt_log10
   real*8 :: zrb_log10, dzrb_log10
 
+
+  !$omp declare target
+  
   ! --- Normalization constants
   rho_norm     = central_density*1.d20 * central_mass * MASS_PROTON
   t_norm       = sqrt(MU_zero*rho_norm)
-  gamma_factor = gamma-1.d0  ! Normalization factor to include terms in the pressure equation
+  gamma_factor = gamma_value-1.d0  ! Normalization factor to include terms in the pressure equation
                              ! internal_energy = pressure / (gamma - 1)
 
   Te_eV        = Te0 / (EL_CHG*MU_ZERO*central_density*1.d20)
@@ -224,11 +229,16 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
     endif
 
     ne_si_log10= log10(ne_si)
-
-    call ad_deuterium%scd%interp( 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
-    call ad_deuterium%acd%interp( 1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
-    call ad_deuterium%prb%interp( 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
-    call ad_deuterium%plt%interp( 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
+    
+    ! Modified for GPU puposes
+    !call ad_deuterium%scd%interp( 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
+    call GRC_spl2(ad_deuterium%scd, 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
+    !call ad_deuterium%acd%interp( 1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
+    call GRC_spl2(ad_deuterium%acd,  1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
+    !call ad_deuterium%prb%interp( 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
+    call GRC_spl2(ad_deuterium%prb, 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
+    !call ad_deuterium%plt%interp( 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
+    call GRC_spl2(ad_deuterium%plt, 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
 
     if ( Te_eV < 0.2d0) then  ! --- Don't radiate or ionize below 0.2 eV, recombination allowed
       LradDcont_T   = 0.d0
@@ -307,7 +317,7 @@ subroutine plot_atomic_coefficients()
     Te0 = Tmin + (Tmax - Tmin)*float(i-1)/float(nT-1)
 
     call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT,        &
-                                LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT ) 
+                                LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT, gamma) 
 
      write(29,'(9ES14.6)') Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT
 

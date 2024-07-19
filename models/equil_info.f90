@@ -331,6 +331,8 @@ module equil_info
     if ( equil_initialized ) call LCFS_shape_parameters(node_list,element_list)
     
     ES%initialized = .true.
+
+    !$omp target update to(ES)
     
   end subroutine update_equil_state
     

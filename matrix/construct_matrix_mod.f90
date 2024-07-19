@@ -524,6 +524,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: omp_nteams, omp_tm 
   integer                           :: a_i
 
+  double precision                  :: start_time, end_time
 
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
@@ -554,7 +555,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     endif
   endif
 
-
+  !write(*,*) "MyID: ", my_id, " n_batch_elms_max: ", n_batch_elms_max
   call new_gpu_buffer(n_batch_elms_max)
 
   my_ind_min = a_mat%index_min(my_id+1)
@@ -617,16 +618,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0 ) ) then
     call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
   endif
-! --- omp id
-! #ifdef _OPENMP
-!   omp_nthreads = omp_get_num_threads()
-!   omp_tid      = 1+omp_get_thread_num()
-! #else
-!   omp_nthreads = 1
-!   omp_tid      = 1
-! #endif
-omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently also unused)
- 
+
+  ! --- omp id
+  ! #ifdef _OPENMP
+  !   omp_nthreads = omp_get_num_threads()
+  !   omp_tid      = 1+omp_get_thread_num()
+  ! #else
+  !   omp_nthreads = 1
+  !   omp_tid      = 1
+  ! #endif
+  omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently also unused)
+  
   n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min + 1
   if(treat_axis) then
      do i = 1, n_var
@@ -638,17 +640,17 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
      enddo
   endif
 
-!$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
-!$omp                 n_local_elms, n_batch, n_batch_elms_max, local_elms(:n_local_elms), local_elms_grouped(:n_local_elms), group_start_idx(:n_batch), group_size(:n_batch), & 
-!$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
-!$omp                 psi_bnd, R_xpoint, Z_xpoint, &
-!$omp                 node_out(:n_vertex_max), &
-!$omp                 a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) &
-!$omp             map(tofrom: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:), rhs_local(:), rhs_vec, rhs_vec%val(:)) &
-!$omp use_device_addr(gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
-!$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
-!$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
-!$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
+  !$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
+  !$omp                 n_local_elms, n_batch, n_batch_elms_max, local_elms(:n_local_elms), local_elms_grouped(:n_local_elms), group_start_idx(:n_batch), group_size(:n_batch), & 
+  !$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
+  !$omp                 psi_bnd, R_xpoint, Z_xpoint, &
+  !$omp                 node_out(:n_vertex_max), &
+  !$omp                 a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) &
+  !$omp             map(tofrom: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:), rhs_local(:), rhs_vec, rhs_vec%val(:)) &
+  !$omp use_device_addr(gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
+  !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
+  !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
+  !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 
 
 !Archive ======
@@ -708,6 +710,8 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
 
 !   !$omp end target teams
   !End Archive ===
+
+  start_time = omp_get_wtime()
   
   do ib = 1, n_batch
     !write(*,*) my_id, ": ", ib, " -> ", group_size(ib), " / ", n_batch_elms_max
@@ -750,7 +754,7 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
       ! --- We only look at non-refined elements
       if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
         
-        !!$omp parallel do simd private(inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2)
+        !!$omp parallel do simd collapse(2) private(inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2)
         do i=1,n_vertex_max
 
           inode1 = node_out(i)
@@ -894,13 +898,16 @@ omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently a
 
   enddo
 
-  !$omp end target data
-
+  end_time = omp_get_wtime()
   if (my_id .eq. 0) then
     write(*,*) '****************************************'
     write(*,*) '*     matrix construction complete     *'
+    write(*,*) "* Time taken: ", end_time-start_time, "s *"
     write(*,*) '****************************************'
   endif
+
+
+  !$omp end target data
  
   ! --- Memory tracking
   call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)

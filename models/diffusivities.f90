@@ -115,7 +115,7 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
-!$omp declare target 
+    !$omp declare target 
     implicit none
     
     real*8, intent(in), value  :: psin 

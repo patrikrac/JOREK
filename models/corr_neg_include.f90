@@ -111,6 +111,8 @@ real*8 function dcorr_neg_temp_dT1(val)
   real*8, intent(in)           :: val       !< Temperature value to be "corrected".
   
   real*8 :: L1, L2
+
+  !$omp declare target
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1) 
@@ -139,6 +141,7 @@ real*8 function dcorr_neg_temp_dT2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif 
+  !$omp declare target 
  
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
@@ -168,6 +171,7 @@ real*8 function dcorr_neg_temp_dT3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+  !$omp declare target
   
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
@@ -187,6 +191,8 @@ real*8 function d2corr_neg_temp_dT21(val)
   real*8, intent(in)           :: val       !< Temperature value to be "corrected".
   
   real*8 :: L1, L2
+
+  !$omp declare target 
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1) 
@@ -217,6 +223,8 @@ real*8 function d2corr_neg_temp_dT22(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+ !$omp declare target 
+  
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
@@ -247,6 +255,8 @@ real*8 function d2corr_neg_temp_dT23(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+
+  !$omp declare target 
   
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
@@ -261,12 +271,15 @@ real*8 function corr_neg_dens1(val)
 #if _OPENMP >= 201511
 !$omp declare simd
 #endif
+
   use phys_module, only: corr_neg_dens_coef, rho_min_neg, rho_1
   
   ! --- Routine parameters
   real*8, intent(in)           :: val       !< Density value to be "corrected".
   
   real*8 :: L1, L2
+
+  !$omp declare target
 
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * corr_neg_dens_coef(1)
@@ -297,6 +310,7 @@ real*8 function corr_neg_dens2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+  !$omp declare target
   
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * coef(1)
@@ -327,6 +341,7 @@ real*8 function corr_neg_dens3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif 
+  !$omp declare target
   
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
@@ -347,6 +362,8 @@ real*8 function dcorr_neg_dens_drho1(val)
   real*8, intent(in)           :: val       !< Density value to be "corrected".
   
   real*8 :: L1, L2
+
+  !$omp declare target 
   
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * corr_neg_dens_coef(1)
@@ -376,6 +393,8 @@ real*8 function dcorr_neg_dens_drho2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+ !$omp declare target 
+  
   
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * coef(1)
@@ -406,6 +425,8 @@ real*8 function dcorr_neg_dens_drho3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+ !$omp declare target 
+  
 
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)

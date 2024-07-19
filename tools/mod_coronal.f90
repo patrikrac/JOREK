@@ -234,6 +234,8 @@ real*8, dimension(0:cor%n_Z)    :: p, dp_dT    !< distribution of charge states 
 real*8, dimension(0:cor%n_Z)    :: Z           !< The charge number at each charge state
 integer                         :: iz
 
+!$omp declare target
+
 p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
 dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
 

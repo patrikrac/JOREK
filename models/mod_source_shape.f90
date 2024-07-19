@@ -24,6 +24,8 @@ module mod_source_shape
     real*8              :: dphi,   ns_tor_shape
     real*8              :: dminrad,ns_minrad_shape
 
+    !$omp declare target
+
    ! A gaussian shape is chosen poloidally
     radius = sqrt((R-ns_R)**2 + (Z-ns_Z)**2)
     ns_pol_shape = exp(-(radius/ns_radius)**2.d0)  

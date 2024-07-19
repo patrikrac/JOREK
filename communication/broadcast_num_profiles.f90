@@ -27,6 +27,8 @@ if ( num_rho ) then
   call MPI_BCAST(num_rho_y1,num_rho_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rho_y2,num_rho_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rho_y3,num_rho_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to: num_rho_x, num_rho_y0, num_rho_y1, num_rho_y2, num_rho_y3)
 end if
 
 if ( num_rot ) then
@@ -43,6 +45,8 @@ if ( num_rot ) then
   call MPI_BCAST(num_rot_y1,num_rot_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rot_y2,num_rot_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rot_y3,num_rot_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to: num_rot_x, num_rot_y0, num_rot_y1, num_rot_y2, num_rot_y3)
 end if
 
 if ( num_rhon ) then
@@ -59,6 +63,8 @@ if ( num_rhon ) then
   call MPI_BCAST(num_rhon_y1,num_rhon_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rhon_y2,num_rhon_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_rhon_y3,num_rhon_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to: num_rhon_x, num_rhon_y0, num_rhon_y1, num_rhon_y2, num_rhon_y3)
 end if
 
 
@@ -76,6 +82,8 @@ if ( num_T ) then
   call MPI_BCAST(num_T_y1,num_T_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_T_y2,num_T_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_T_y3,num_T_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always, to: num_T_x, num_T_y0, num_T_y1, num_T_y2, num_T_y3)
 end if
 
 if ( num_Ti ) then
@@ -92,6 +100,8 @@ if ( num_Ti ) then
   call MPI_BCAST(num_Ti_y1,num_Ti_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Ti_y2,num_Ti_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Ti_y3,num_Ti_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always, to: num_Ti_x, num_Ti_y0, num_Ti_y1, num_Ti_y2, num_Ti_y3)
 end if
 
 if ( num_Te ) then
@@ -108,6 +118,8 @@ if ( num_Te ) then
   call MPI_BCAST(num_Te_y1,num_Te_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Te_y2,num_Te_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Te_y3,num_Te_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always, to: num_Te_x, num_Te_y0, num_Te_y1, num_Te_y2, num_Te_y3)
 end if
 
 #ifdef fullmhd
@@ -129,6 +141,8 @@ end if
   call MPI_BCAST(num_Fprofile_y1,num_Fprofile_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Fprofile_y2,num_Fprofile_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_Fprofile_y3,num_Fprofile_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always, to: num_Fprofile_x, num_Fprofile_y0, num_Fprofile_y1, num_Fprofile_y2, num_Fprofile_y3)
 #endif
 
 if ( num_ffprime ) then
@@ -147,6 +161,8 @@ if ( num_ffprime ) then
   call MPI_BCAST(num_ffprime_y0,num_ffprime_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_ffprime_y1,num_ffprime_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_ffprime_y2,num_ffprime_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to:num_ffprime_x, num_ffprime_y0, num_ffprime_y1, num_ffprime_y2)
 end if
 
 if ( num_d_perp ) then
@@ -157,6 +173,8 @@ if ( num_d_perp ) then
   end if
   call MPI_BCAST(num_d_perp_x,num_d_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_d_perp_y,num_d_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to:num_d_perp_x, num_d_perp_y)
 end if
 
 if ( num_d_perp_imp ) then
@@ -167,6 +185,8 @@ if ( num_d_perp_imp ) then
   end if
   call MPI_BCAST(num_d_perp_x_imp,num_d_perp_len_imp,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_d_perp_y_imp,num_d_perp_len_imp,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to:num_d_perp_x_imp, num_d_perp_y_imp)
 end if
 
 if ( num_zk_perp ) then
@@ -177,6 +197,8 @@ if ( num_zk_perp ) then
   end if
   call MPI_BCAST(num_zk_perp_x,num_zk_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_zk_perp_y,num_zk_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+  !$omp target enter data map(always,to:num_zk_perp_x, num_zk_perp_y)
 end if
 
 if (with_TiTe) then
@@ -188,6 +210,8 @@ if (with_TiTe) then
     end if
     call MPI_BCAST(num_zk_e_perp_x,num_zk_e_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
     call MPI_BCAST(num_zk_e_perp_y,num_zk_e_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+    !$omp target enter data map(always,to:num_zk_e_perp_x, num_zk_e_perp_y)
   end if
   
   if ( num_zk_i_perp ) then
@@ -198,6 +222,8 @@ if (with_TiTe) then
     end if
     call MPI_BCAST(num_zk_i_perp_x,num_zk_i_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
     call MPI_BCAST(num_zk_i_perp_y,num_zk_i_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+    !$omp target enter data map(always,to:num_zk_i_perp_x, num_zk_i_perp_y)
   end if
 end if
 
@@ -212,6 +238,8 @@ if (NEO) then
       call MPI_BCAST (num_neo_psi,num_neo_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
       call MPI_BCAST (num_aki_value,num_neo_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
       call MPI_BCAST (num_amu_value,num_neo_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+
+      !$omp target enter data map(always,to:num_neo_psi, num_aki_value,num_amu_value)
    end if
 endif
 

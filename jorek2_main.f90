@@ -602,7 +602,7 @@ mpi_required = 0
                                  mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, i_tor_min=1, i_tor_max=n_tor)
 
     ! Temporary input data (to be set on compile time in the future)
-    n_batch = 4
+    n_batch = 10
     n_color = 4
     use_coloring = .true.
     ! End Temporary input data
@@ -774,6 +774,8 @@ mpi_required = 0
       call bootstrap_find_minRad(mhd_sim%node_list, mhd_sim%element_list, ES%R_axis, ES%Z_axis, ES%psi_axis, ES%psi_bnd)
       call bootstrap_get_q_and_ft_splines(mhd_sim%node_list, mhd_sim%element_list, ES%psi_axis, ES%psi_xpoint, ES%R_xpoint, ES%Z_xpoint)
     endif
+    
+    !$omp target update to(minRad)
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
     call tr_debug_write("JMAIN:Find_axis_Z",ES%Z_axis)

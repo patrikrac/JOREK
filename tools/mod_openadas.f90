@@ -4,7 +4,7 @@ module mod_openadas
 use mod_interp_splinear
 implicit none
 private
-public ADF11, ADF11_all, read_ADF11
+public ADF11, ADF11_all, read_ADF11, GRC_spl2
 
 !> Custom data structure containing relevant fields from ADF11 format files (unresolved case!)
 type ADF11
@@ -195,6 +195,8 @@ real*8, intent(in)       :: temperature !< log10 temperature in K
 real*8, dimension(0:a%n_Z) :: dGRC_dT !< Generalized Radiational Coefficient at this density and temperature
 integer                  :: i_z     !< Index of charge state
 
+!$omp declare target
+
 ! If GRC exists and we are looking for a Z that is nonzero
 if (allocated(a%GRC)) then
   dGRC_dT = L2D2interp_grad(a%density,a%temperature,a%n_Z+1,a%GRC(:,:,0:a%n_Z),density,temperature,1)
@@ -234,6 +236,8 @@ real*8, intent(in)            :: temperature !< log10 temperature in K
 integer, intent(in)           :: z !< index in a%GRC(:,:,z) (is ionisation level or ionisation level - 1, 1:n_z)
 real*8 :: GRC !< Generalized Radiational Coefficient at this density and temperature
 real*8 :: GRC_out
+
+!$omp declare target
 
 ! If GRC exists and we are looking for a Z that is nonzero
 if (allocated(a%GRC) .and. z .le. ubound(a%GRC,3) .and. z .ge. lbound(a%GRC,3)) then
@@ -275,6 +279,37 @@ if (present(dGRC_dT_out)) dGRC_dT_out = dGRC_dT
 if (present(dGRC_dn_out)) dGRC_dn_out = dGRC_dn
 
 end subroutine GRC_spl
+
+subroutine GRC_spl2(a, z, density, temperature, GRC_out, dGRC_dT_out, dGRC_dn_out)
+  type(ADF11), intent(in)      :: a           !< ADF11 datatype
+  real*8, intent(in)            :: density     !< log10 density in m^-3
+  real*8, intent(in)            :: temperature !< log10 temperature in K
+  integer, intent(in)           :: z !< index in a%GRC(:,:,z) (is ionisation level, 0:n_z)
+  real*8, intent(out), optional :: GRC_out !< Generalized Radiational Coefficient at this density and temperature
+  real*8, intent(out), optional :: dGRC_dT_out !< Temperature gradient of GRC
+  real*8, intent(out), optional :: dGRC_dn_out !< Density gradient of GRC
+  real*8                        :: GRC, dGRC_dT, dGRC_dn !< Local generalized Radiational Coefficient
+  
+  !$omp declare target
+  
+  ! If GRC exists and we are looking for a Z that is nonzero
+  if (allocated(a%GRC) .and. z .le. ubound(a%GRC,3) .and. z .ge. lbound(a%GRC,3)) then
+    !TODO: addin
+    call SL2Dinterp(a%GRCFspline(z),temperature,density,fout=GRC,dfout_dx=dGRC_dT,dfout_dy=dGRC_dn)
+    GRC     = 10.d0**GRC ! Converting from log10
+    dGRC_dT = dGRC_dT * GRC / (10.0**temperature) ! Converting from loglog, log10 terms cancel
+    dGRC_dn = dGRC_dn * GRC / (10.0**density) ! Converting from loglog, log10 terms cancel
+  else
+    GRC     = 0.d0
+    dGRC_dT = 0.d0
+    dGRC_dn = 0.d0
+  endif
+  
+  if (present(GRC_out)) GRC_out = GRC
+  if (present(dGRC_dT_out)) dGRC_dT_out = dGRC_dT
+  if (present(dGRC_dn_out)) dGRC_dn_out = dGRC_dn
+  
+  end subroutine GRC_spl2
 
 
 end module mod_openadas

@@ -80,6 +80,8 @@ module mod_impurity
     if (allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
     if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,nstep,"xtime_E_ion_power")
 
+    !$omp target enter data map(always,to: imp_adas, imp_cor)
+
   end subroutine init_imp_adas
 
   subroutine radiation_function(ad,cor, density, temperature, Lrad, dLrad_dTe, dLrad_dNe)
@@ -131,7 +133,7 @@ module mod_impurity
     use mod_interp_splinear 
 
     implicit none
-
+    
     type(adf11_all), intent(in) :: ad
     type(coronal), intent(in)   :: cor
     real*8, intent(in)          :: density !< log10 density in m^-3
@@ -148,16 +150,18 @@ module mod_impurity
     real*8, dimension(0:cor%n_Z):: p_Te       !< gradient of distribution of charge states (sum = 1) to Te and Ne
     integer :: iz
     real*8                      :: coef_rad_imp ! coefficient to transform Lrad from SI to JU 
+
+    !$omp declare target 
     
-    call cor%interp_linear(density,temperature,rad_out=rad)
+    !call cor%interp_linear(density,temperature,rad_out=rad)
     Lrad = rad / (10.0**density) ! This is to recover the radiation coefficient
     if (present(dLrad_dT)) then
-      call cor%interp_linear(density,temperature,p_out=p,p_Te_out=p_Te)
-      dradRB_dT = ad%PRB%interp_grad_T(density,temperature) !Loglog gradient still!!!
-      dradLT_dT = ad%PLT%interp_grad_T(density,temperature) !Loglog gradient still!!!
+      !call cor%interp_linear(density,temperature,p_out=p,p_Te_out=p_Te)
+      !dradRB_dT = ad%PRB%interp_grad_T(density,temperature) !Loglog gradient still!!!
+      !dradLT_dT = ad%PLT%interp_grad_T(density,temperature) !Loglog gradient still!!!
       do iz=0,ad%n_Z
-        radRB     = ad%PRB%interp_linear(iz,density,temperature)
-        radLT     = ad%PLT%interp_linear(iz,density,temperature)
+        !radRB     = ad%PRB%interp_linear(iz,density,temperature)
+        !radLT     = ad%PLT%interp_linear(iz,density,temperature)
         rad_p(iz)   = radRB + radLT
         drad_dT(iz) = dradRB_dT(iz) * radRB / (10.0**temperature) &
                       + dradLT_dT(iz) * radLT / (10.0**temperature) ! Convert to normal gradient
@@ -169,8 +173,9 @@ module mod_impurity
     ! --- Some post-processing to convert units, check NaNs, etc, before output
     !---------------------------------------------------------------------------  
     ! Normalization coefficient for radiation rate from SI units (W.m^3) to JOREK units:
-    coef_rad_imp = (GAMMA-1.d0)*MU_ZERO**1.5d0*(central_mass*MASS_PROTON)**0.5d0 &
-                       *(central_density*1.d20)**2.5d0
+    !TODO : uncomment one gamma is fixed
+    !coef_rad_imp = (gamma_factor-1.d0)*MU_ZERO**1.5d0*(central_mass*MASS_PROTON)**0.5d0 &
+    !                   *(central_density*1.d20)**2.5d0
 
     if (opt_ju) then !Convert to JOREK units
       Lrad = Lrad * coef_rad_imp
@@ -247,4 +252,29 @@ module mod_impurity
   close (20)
 
 end subroutine output_coronal
+
+
+subroutine radiation_test(opt_ju, ad, cor, density, temperature, Lrad, dLrad_dT)
+  use phys_module
+  use mod_openadas
+  use mod_coronal
+
+  implicit none
+
+  logical         ,intent(in) ::opt_ju
+  type(adf11_all), intent(in) :: ad
+  type(coronal), intent(in)   :: cor
+  real*8, intent(in)         :: density, temperature
+  real*8, intent(out)        :: Lrad, dLrad_dT
+
+  integer :: a,b
+
+  !$omp declare target 
+
+  b = 2
+
+  a = b + 2
+
+
+end subroutine radiation_test
 end module mod_impurity

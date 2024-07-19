@@ -8,6 +8,9 @@ module mod_bootstrap_functions
   integer, parameter :: n_spline_vtk = 100
   real*8             :: psi_knots_vtk(n_spline_vtk), j_knots_vtk(n_spline_vtk), j_spline_vtk(n_spline_vtk)
 
+  !$omp declare target (q_spline, ft_spline, B_spline)
+  !$omp declare target (psi_knots, q_knots, ft_knots, B_knots)
+
 contains
 
 
@@ -69,6 +72,8 @@ subroutine bootstrap_current(R, Z,                           &
   real*8              :: distance
   real*8              :: distance_xpoint
   real*8              :: distance_xpoint_axis
+
+  !$omp declare target
 
   ! --- Need central_density
   if (central_density .lt. 1.d-6) then
@@ -892,7 +897,8 @@ subroutine bootstrap_get_q_and_ft_splines(node_list, element_list, psi_axis, psi
   call bootstrap_spline3_coef(n_spline-1, psi_knots, ft_knots, ft_spline)
   
   
-    
+  !$omp target update to(q_spline, ft_spline, B_spline)
+  !$omp target update to(psi_knots, q_knots, ft_knots, B_knots)
   
   ! ---------------------
   ! --- Clean up and exit
@@ -1053,6 +1059,8 @@ subroutine bootstrap_spline3_eval_all(psi_n, q, ft, B)
   integer                  :: n
   integer                  :: i
   
+  !$omp declare target 
+
   n = n_spline-1
   do i = n-1,1,-1     
     if( psi_n - psi_knots(i) >= 0.0) exit	 

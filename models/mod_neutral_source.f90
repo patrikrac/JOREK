@@ -37,6 +37,8 @@ module mod_neutral_source
     real*8  :: dt_open, N_barlitre, DMV_inj_frac
     integer :: k
 
+    !$omp declare target
+
     c0_D = sqrt(8.3145d0*293.d0/4.d-3*(7.d0/5.d0))  ! Sound speed of Deuterium
 
     ! Compute the source shape
@@ -194,6 +196,8 @@ module mod_neutral_source
     real*8     :: spi_vol_tmp_drift 
     real*8     :: spi_psi_tmp_drift
     real*8     :: spi_grad_psi_tmp_drift
+
+    !$omp declare target
 
     source_neutral_arr       = 0.d0
     if (present(source_neutral_drift_arr)) then

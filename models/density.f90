@@ -71,7 +71,6 @@ if ( .not. num_rho ) then ! use analytical representation
   dprof1_dpsi3 = dprof0_dpsi3 * atn + 3.d0 * dprof0_dpsi2 * datn + 3.d0 * dprof0_dpsi * d2atn + prof0 * d3atn
   
 else ! use numerical representation.
-  
   ! --- Interpolate profile and derivatives to position psi_n by bisections.
   left  = 1
   right = num_rho_len

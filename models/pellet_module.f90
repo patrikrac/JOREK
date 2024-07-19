@@ -21,6 +21,8 @@ module pellet_module
   real*8, allocatable  :: xtime_pellet_particles(:)
   real*8, allocatable  :: xtime_phys_ablation(:)
 
+  !$omp declare target (phys_pellet_volume, pellet_volume, pellet_atomic, phys_ablation)
+
   contains
 
   subroutine pellet_source2(pellet_amplitude,pellet_R,pellet_Z,pellet_psi,pellet_phi, &
@@ -56,6 +58,7 @@ module pellet_module
   !$omp pellet_radius, pellet_delta_psi, pellet_sig, pellet_length, pellet_ellipse, pellet_theta,   &
   !$omp R, Z, r0, T0, central_density, pellet_particles, pellet_density, pellet_volume)
 #endif
+    !$omp declare target
     
     particle_source = 0.d0
     volume_source   = 0.d0

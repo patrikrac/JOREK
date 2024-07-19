@@ -81,6 +81,8 @@ module mod_plasma_functions
     real*8 :: ne_cm3, Te_corr_eV, dTe_corr_eV_dT, dne_cm3_dT, dne_cm3_dr0, dne_cm3_drimp0
     real*8 :: ne_cm3_central, Te_central, lnA_central
 
+    !$omp declare target
+
     if (present(dlnA_dT))       dlnA_dT     = 0.d0
     if (present(d2lnA_dT2))     d2lnA_dT2   = 0.d0
     if (present(dlnA_dr0))      dlnA_dr0    = 0.d0
@@ -163,6 +165,8 @@ module mod_plasma_functions
 
     !--- Local parameters
     real*8 :: eta_coef, deta_coef_dZeff
+
+    !$omp declare target
 
     if (present(deta_dT))       deta_dT     = 0.d0
     if (present(d2eta_d2T))     d2eta_d2T   = 0.d0
@@ -251,6 +255,8 @@ module mod_plasma_functions
     real*8, intent(out)            :: eta_num_T        ! output hyper resistivity
     real*8, optional, intent(out)  :: deta_num_dT      ! Derivative w.r.t. the temperature 
 
+    !$omp declare target
+
     ! --- Hyper-resistivity
     if ( eta_num_psin_dependent ) then
       eta_num_T   = eta_num * 0.5d0 * ( 1.d0 - tanh( (psi_norm-eta_num_prof(1))/eta_num_prof(2)) )      
@@ -292,6 +298,8 @@ module mod_plasma_functions
 
     ! --- Local parameters
     real*8 :: dZK_par_dT_tmp
+
+    !$omp declare target
 
     if ( ZKpar_T_dependent ) then
       ZK_par_T       = ZK_par0 * (T_corr/T0)**(+2.5d0)   
@@ -340,6 +348,8 @@ module mod_plasma_functions
     real*8, intent(out)            :: visco_num_T        ! output viscosity
     real*8, optional, intent(out)  :: dvisco_num_dT      ! Derivative of Zeff w.r.t. the temperature 
 
+    !$omp declare target
+
     if ( visco_num_T_dependent ) then
       visco_num_T     =   visco_num   * (T_corr/T0)**(-3.d0)
       if (present(dvisco_num_dT))  dvisco_num_dT   = - visco_num   * (3.d0)  * T_corr**(-4.d0) * T0**(3.d0)
@@ -372,6 +382,8 @@ module mod_plasma_functions
     real*8, intent(out)            :: visco_T          ! output viscosity          
     real*8, optional, intent(out)  :: dvisco_dT        ! 1st derivative w.r.t. temperature   
     real*8, optional, intent(out)  :: d2visco_d2T      ! 2nd derivative w.r.t. temperature           
+
+    !$omp declare target
 
     if ( visco_T_dependent ) then
       visco_T     =   visco * (T_corr/T0)**(-1.5d0)

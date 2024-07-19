@@ -19,9 +19,8 @@ module mod_elt_matrix_fft_gpu
       use corr_neg
       use equil_info, only : get_psi_n
       use mod_sources
+      use mod_elm_apply_fft_gpu
     
-      use cufft
-      use, intrinsic :: iso_c_binding
       use omp_lib
     
       implicit none
@@ -78,24 +77,6 @@ module mod_elt_matrix_fft_gpu
       logical    :: xpoint2
     
     
-      integer*8  :: plan
-      real*8     :: in_fft(1:n_plane)
-      complex*16 :: out_fft(1:n_plane)
-      INTEGER    :: FFTW_FORWARD,  FFTW_BACKWARD, FFTW_ESTIMATE
-      PARAMETER (FFTW_FORWARD=-1,FFTW_BACKWARD=+1, FFTW_ESTIMATE=64)
-    
-    #ifdef USE_CUFFT
-      ! CUFFT parameters
-      integer(c_int)   :: cufft_error
-      real*8    :: in_fft_cufft(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
-      complex*16    :: out_fft_cufft(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
-    
-      real*8    :: in_fft_cufft_rhs(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees)
-      complex*16    :: out_fft_cufft_rhs(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees)
-    
-      integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
-    #endif
-    
       #define DIM1 n_plane
       #define DIM2 n_vertex_max*n_var*n_degrees
     
@@ -132,7 +113,6 @@ module mod_elt_matrix_fft_gpu
     !$omp target data map(to: current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
-    !$omp                         in_fft_cufft, out_fft_cufft, in_fft_cufft_rhs, out_fft_cufft_rhs, &
     !$omp                         x_g, x_s, x_t, x_st, x_ss, x_tt, y_g, y_s, y_st, y_ss, y_tt) 
     
     
@@ -146,17 +126,17 @@ module mod_elt_matrix_fft_gpu
       enddo
       !$omp end target teams distribute parallel do simd
     
-      !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) 
+      !$omp target teams distribute parallel do simd collapse(3) defaultmap(none) 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
           do i=1,n_vertex_max*n_var*n_degrees
+            RHS_p(mp,i,ife) = 0.d0
+            RHS_k(mp,i,ife) = 0.d0
             do j=1, n_vertex_max*n_var*n_degrees
               ELM_p(mp,i,j,ife) = 0.d0
               ELM_n(mp,i,j,ife) = 0.d0
               ELM_k(mp,i,j,ife) = 0.d0
               ELM_kn(mp,i,j,ife) = 0.d0
-              RHS_p(mp,i,ife) = 0.d0
-              RHS_k(mp,i,ife) = 0.d0
             enddo
           enddo
         enddo
@@ -277,21 +257,18 @@ module mod_elt_matrix_fft_gpu
               enddo
             enddo
     
-            if (keep_current_prof) then
-    
             !$omp parallel do collapse(2)
             do ms=1, n_gauss
               do mt=1, n_gauss
     
                 if (keep_current_prof) &
-                call current(xpoint2, xcase2, x_g(ms,mt, ife),y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,current_source(ms,mt,ife))
+                  call current(xpoint2, xcase2, x_g(ms,mt, ife),y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,current_source(ms,mt,ife))
+
                 call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,particle_source(ms,mt,ife),heat_source(ms,mt,ife))
     
               enddo
             enddo
-    
-            endif
-    
+  
           enddo
         enddo
       enddo
@@ -316,11 +293,31 @@ module mod_elt_matrix_fft_gpu
       !$omp end target teams distribute parallel do
     
     
-      !$omp target teams defaultmap(none) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
-      !$omp           wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl) 
-      !$omp distribute 
+      !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+      !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
+      !$omp                               mp, ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
+      !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
+      !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
+      !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
+      !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
+      !$omp                               i, j, index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
+      !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
+      !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
+      !$omp                               ij1, ij2, ij3, ij4, ij5, ij6, &
+      !$omp                               k, l, psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_tt, psi_st, psi_xx, psi_yy, &
+      !$omp                               u, u_x, u_y, u_p, u_s, u_t, w_xx, w_yy, rho_hat, rho_x_hat, rho_y_hat, index_kl, &
+      !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
+      !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
+      !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
+      !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6)
       do ife = 1,n_batch_elms
+
+          do mp = 1, n_plane
     
+            do i=1,n_vertex_max
+
+              do j=1,n_degrees
+
         ielm = local_elms(batch_start + ife)
         element = element_list%element(ielm)
         
@@ -369,32 +366,28 @@ module mod_elt_matrix_fft_gpu
     
             eps_cyl = 1.d0          ! for cylinder geometry : epscyl = eps
     
-            !$omp parallel do simd collapse(5) shared(wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl) &
-            !$omp                              private(mp, ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
-            !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
-            !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
-            !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
-            !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
-            !$omp                               i, j, index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
-            !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
-            !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
-            !$omp                               ij1, ij2, ij3, ij4, ij5, ij6, &
-            !$omp                               k, l, psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_tt, psi_st, psi_xx, psi_yy, &
-            !$omp                               u, u_x, u_y, u_p, u_s, u_t, w_xx, w_yy, rho_hat, rho_x_hat, rho_y_hat, index_kl, &
-            !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
-            !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
-            !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
-            !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) 
-            do mp = 1, n_plane
+            ! !$omp parallel do simd collapse(2) shared(wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl) &
+            ! !$omp                              private(mp, ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
+            ! !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
+            ! !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
+            ! !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
+            ! !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
+            ! !$omp                               i, index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
+            ! !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
+            ! !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
+            ! !$omp                               ij1, ij2, ij3, ij4, ij5, ij6, &
+            ! !$omp                               k, l, psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_tt, psi_st, psi_xx, psi_yy, &
+            ! !$omp                               u, u_x, u_y, u_p, u_s, u_t, w_xx, w_yy, rho_hat, rho_x_hat, rho_y_hat, index_kl, &
+            ! !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
+            ! !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
+            ! !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
+            ! !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) 
+            !do mp = 1, n_plane
     
-              do i=1,n_vertex_max
+            !  do i=1,n_vertex_max
     
-                do j=1,n_degrees
+                !do j=1,n_degrees
     
-                  do k=1,n_vertex_max
-    
-                    do l=1,n_degrees
-              
               ! === mp = 1,n_plane ===
               ps0   = eq_g(mp,1,ms,mt, ife)
               ps0_x = (   y_t(ms,mt, ife) * eq_s(mp,1,ms,mt, ife) - y_s(ms,mt, ife) * eq_t(mp,1,ms,mt,ife) ) / xjac
@@ -610,18 +603,19 @@ module mod_elt_matrix_fft_gpu
                   ij5 = index_ij + 4
                   ij6 = index_ij + 5
                   
-                  ! if ((k .eq. 1) .and. (l .eq. 1)) then
-                  !   RHS_p(mp,ij1, ife) = RHS_p(mp,ij1, ife) + rhs_ij_1 * wst
-                  !   RHS_p(mp,ij2, ife) = RHS_p(mp,ij2, ife) + rhs_ij_2 * wst
-                  !   RHS_p(mp,ij3, ife) = RHS_p(mp,ij3, ife) + rhs_ij_3 * wst
-                  !   RHS_p(mp,ij4, ife) = RHS_p(mp,ij4, ife) + rhs_ij_4 * wst
-                  !   RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
-                  !   RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
+                  RHS_p(mp,ij1, ife) = RHS_p(mp,ij1, ife) + rhs_ij_1 * wst
+                  RHS_p(mp,ij2, ife) = RHS_p(mp,ij2, ife) + rhs_ij_2 * wst
+                  RHS_p(mp,ij3, ife) = RHS_p(mp,ij3, ife) + rhs_ij_3 * wst
+                  RHS_p(mp,ij4, ife) = RHS_p(mp,ij4, ife) + rhs_ij_4 * wst
+                  RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
+                  RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
+  
+                  RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
+                  RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
+                  
+                  do k=1,n_vertex_max
     
-                  !   RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
-                  !   RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
-                  ! endif
-    
+                    do l=1,n_degrees
                   ! === k=1,n_vertex_max; l=1,n_degrees ===
     
                       psi   = H(k,l,ms,mt) * element%size(k,l)
@@ -825,17 +819,6 @@ module mod_elt_matrix_fft_gpu
                       ELM_n(mp,ij6,kl6, ife)  =  ELM_n(mp,ij6,kl6, ife)  + wst * amat_66_n
                       ELM_kn(mp,ij6,kl6, ife) =  ELM_kn(mp,ij6,kl6, ife) + wst * amat_66_kn
     
-                      if ((k .eq. 1) .and. (l .eq. 1)) then
-                        RHS_p(mp,ij1, ife) = RHS_p(mp,ij1, ife) + rhs_ij_1 * wst
-                        RHS_p(mp,ij2, ife) = RHS_p(mp,ij2, ife) + rhs_ij_2 * wst
-                        RHS_p(mp,ij3, ife) = RHS_p(mp,ij3, ife) + rhs_ij_3 * wst
-                        RHS_p(mp,ij4, ife) = RHS_p(mp,ij4, ife) + rhs_ij_4 * wst
-                        RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
-                        RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
-    
-                        RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
-                        RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
-                      endif
                     enddo
     
                   enddo
@@ -848,649 +831,15 @@ module mod_elt_matrix_fft_gpu
         enddo
     
       enddo
-      !$omp end target teams
+      !$omp end target teams distribute parallel do simd
     
-      ! Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(4) defaultmap(none)
-      do ife = 1,n_batch_elms
-        do i=1,n_vertex_max*n_var*n_degrees
-          do j=1, n_vertex_max*n_var*n_degrees
-            do mp = 1, n_plane
-              in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_p(mp,i,j,ife)
-            enddo
-          enddo
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do  
+      call ELM_apply_fft_gpu(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
+
     
-      ! Experimantal use of cufft 
-      !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft) 
-      cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft_cufft ,out_fft_cufft)
-      !$omp end target data
-      
-      
-      !$omp target teams distribute parallel do collapse(5) defaultmap(none) private(index_fft, k, m, ik ,im, index_k, index_m, l) 
-      do ife = 1,n_batch_elms
-    
-        do i=1,n_vertex_max*n_var*n_degrees
-    
-          do j=1, n_vertex_max*n_var*n_degrees
-    
-            do k=1,(n_tor+1)/2
-    
-              do m=1,(n_tor+1)/2
-    
-                index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j
-                index_k = n_tor*(i-1) + max(2*(k-1),1)
-                index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-                l = (k-1) + (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife ) = ELM(index_k,  index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k+1,index_m, ife ) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,l) * imag(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - dsign(1.d0,l) * imag(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - real(out_fft_cufft(abs(l)+1, index_fft))
-                endif
-    
-                l = (k-1) - (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)  - dsign(1.d0,l) * imag(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,l) * imag(out_fft_cufft(abs(l)+1, index_fft))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft))
-                endif
-    
-              enddo
-    
-            enddo
-    
-          enddo
-    
-        enddo
-    
-      enddo
-      !$omp end target teams distribute parallel do
-      
-    !  !$omp target teams distribute parallel do collapse(3) private(in_fft, out_fft,index_fft, k, m, ik ,im, index_k, index_m, l)
-    !   do ife = 1,n_local_elms
-    
-    !     do i=1,n_vertex_max*n_var*n_degrees
-    
-    !       do j=1, n_vertex_max*n_var*n_degrees
-    
-    !         in_fft =  ELM_p(1:n_plane,i,j,ife)
-    
-    !         #ifdef USE_FFTW
-    !         call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-    !         #else
-    !         call my_fft(in_fft, out_fft, n_plane)
-    !         #endif
-    !         if ((ife .eq. 11) .and. (i .eq. 3) .and. (j .eq. 1)) then
-    !           do index_fft = 1,n_plane/2 + 1
-    !               write(*,*) out_fft(index_fft), " vs ", out_fft_cufft(index_fft, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j)
-    !           enddo
-    !         endif 
-    
-    !         do k=1,(n_tor+1)/2
-    
-    !           index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-    !           do m=1,(n_tor+1)/2
-    
-    !             index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-    !             l = (k-1) + (m-1)
-    
-    !             if (abs(l) .le. n_plane/2) then
-    !               ELM(index_k,  index_m, ife ) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1))
-    !               ELM(index_k+1,index_m, ife ) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,l) * imag(out_fft(abs(l)+1))
-    !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - dsign(1.d0,l) * imag(out_fft(abs(l)+1))
-    !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - real(out_fft(abs(l)+1))
-    !             endif
-    
-    !             l = (k-1) - (m-1)
-    
-    !             if (abs(l) .le. n_plane/2) then
-    !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1))
-    !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)  - dsign(1.d0,l) * imag(out_fft(abs(l)+1))
-    !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,l) * imag(out_fft(abs(l)+1))
-    !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1))
-    !             endif
-    
-    !           enddo
-    
-    !         enddo
-    
-    !       enddo
-    
-    !     enddo
-    
-    !   enddo
-    !   !$omp end target teams distribute parallel do
-    
-      ! Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(4) defaultmap(none) 
-      do ife = 1,n_batch_elms
-        do i=1,n_vertex_max*n_var*n_degrees
-          do j=1, n_vertex_max*n_var*n_degrees
-            do mp = 1, n_plane
-              in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_n(mp,i,j,ife)
-            enddo
-          enddo
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do  
-    
-      ! Experimantal use of cufft 
-      !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
-      cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft_cufft ,out_fft_cufft)
-      !$omp end target data
-    
-      !$omp target teams distribute parallel do collapse(5) defaultmap(none) private(index_fft, k, m, ik ,im, index_k, index_m, l)
-      do ife = 1,n_batch_elms
-    
-        do i=1,n_vertex_max*n_var*n_degrees
-    
-          do j=1, n_vertex_max*n_var*n_degrees
-    
-    
-            do k=1,(n_tor+1)/2
-    
-              do m=1,(n_tor+1)/2
-                index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j
-    
-                index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-                im = max(2*(m-1),1)
-                index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-                l = (k-1) + (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                endif
-    
-                l = (k-1) - (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im))
-                endif
-    
-              enddo
-    
-            enddo
-    
-          enddo
-    
-        enddo
-    
-      enddo
-      !$omp end target teams distribute parallel do
-    
-      ! !$omp target teams distribute parallel do collapse(3) private(in_fft, out_fft, k, m, ik ,im, index_k, index_m, l)
-      ! do ife = 1,n_local_elms
-    
-      !   do i=1,n_vertex_max*n_var*n_degrees
-    
-      !     do j=1, n_vertex_max*n_var*n_degrees
-    
-      !       if (maxval(abs(ELM_n(1:n_plane,i,j,ife))) .ne. 0.d0) then
-    
-      !         in_fft =  ELM_n(1:n_plane,i,j, ife)
-    
-      !         #ifdef USE_FFTW
-      !         call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-      !         #else
-      !         call my_fft(in_fft, out_fft, n_plane)
-      !         #endif
-    
-      !         do k=1,(n_tor+1)/2
-    
-      !           index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-      !             do m=1,(n_tor+1)/2
-    
-      !             im = max(2*(m-1),1)
-      !             index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-      !             l = (k-1) + (m-1)
-    
-      !             if (abs(l) .le. n_plane/2) then
-      !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im))
-      !             endif
-    
-      !             l = (k-1) - (m-1)
-    
-      !             if (abs(l) .le. n_plane/2) then
-      !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1)) * float(mode(im))
-      !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im))
-      !             endif
-    
-      !           enddo
-    
-      !         enddo
-    
-      !       endif
-      !     enddo
-    
-      !   enddo
-      ! enddo
-      ! !$omp end target teams distribute parallel do
-    
-      !Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(4) defaultmap(none)
-      do ife = 1,n_batch_elms
-        do i=1,n_vertex_max*n_var*n_degrees
-          do j=1, n_vertex_max*n_var*n_degrees
-            do mp =1, n_plane
-              in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_k(mp,i,j,ife)
-            enddo
-          enddo
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do  
-    
-      ! Experimantal use of cufft 
-      !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
-      cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft_cufft ,out_fft_cufft)
-      !$omp end target data
-    
-      !$omp target teams distribute parallel do collapse(5) defaultmap(none) private(index_fft, k, m, ik ,im, index_k, index_m, l) 
-      do ife = 1,n_batch_elms
-    
-        do i=1,n_vertex_max*n_var*n_degrees
-    
-          do j=1, n_vertex_max*n_var*n_degrees
-    
-    
-            do k=1,(n_tor+1)/2
-    
-              do m=1,(n_tor+1)/2
-    
-                index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j
-    
-                index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-                im = max(2*(m-1),1)
-                index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-                l = (k-1) + (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                endif
-    
-                l = (k-1) - (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(ik))
-                endif
-    
-              enddo
-    
-            enddo
-    
-          enddo
-    
-        enddo
-    
-      enddo
-      !$omp end target teams distribute parallel do
-    
-      ! !$omp target teams distribute parallel do collapse(3) private(in_fft, out_fft, k, m, ik ,im, index_k, index_m, l)
-      ! do ife = 1,n_local_elms
-    
-      !   do i=1,n_vertex_max*n_var*n_degrees
-    
-      !     do j=1, n_vertex_max*n_var*n_degrees
-    
-      !       if (maxval(abs(ELM_k(1:n_plane,i,j, ife))) .ne. 0.d0) then
-    
-      !         in_fft =  ELM_k(1:n_plane,i,j, ife)
-    
-      !         #ifdef USE_FFTW
-      !         call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-      !         #else
-      !         call my_fft(in_fft, out_fft, n_plane)
-      !         #endif
-    
-      !         do k=1,(n_tor+1)/2
-    
-      !           ik      = max(2*(k-1),1)
-      !           index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-      !             do m=1,(n_tor+1)/2
-    
-      !             index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-      !             l = (k-1) + (m-1)
-    
-      !             if (abs(l) .le. n_plane/2) then
-      !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(ik))
-      !             endif
-    
-      !             l = (k-1) - (m-1)
-    
-      !             if (abs(l) .le. n_plane/2) then
-      !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft(abs(l)+1)) * float(mode(ik))
-      !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(ik))
-      !             endif
-    
-      !           enddo
-    
-      !         enddo
-    
-      !       endif
-      !     enddo
-    
-      !   enddo
-      ! enddo
-      ! !$omp end target teams distribute parallel do
-    
-      ! Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(3) defaultmap(none)
-      do ife = 1,n_batch_elms
-        do i=1,n_vertex_max*n_var*n_degrees
-          do j=1, n_vertex_max*n_var*n_degrees
-            do mp =1,n_plane
-              in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_kn(mp,i,j,ife)
-            enddo
-          enddo
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do  
-    
-      ! Experimantal use of cufft 
-      !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
-      cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft_cufft ,out_fft_cufft)
-      !$omp end target data
-    
-        !$omp target teams distribute parallel do collapse(5) defaultmap(none) private(index_fft, k, m, ik ,im, index_k, index_m, l)
-      do ife = 1,n_batch_elms
-    
-        do i=1,n_vertex_max*n_var*n_degrees
-    
-          do j=1, n_vertex_max*n_var*n_degrees
-    
-            do k=1,(n_tor+1)/2
-              
-              do m=1,(n_tor+1)/2
-    
-                index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j
-    
-                index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-                im = max(2*(m-1),1)
-                index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-                l = (k-1) + (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                  ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                  ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                  ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                  ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                endif
-    
-                  l = (k-1) - (m-1)
-    
-                if (abs(l) .le. n_plane/2) then
-                    ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                    ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                    ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                    ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft_cufft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                endif
-    
-              enddo
-    
-            enddo
-    
-          enddo
-    
-        enddo
-    
-      enddo
-      !$omp end target teams distribute parallel do
-    
-    !   !$omp target teams distribute parallel do collapse(3) private(in_fft, out_fft, k, m, ik ,im, index_k, index_m, l)
-    !   do ife = 1, n_local_elms
-    
-    !     do i=1,n_vertex_max*n_var*n_degrees
-    
-    !       do j=1, n_vertex_max*n_var*n_degrees
-    
-    !         if (maxval(abs(ELM_kn(1:n_plane,i,j, ife))) .ne. 0.d0) then
-    
-    !           in_fft =  ELM_kn(1:n_plane,i,j, ife)
-    
-    !           #ifdef USE_FFTW
-    !           call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-    !           #else
-    !           call my_fft(in_fft, out_fft, n_plane)
-    !           #endif
-    
-    !           do k=1,(n_tor+1)/2
-    
-    !             ik      = max(2*(k-1),1)
-    !             index_k = n_tor*(i-1) + max(2*(k-1),1)
-    
-    !             do m=1,(n_tor+1)/2
-    
-    !               im      = max(2*(m-1),1)
-    !               index_m = n_tor*(j-1) + max(2*(m-1),1)
-    
-    !               l = (k-1) + (m-1)
-    
-    !               if (abs(l) .le. n_plane/2) then
-    !               ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !               ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !               ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !               ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !               endif
-    
-    !               l = (k-1) - (m-1)
-    
-    !               if (abs(l) .le. n_plane/2) then
-    !                 ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !                 ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !                 ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !                 ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
-    !               endif
-    
-    
-    !             enddo
-    
-    !           enddo
-    
-    !         endif
-    !       enddo
-    
-    !     enddo
-    
-    !   enddo
-    ! !$omp end target teams distribute parallel do
-    
-      !$omp target teams distribute parallel do collapse(3) defaultmap(none)
-      do ife = 1,n_batch_elms
-        do i = 1, n_tor*n_vertex_max*n_degrees*n_var
-          do j = 1, n_tor*n_vertex_max*n_degrees*n_var
-            ELM(i, j, ife) = 0.5d0 * ELM(i, j, ife)
-          enddo
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do
-      
-      !ELM = 0.5d0 * ELM
-    
-        ! Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(3) defaultmap(none)
-      do ife = 1,n_batch_elms
-          do j=1, n_vertex_max*n_var*n_degrees
-            do mp=1,n_plane
-              in_fft_cufft_rhs(mp, (ife-1)*(n_vertex_max*n_var*n_degrees) + j) =  RHS_p(mp,j, ife)
-            enddo
-          enddo
-      enddo
-      !$omp end target teams distribute parallel do  
-    
-      ! Experimantal use of cufft 
-      !$omp target data use_device_addr(in_fft_cufft_rhs, out_fft_cufft_rhs)
-      cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_cufft_rhs , out_fft_cufft_rhs)
-      !$omp end target data
-    
-        !$omp target teams distribute parallel do collapse(2) defaultmap(none) private(index_fft, k, index)
-      do ife = 1,n_batch_elms
-        do j=1, n_vertex_max*n_var*n_degrees
-    
-          index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees) + j
-    
-          index = n_tor*(j-1) + 1
-    
-          RHS(index, ife) = real(out_fft_cufft_rhs(1, index_fft))
-    
-          do k=2,(n_tor+1)/2
-    
-            index = n_tor*(j-1) + 2*(k-1)
-    
-            RHS(index, ife)   =   real(out_fft_cufft_rhs(k, index_fft))
-            RHS(index+1, ife) = - imag(out_fft_cufft_rhs(k, index_fft))
-    
-          enddo
-    
-        enddo
-      enddo
-      !$omp end target teams distribute parallel do 
-    
-    
-      ! !$omp target teams distribute parallel do collapse(2) private(in_fft, out_fft, k, index)
-      ! do ife = 1,n_local_elms
-      !   do j=1, n_vertex_max*n_var*n_degrees
-    
-      !   in_fft = RHS_p(1:n_plane,j, ife)
-    
-      !   #ifdef USE_FFTW
-      !   call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-      !   #else
-      !   call my_fft(in_fft, out_fft, n_plane)
-      !   #endif
-    
-      !   index = n_tor*(j-1) + 1
-    
-      !   RHS(index, ife) = real(out_fft(1))
-    
-      !   do k=2,(n_tor+1)/2
-    
-      !   index = n_tor*(j-1) + 2*(k-1)
-    
-      !   RHS(index, ife)   =   real(out_fft(k))
-      !   RHS(index+1, ife) = - imag(out_fft(k))
-    
-      !   enddo
-    
-      !   enddo
-      ! enddo
-      ! !$omp end target teams distribute parallel do 
-    
-      ! Prepare the input to the cufft routine
-      !$omp target teams distribute parallel do collapse(3) defaultmap(none)
-      do ife = 1,n_batch_elms
-        do j=1, n_vertex_max*n_var*n_degrees
-          do mp=1,n_plane
-            in_fft_cufft_rhs(mp, (ife-1)*(n_vertex_max*n_var*n_degrees) + j) =  RHS_k(mp, j, ife)
-          enddo
-        enddo
-    enddo
-    !$omp end target teams distribute parallel do  
-    
-    ! Experimantal use of cufft 
-    !$omp target data use_device_addr(in_fft_cufft_rhs, out_fft_cufft_rhs)
-    cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_cufft_rhs , out_fft_cufft_rhs)
     !$omp end target data
     
-      !$omp target teams distribute parallel do collapse(2) defaultmap(none) private(index_fft, k, index)
-    do ife = 1,n_batch_elms
-      do j=1, n_vertex_max*n_var*n_degrees
+    return
+  end subroutine element_matrix_fft_kern
     
-        index_fft = (ife-1)*(n_vertex_max*n_var*n_degrees) + j
-    
-        index = n_tor*(j-1) + 1
-        ik    = 1
-    
-        RHS(index, ife) = RHS(index, ife) + imag(out_fft_cufft_rhs(1, index_fft)) * float(mode(ik))
-    
-        do k=2,(n_tor+1)/2
-    
-          ik    = max(2*(k-1),1)
-          index = n_tor*(j-1) + 2*(k-1)
-    
-          RHS(index, ife)   = RHS(index, ife)   + imag(out_fft_cufft_rhs(k, index_fft)) * float(mode(ik))
-          RHS(index+1, ife) = RHS(index+1, ife) + real(out_fft_cufft_rhs(k, index_fft)) * float(mode(ik))
-    
-        enddo
-    
-      enddo
-    enddo
-    !$omp end target teams distribute parallel do 
-    
-      ! !$omp target teams distribute parallel do collapse(2) private(in_fft, out_fft, k, index)
-      ! do ife = 1,n_local_elms
-      !   do j=1, n_vertex_max*n_var*n_degrees
-    
-      !     in_fft = RHS_k(1:n_plane,j, ife)
-    
-      !     #ifdef USE_FFTW
-      !     call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
-      !     #else
-      !     call my_fft(in_fft, out_fft, n_plane)
-      !     #endif
-    
-      !     index = n_tor*(j-1) + 1
-      !     ik    = 1
-    
-      !     RHS(index, ife) = RHS(index, ife) + imag(out_fft(1)) * float(mode(ik))
-    
-      !     do k=2,(n_tor+1)/2
-    
-      !       ik    = max(2*(k-1),1)
-      !       index = n_tor*(j-1) + 2*(k-1)
-    
-      !       RHS(index, ife)   = RHS(index, ife)   + imag(out_fft(k)) * float(mode(ik))
-      !       RHS(index+1, ife) = RHS(index+1, ife) + real(out_fft(k)) * float(mode(ik))
-    
-      !     enddo
-    
-      !   enddo
-      ! enddo
-      ! !$omp end target teams distribute parallel do 
-    
-      !$omp end target data
-    
-      return
-    end subroutine element_matrix_fft_kern
-    
-    end module mod_elt_matrix_fft_gpu
+end module mod_elt_matrix_fft_gpu
     

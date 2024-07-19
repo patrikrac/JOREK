@@ -1141,7 +1141,7 @@ do i=1,n_vertex_max
           if (with_neutrals) then
 
             call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT,        &
-                                        LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT, r0, rn0, .true. )
+                                        LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT, GAMMA, r0, rn0, .true.)
 
             if (.not. with_TiTe) then
               ! --- Transform derivatives on Te to derivatives in total T
