@@ -33,6 +33,7 @@ module mod_sparse
 #endif
     use matio_module, only: save_mat_h5
     use sorting_module, only : convert_sorting
+    use mpi_mod
 
     implicit none
 
@@ -48,6 +49,14 @@ module mod_sparse
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
     character(len=10)        :: fname
+
+    integer :: nr, nnz
+    integer(kind=c_int), dimension(:), pointer   :: irn => Null()
+    integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
+    real(kind=c_double), dimension(:), pointer   :: val => Null()    
+
+    integer                  :: cc, cr
+    real                     :: tt1,tt0
 
 
     external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
@@ -172,11 +181,35 @@ module mod_sparse
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
+
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
       call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size, a_mat%indexing)
       a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
+
+      nnz = a_mat%nnz
+      nr = a_mat%nr
+      val=>a_mat%val(1:nnz)
+      irn=>a_mat%irn(1:nr+1)
+      jcn=>a_mat%jcn(1:nnz)
+
+      call system_clock(count=cc, count_rate=cr)
+      tt0 =  real(cc)/cr
+
+      if(.not.a_mat%is_mapped) then
+        call check_omp_default_device
+!$omp target enter data map(to:val(1:nnz),irn(1:nr+1),jcn(1:nnz))
+        a_mat%is_mapped = .true.
+        call system_clock(count=cc, count_rate=cr)
+        tt1 =  real(cc)/cr
+        write(*,*) "Time to offload (s)", tt1 - tt0
+      else
+!$omp target update to(val(1:nnz))
+        call system_clock(count=cc, count_rate=cr)
+        tt1 =  real(cc)/cr
+        write(*,*) "Time to update (s)", tt1 - tt0
+      endif
+
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
-      !call gmres2_driver(a_mat,rhs_vec%val,sol_vec%val,sol_vec%n,solver)
 #endif
 
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres

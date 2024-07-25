@@ -35,6 +35,7 @@ module mod_sparse_matrix
     logical                                      :: row_distributed = .false.
     logical                                      :: col_distributed = .false.
     logical                                      :: reduced = .false. !< matrix is available on all comm ranks (not distribued)
+    logical                                      :: is_mapped = .false.  !<matrix in mapped to the device
 
   contains
     procedure :: copy_to

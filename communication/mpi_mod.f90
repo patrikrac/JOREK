@@ -56,5 +56,45 @@ module mpi_mod
     endif
     get_tasks_per_node = mpi_tasks_per_node
   end function get_tasks_per_node
+
+  subroutine check_omp_default_device
+    implicit none
+    integer :: mpi_rank, mpi_size, ierr, device
+    character(len=255) :: device_env
+    integer :: status
+    integer :: length_of_value
+    logical :: omp_available
+
+    call MPI_Comm_rank(MPI_COMM_WORLD, mpi_rank, ierr)
+    call MPI_Comm_size(MPI_COMM_WORLD, mpi_size, ierr)
+
+    ! Initialize the environment variable length
+    device_env = ''
+    call get_environment_variable('OMP_DEFAULT_DEVICE', device_env, status=status)
+
+    ! Check if the environment variable was found
+    if (len_trim(device_env) > 0) then
+        read(device_env, *) device
+        call omp_set_default_device(device)
+        write(*,*) 'MPI Rank ', mpi_rank, ' using GPU ', device
+    else
+        write(*,*) 'MPI Rank ', mpi_rank, ' could not determine GPU device'
+    end if
+
+  end subroutine check_omp_default_device
+
+  subroutine omp_set_default_device(device)
+    ! Declaration of OpenMP runtime function to set the default device
+    use iso_c_binding
+    integer(kind=C_INT), intent(in) :: device
+    interface
+        subroutine omp_set_default_device_f(device) bind(C, name="omp_set_default_device")
+          use iso_c_binding
+          integer(kind=C_INT), value :: device
+        end subroutine omp_set_default_device_f
+    end interface
+    call omp_set_default_device_f(device)
+  end subroutine omp_set_default_device
+  
   
 end module mpi_mod

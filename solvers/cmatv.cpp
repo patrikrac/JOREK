@@ -41,8 +41,8 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
 
   if (offload){
     if (!my_id){std::cout<<"Using GPU"<<std::endl;}
-#pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:n_local]) device(my_id)
-#pragma omp target teams distribute device(my_id)
+#pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:n_local])
+#pragma omp target teams distribute
     for (int i = 0; i < n_local; ++i) {
       double ddum=0.0;
 #pragma omp parallel for firstprivate(i) reduction(+:ddum)
@@ -51,7 +51,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
       }
       y_tmp[i] = ddum;
     }
-#pragma omp target exit data map(from: y_tmp[0:n_local]) map(delete: x[:n]) device(my_id)
+#pragma omp target exit data map(from: y_tmp[0:n_local]) map(delete: x[:n])
   }
   else{
     if (!my_id){std::cout<<"Using CPU"<<std::endl;}

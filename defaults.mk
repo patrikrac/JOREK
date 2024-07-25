@@ -16,10 +16,10 @@ F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|gcc\|gn
 C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
 CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
 ifneq ($(F_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
-  $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
+#  $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
 ifneq ($(CXX_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
-  $(error "C++ compiler ($(CXX_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
+#  $(error "C++ compiler ($(CXX_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
 ifeq ($(COMPILER_FAMILY),)
   COMPILER_FAMILY = $(F_COMPILER_FAMILY)
@@ -245,7 +245,7 @@ ifeq (1, $(USE_PASTIX6))
   DEFINES  := $(DEFINES) -DUSE_PASTIX6
   LIBS     := $(LIBS) $(LIB_PASTIX)
   INCLUDES := $(INCLUDES) $(INC_PASTIX)
-  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++14
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ #-std=c++14
 endif
 
 ifeq (1, $(USE_WSMP))
@@ -301,7 +301,7 @@ ifeq (1, $(USE_STRUMPACK))
   DEFINES  := $(DEFINES) -DUSE_STRUMPACK
   LIBS     := $(LIBS) $(STRUMPACKLIB)
   INCLUDES := $(INCLUDES) $(STRUMPACKINC)
-  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++14
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ #-std=c++14
 endif
 
 ifeq (1, $(USE_STD_BESSELK))

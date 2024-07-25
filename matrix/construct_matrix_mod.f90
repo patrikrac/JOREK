@@ -414,21 +414,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   endif ! (.not. harmonic_matrix)
 
   ! --- Memory allocation
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
-
-  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
+  if (.not.associated(a_mat%irn)) call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
+  if (.not.associated(a_mat%jcn)) call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
+  if (.not.associated(a_mat%val)) call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
 
   a_mat%irn(1:a_mat%nnz) = 0
   a_mat%jcn(1:a_mat%nnz) = 0
   a_mat%val(1:a_mat%nnz) = 0.0d0
 
-  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
-  call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX)
-  rhs_vec%val(:) = 0.0d0 
+  rhs_vec%n  = a_mat%ng
+  if (.not.associated(rhs_vec%val)) call tr_allocatep(rhs_vec%val, Int1, rhs_vec%n, "rhs", CAT_DMATRIX)
+  rhs_vec%val(1:rhs_vec%n) = 0.0d0 
 
   call tr_allocate(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX)
   rhs_local  = 0.d0
@@ -777,7 +773,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
 
   counts = a_mat%ng
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
-  rhs_vec%n  = a_mat%ng
 
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
   
@@ -785,7 +780,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   
      
   ! --- Memory tracking
-  call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
+  call tr_locvnorms("cm_BCRhs",rhs_vec%val,rhs_vec%n)
   call tr_debug_write("ndof",a_mat%ng)
   
   ! --- Free the buffers needed by OpenMP threads (ELM-RHS etc.)
