@@ -15,6 +15,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
   int *jcn=*jcn_;
   const int n=*n_;
   const int n_local = *nl_;  
+  bool offload = false;
 
   int my_id;
   int n_cpu;
@@ -24,21 +25,23 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
   
   if (!my_id) {std::cout<<"Sparse matrix-vector product"<<std::endl;}
 
+#ifdef USE_GPU
   std::cout <<my_id<<" Number of devices: " << omp_get_num_devices() << std::endl;
   std::cout <<my_id<<" Default device: " << omp_get_default_device() << std::endl;  
-  bool offload;
 #pragma omp target defaultmap(tofrom:scalar)
   offload = !omp_is_initial_device();
   int device = offload ? 0: omp_get_initial_device();
   if (offload) {
     printf("%d Able to use offloading!\n", my_id);
   }
+#endif
     
   double *y_tmp = (double *)malloc(n_local * sizeof(double));
 
   std::chrono::steady_clock::time_point t0, t1;
   t0 = std::chrono::steady_clock::now();
 
+#ifdef USE_GPU  
   if (offload){
     if (!my_id){std::cout<<"Using GPU"<<std::endl;}
 #pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:n_local])
@@ -53,7 +56,8 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
     }
 #pragma omp target exit data map(from: y_tmp[0:n_local]) map(delete: x[:n])
   }
-  else{
+#endif
+  if (!offload){
     if (!my_id){std::cout<<"Using CPU"<<std::endl;}
 #pragma omp parallel for
     for (int i = 0; i < n_local; ++i) {

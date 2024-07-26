@@ -186,6 +186,7 @@ module mod_sparse
       call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size, a_mat%indexing)
       a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
 
+#ifdef USE_GPU
       nnz = a_mat%nnz
       nr = a_mat%nr
       val=>a_mat%val(1:nnz)
@@ -208,6 +209,7 @@ module mod_sparse
         tt1 =  real(cc)/cr
         write(*,*) "Time to update (s)", tt1 - tt0
       endif
+#endif
 
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 #endif
