@@ -57,6 +57,7 @@ module mpi_mod
     get_tasks_per_node = mpi_tasks_per_node
   end function get_tasks_per_node
 
+#ifdef USE_GPU
   subroutine check_omp_default_device
     implicit none
     integer :: mpi_rank, mpi_size, ierr, device
@@ -95,6 +96,9 @@ module mpi_mod
     end interface
     call omp_set_default_device_f(device)
   end subroutine omp_set_default_device
+
+#endif
+
   
   
 end module mpi_mod
