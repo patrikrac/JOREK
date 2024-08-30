@@ -29,11 +29,14 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
   n_tor_local = (a_mat%i_tor_max - a_mat%i_tor_min + 1)
 
   zbig = 1.d12
+
+  !$omp target teams distribute parallel do collapse(2) map(to: zbig, n_tor_local) &
+  !$omp                   private(ielm, inode, in, k, index_node, index_large_i, ilarge2)
   do i=1, n_local_elms
 
-    ielm = local_elms(i)
-
     do iv=1, n_vertex_max
+
+      ielm = local_elms(i)
 
       inode = element_list%element(ielm)%vertex(iv)
 
@@ -73,6 +76,7 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
 
     enddo  ! n_vertex
   enddo ! n_elements
+  !$omp end target teams distribute parallel do 
 
   return
 
