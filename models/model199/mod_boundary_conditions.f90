@@ -23,7 +23,7 @@ module mod_boundary_conditions
 implicit none
 contains
   subroutine boundary_conditions( my_id, node_list, element_list, bnd_node_list, local_elms,          &
-                                  n_local_elms, index_min, index_max, rhs_loc, xpoint2, xcase2,       & 
+                                  n_local_elms, group_start_idx, group_size, n_batch, index_min, index_max, rhs_loc, xpoint2, xcase2,       & 
                                   R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, psi_xpoint,  &  
                                   a_mat)
 
@@ -43,6 +43,9 @@ contains
     type (type_element_list),           intent(in)    :: element_list
     type (type_bnd_node_list),          intent(in)    :: bnd_node_list
     integer,                            intent(in)    :: local_elms(*)
+    integer,                            intent(in)    :: n_batch !< Number of batches the elements are subdivided in 
+    integer,                            intent(in)    :: group_start_idx(*) !< Starting index of each group
+    integer,                            intent(in)    :: group_size(*) !< Detailed batch size per group n_batch_elms_max=max(group_size)
     integer,                            intent(in)    :: n_local_elms
     integer,                            intent(in)    :: index_min
     integer,                            intent(in)    :: index_max
@@ -60,7 +63,7 @@ contains
 
     ! Internal parameters
     real*8                :: zbig, zbig_backup
-    integer               :: i, in, iv, inode, k
+    integer               :: i, ib, in, iv, inode, k
     integer               :: ielm
     integer               :: index_node
     integer(kind=int_all) :: ijA_position
@@ -75,9 +78,16 @@ contains
     zbig = 1.d12
     zbig_backup = zbig
 
-    do i=1, n_local_elms
+    !$omp target data map(to : node_indices, n_tor_local, zbig, zbig_backup)
 
-       ielm = local_elms(i)
+    do ib = 1, n_batch
+
+      if (group_size(ib) == 0) cycle 
+
+    !$omp target teams distribute parallel do private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
+    do i=1,  group_size(ib)
+
+       ielm = local_elms(group_start_idx(ib)+i)
 
        do iv=1, n_vertex_max
 
@@ -149,7 +159,9 @@ contains
           endif
        enddo
     enddo
-
+    !$omp end target teams distribute parallel do 
+  enddo
+  !$omp end target data
     return
   end subroutine boundary_conditions
 end module mod_boundary_conditions

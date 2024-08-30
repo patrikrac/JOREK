@@ -653,7 +653,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 
 
-!Archive ======
+!Archive ===
 ! !$omp target teams private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, omp_tm, iv) 
 
 !   omp_tm = omp_get_team_num() + 1
@@ -744,7 +744,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       ! --- Define element nodes (depends if it's refined)
       if (refinement .and. .not. harmonic_matrix) then   
         !call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
-        !        thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,node_out)
+        !        gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), node_out)
       else
         do i=1, n_vertex_max
           node_out(i) = element%vertex(i)   
@@ -790,20 +790,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   
                     call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
   
-                    !thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
-                    !gpu_struct%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local, ife) = 0.d0
-  
                     !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
                     do j = 1, n_var * n_tor_local
                       
                       do l = 1, n_var * n_tor_local
-  
+
                         index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
   
                         index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
   
                         ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
-  
+              
                         a_mat%irn(ilarge2) = index_large_i	+ j
                         a_mat%jcn(ilarge2) = index_large_k	+ l
   
@@ -822,7 +819,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                 do j = 1, n_var * n_tor_local
 
                   index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
-                !rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij) 
+
                   !$omp atomic
                   rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
                   !$omp end atomic
@@ -840,7 +837,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   
                     call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
   
-                    !thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
                     gpu_struct%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local, ife) = 0.d0
   
                     !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
@@ -854,24 +850,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                         index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
   
                         ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
-  
+
                         a_mat%irn(ilarge2) = index_large_i	+ j
                         a_mat%jcn(ilarge2) = index_large_k	+ l
-  
-                        !thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
-                        !  thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl)
+
                         gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) = gpu_struct%synch_buff((j-1)*n_var*n_tor_local+l, ife) + gpu_struct%ELM(index_ij,index_kl, ife)
-                        
-                        !a_mat%val(ilarge2) = a_mat%val(ilarge2) + ELM(index_ij,index_kl, ife)
                       enddo ! n_var * n_tor_local
   
                     enddo ! n_var * n_tor_local
-  
-                    !!$omp critical
-                    !a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) = &
-                    ! a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) +  &
-                    ! thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local)
-                    !!$omp end critical 
   
                     do a_i = 1, n_var*n_tor_local*n_var*n_tor_local
                         !$omp atomic 
@@ -903,17 +889,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     write(*,*) '****************************************'
     write(*,*) '*     matrix construction complete     *'
     write(*,*) "* Time taken: ", end_time-start_time, "s *"
-    write(*,*) '****************************************'
   endif
 
 
-  !$omp end target data
- 
+  ! TODO: Reintroduce on GPU
   ! --- Memory tracking
-  call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
   
   ! --- Apply boundary conditions.
-  call boundary_conditions(my_id, node_list, element_list,  bnd_node_list, local_elms, n_local_elms,  &
+  call boundary_conditions(my_id, node_list, element_list,  bnd_node_list, local_elms_grouped, n_local_elms, group_start_idx, group_size, n_batch, &
                            my_ind_min, my_ind_max, rhs_local, xpoint2, xcase2, R_axis, Z_axis,        & 
                            psi_axis, psi_bnd, R_xpoint, Z_xpoint, psi_xpoint, a_mat)
 
@@ -924,55 +908,71 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 
   ! --- Memory tracking
-  call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
 
   ! --- Add vacuum response (boundary integral) for free boundary computations
-  if ( freeboundary .and. ( sr%n_tor /= 0 ) ) then
-    call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
-                                  resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
-  endif
+  !TODO: Currently unsuported by the GPU implementation
+  ! if ( freeboundary .and. ( sr%n_tor /= 0 ) ) then
+  !   call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
+  !                                 resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
+  ! endif
 
-  if ( .not. harmonic_matrix ) then 
-    ! --- Summarise element_matrix comparison
-#ifdef COMPARE_ELEMENT_MATRIX
-    call MPI_Barrier(MPI_COMM_WORLD,ierr)
-    if ( difference_found ) then
-      write(*,*)
-      write(*,'(i3,a)') my_id, ' ERROR: DIFFERENCES BETWEEN ELEMENT_MATRIX AND ELEMENT_MATRIX_FFT!'
-      do i = 1, n_var
-        if ( rhs_problem(i) ) write(*,'(i5," rhs_ij_",i1)') my_id, i
-      end do
-      write(*,*)
-      do i = 1, n_var
-        do j = 1, n_var
-          if ( elm_problem(i,j) ) write(*,'(i5," amat_",2i1)') my_id, i, j
-        end do
-      end do
-      write(*,*)
-      write(*,*)
-    else
-      write(*,*)
-      write(*,'(i3,a)') my_id, ' BOTH ELEMENT_MATRIX ROUTINES SEEM TO BE CONSISTENT.'
-      write(*,*)
-    end if
-    call MPI_Barrier(MPI_COMM_WORLD,ierr)
-    if ( difference_found ) stop
-#endif
+!   if ( .not. harmonic_matrix ) then 
+!     ! --- Summarise element_matrix comparison
+! #ifdef COMPARE_ELEMENT_MATRIX
+!     call MPI_Barrier(MPI_COMM_WORLD,ierr)
+!     if ( difference_found ) then
+!       write(*,*)
+!       write(*,'(i3,a)') my_id, ' ERROR: DIFFERENCES BETWEEN ELEMENT_MATRIX AND ELEMENT_MATRIX_FFT!'
+!       do i = 1, n_var
+!         if ( rhs_problem(i) ) write(*,'(i5," rhs_ij_",i1)') my_id, i
+!       end do
+!       write(*,*)
+!       do i = 1, n_var
+!         do j = 1, n_var
+!           if ( elm_problem(i,j) ) write(*,'(i5," amat_",2i1)') my_id, i, j
+!         end do
+!       end do
+!       write(*,*)
+!       write(*,*)
+!     else
+!       write(*,*)
+!       write(*,'(i3,a)') my_id, ' BOTH ELEMENT_MATRIX ROUTINES SEEM TO BE CONSISTENT.'
+!       write(*,*)
+!     end if
+!     call MPI_Barrier(MPI_COMM_WORLD,ierr)
+!     if ( difference_found ) stop
+! #endif
 
-#ifdef NORMTRACE
-    ! --- For debugging purpose
+! #ifdef NORMTRACE
+!     ! --- For debugging purpose
 
-    call tr_locvnorms("cm_Rhs",rhs_vec%val,a_mat%ng)
-    if (my_id .eq. 0) then
-      write(fname,'(A,I6.6)')"rhs",index_now
-      call tr_vdump(fname,rhs_vec%val,a_mat%ng)
-    end if
-#endif
-  endif
+!     call tr_locvnorms("cm_Rhs",rhs_vec%val,a_mat%ng)
+!     if (my_id .eq. 0) then
+!       write(fname,'(A,I6.6)')"rhs",index_now
+!       call tr_vdump(fname,rhs_vec%val,a_mat%ng)
+!     end if
+! #endif
+!   endif
 
   counts = a_mat%ng
+  !$omp target data use_device_addr(rhs_local, rhs_vec%val) 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
+  !$omp end target data
+  
+  ! Fall back implementaiton if GPU-aware MPI is not avaliable
+  ! !$omp target update from(rhs_local)
+  ! call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
+  ! !$omp target update to(rhs_vec%val)
   rhs_vec%n  = a_mat%ng
+
+  end_time = omp_get_wtime()
+  if (my_id .eq. 0) then
+    write(*,*) "* 2nd Time taken: ", end_time-start_time, "s *"
+    write(*,*) '****************************************'
+  endif
+
+  !$omp end target data
 
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
   

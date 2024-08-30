@@ -765,6 +765,8 @@ module vacuum_response
       if ( vacuum_debug) write(*,*) 'End of routine read_starwall_response.'
     end if
 
+    !$omp target update to(sr)
+
   end subroutine read_starwall_response
   
   
@@ -1240,6 +1242,9 @@ module vacuum_response
    
     end if  
     call MPI_BARRIER(MPI_COMM_WORLD, ierr)
+
+    !$omp target enter data map(always, to: sr%i_tor) 
+    !$omp target update to(sr)
 
   end subroutine broadcast_starwall_response
   

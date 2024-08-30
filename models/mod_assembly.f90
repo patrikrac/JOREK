@@ -41,6 +41,8 @@ contains
     integer(kind=int_all)                             :: ija_position, ilarge_vp
     integer                                           :: n_tor_local
 
+    !$omp declare target 
+
     if ( (k==0) .or. (k2==0) ) return ! ignore calls for model family extensions not in use (variable number zero)
 
     n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min +1
@@ -89,6 +91,8 @@ contains
     real*8,                intent(inOUT) :: rhs_loc(*) 
     integer                              :: n_tor_local 
     logical                              :: is_local
+
+    !$omp declare target
 
     if ( (k==0) ) return ! ignore calls for model family extensions not in use (variable number zero)
 

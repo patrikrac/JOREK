@@ -28,7 +28,7 @@ module mod_elt_matrix_fft_gpu
   use mod_injection_source
   use mod_bootstrap_functions
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
-  use mod_impurity, only: radiation_function, radiation_function_linear, radiation_test
+  use mod_impurity, only: radiation_function, radiation_function_linear
   use mod_sources
   use mod_model_settings
   use mod_plasma_functions
@@ -1789,74 +1789,73 @@ module mod_elt_matrix_fft_gpu
               ! --- Construction of radiative terms, using ADAS (by default)
               !call construct_radiation_parameters() --> Forcefully inlined
               ne_SI       = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density 
-    Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)       
-    Te_corr_eV  = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
-    ! --- Radiation from background impurity
-    if (use_imp_adas .or. with_impurities) then  ! use open adas by default
-      frad_bg     = 0. 
-      dfrad_bg_dT = 0.
-  
-      do i_imp =1, n_adas
-        if (i_imp == index_main_imp) cycle
-        r_imp_bg = nimp_bg(i_imp)/(1.d20 * central_density) ! Background impurity density in JOREK units     
-        if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
-          Lrad_imp_bg = 0.0
-          dLrad_imp_bg_dT = 0.0
-          !call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),                         & 
-          !                               log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp_bg,dLrad_imp_bg_dT)
-          !call radiation_test(.true., imp_adas(i_imp),imp_cor(i_imp), log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), Lrad_imp_bg, dLrad_imp_bg_dT)
-          dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT            
-        else     
-          Lrad_imp_bg     = 0.
-          dLrad_imp_bg_dT = 0.
-        end if
-  
-        if (dLrad_imp_bg_dT/=dLrad_imp_bg_dT) then
-          write(*,*) "WARNING: dLrad_imp_bg_dT ", dLrad_imp_bg_dT
-          stop
-        end if
-  
-        frad_bg     = frad_bg + r_imp_bg * Lrad_imp_bg
-        dfrad_bg_dT = dfrad_bg_dT + r_imp_bg * dLrad_imp_bg_dT 
-  
-      end do
-  
-    else
-      ! if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
-      !   Arad_bg = 2.4d-31
-      !   Brad_bg = 20.
-      !   Crad_bg = 0.8
-      
-      !   frad_bg     = (2./3.)*(1./(central_mass*MASS_PROTON))*((MU_ZERO*central_mass*MASS_PROTON*central_density*1.d20)**(1.5d0))            &
-      !                 *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-      
-      !   dfrad_bg_dT = -(1./3.)*((MU_ZERO*central_mass*MASS_PROTON*central_density*1.d20)**(0.5d0))*(1./EL_CHG)                               &
-      !                 *2.*(nimp_bg(1)*Arad_bg/Crad_bg**2.)*(log(Te_corr_eV)-log(Brad_bg))*(1./Te_corr_eV)*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-      ! else
-      !   write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
-      !   stop
-      ! end if 
-    end if
-    
-    ! --- Radiative function for the main impurity, using interpolation
-    Lrad     = 0.
-    dLrad_dT = 0.
-  
-    if (with_impurities) then     
-      if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. rimp0 > 0.d0) then
-        !call radiation_function_linear(imp_adas(index_main_imp),imp_cor(index_main_imp),log10(ne_SI), &
-        !                               log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad,dLrad_dT)
-        Lrad     = Lrad * m_i_over_m_imp
-        dLrad_dT = dLrad_dT * m_i_over_m_imp * dTe0_corr_dT
-      end if
-  
-      if (Lrad/=Lrad .or. dLrad_dT/=dLrad_dT .or. E_ion/=E_ion .or. dE_ion_dT/=dE_ion_dT) then
-        write(*,*) "WARNING: Lrad, dLrad_dT, E_ion/=E_ion, dE_ion_dT/=dE_ion_dT = ", &
-                             Lrad, dLrad_dT, E_ion, dE_ion_dT
-        stop
-      end if
-    end if
-    ! end subroutine inline construct_radiation_parameters !TODO: Add back features regarding impurities
+              Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)
+              Te_corr_eV  = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
+              ! --- Radiation from background impurity
+              if (use_imp_adas .or. with_impurities) then  ! use open adas by default
+                frad_bg     = 0. 
+                dfrad_bg_dT = 0.
+            
+                do i_imp =1, n_adas
+                  if (i_imp == index_main_imp) cycle
+                  r_imp_bg = nimp_bg(i_imp)/(1.d20 * central_density) ! Background impurity density in JOREK units     
+                  if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
+                    Lrad_imp_bg = 0.0
+                    dLrad_imp_bg_dT = 0.0
+                    call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),                         & 
+                                                   log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp_bg,dLrad_imp_bg_dT)
+                    dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT            
+                  else     
+                    Lrad_imp_bg     = 0.
+                    dLrad_imp_bg_dT = 0.
+                  end if
+            
+                  if (dLrad_imp_bg_dT/=dLrad_imp_bg_dT) then
+                    write(*,*) "WARNING: dLrad_imp_bg_dT ", dLrad_imp_bg_dT
+                    stop
+                  end if
+            
+                  frad_bg     = frad_bg + r_imp_bg * Lrad_imp_bg
+                  dfrad_bg_dT = dfrad_bg_dT + r_imp_bg * dLrad_imp_bg_dT 
+            
+                end do
+            
+              else
+                ! if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
+                !   Arad_bg = 2.4d-31
+                !   Brad_bg = 20.
+                !   Crad_bg = 0.8
+                
+                !   frad_bg     = (2./3.)*(1./(central_mass*MASS_PROTON))*((MU_ZERO*central_mass*MASS_PROTON*central_density*1.d20)**(1.5d0))            &
+                !                 *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
+                
+                !   dfrad_bg_dT = -(1./3.)*((MU_ZERO*central_mass*MASS_PROTON*central_density*1.d20)**(0.5d0))*(1./EL_CHG)                               &
+                !                 *2.*(nimp_bg(1)*Arad_bg/Crad_bg**2.)*(log(Te_corr_eV)-log(Brad_bg))*(1./Te_corr_eV)*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
+                ! else
+                !   write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
+                !   stop
+                ! end if 
+              end if
+              
+              ! --- Radiative function for the main impurity, using interpolation
+              Lrad     = 0.
+              dLrad_dT = 0.
+            
+              if (with_impurities) then     
+                if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. rimp0 > 0.d0) then
+                  call radiation_function_linear(imp_adas(index_main_imp),imp_cor(index_main_imp),log10(ne_SI), &
+                                                 log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad,dLrad_dT)
+                  Lrad     = Lrad * m_i_over_m_imp
+                  dLrad_dT = dLrad_dT * m_i_over_m_imp * dTe0_corr_dT
+                end if
+            
+                if (Lrad/=Lrad .or. dLrad_dT/=dLrad_dT .or. E_ion/=E_ion .or. dE_ion_dT/=dE_ion_dT) then
+                  write(*,*) "WARNING: Lrad, dLrad_dT, E_ion/=E_ion, dE_ion_dT/=dE_ion_dT = ", &
+                                      Lrad, dLrad_dT, E_ion, dE_ion_dT
+                  stop
+                end if
+              end if
+              ! end subroutine inline construct_radiation_parameters !TODO: Add back features regarding impurities
     
               ! For shock capturing stabilization
               tau_sc = 0.d0
@@ -5168,17 +5167,17 @@ module mod_elt_matrix_fft_gpu
   !$omp end target teams distribute parallel do simd
 
  ! !DEBUG GPU SECTION (to be removed)
- ! !$omp target
+  !!$omp target
  ! !Print the entries of the Element one 
-!   ife = 1; mp = 1; 
+  !  ife = 1; mp = 1; 
 
-!     do i=1,n_vertex_max*n_var*n_degrees
-!       do j=1, n_vertex_max*n_var*n_degrees
-!         write(*,*) "ELM_p(1, ", j, ", ", i, "): ", ELM_p(mp,j,i,ife)
-!       enddo
-!     enddo
+  !   do i=1,n_vertex_max*n_var*n_degrees
+  !     do j=1, n_vertex_max*n_var*n_degrees
+  !       write(*,*) "ELM_p(1, ", j, ", ", i, "): ", ELM_p(mp,j,i,ife)
+  !     enddo
+  !   enddo
 
-!   write(*,*) ""
+  ! write(*,*) ""
 
 !     do i=1,n_vertex_max*n_var*n_degrees
 !       do j=1, n_vertex_max*n_var*n_degrees
@@ -5212,11 +5211,11 @@ module mod_elt_matrix_fft_gpu
 !       enddo
 !     enddo
   !ELM_p = 0.d0
-!   ELM_n = 0.d0
-!   ELM_k = 0.d0
-!   ELM_kn = 0.d0
-!   ELM_pnn = 0.d0
-!  !$omp end target
+! ELM_n = 0.d0
+!    ELM_k = 0.d0
+!    ELM_kn = 0.d0
+!    ELM_pnn = 0.d0
+!   !$omp end target
   
   if (use_fft) then
     call ELM_apply_fft_gpu(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
@@ -5887,7 +5886,6 @@ module mod_elt_matrix_fft_gpu
           dLrad_imp_bg_dT = 0.0
           !call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),                         & 
           !                               log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp_bg,dLrad_imp_bg_dT)
-          !call radiation_test(.true., imp_adas(i_imp),imp_cor(i_imp), log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), Lrad_imp_bg, dLrad_imp_bg_dT)
           dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT            
         else     
           Lrad_imp_bg     = 0.

@@ -78,18 +78,31 @@ real*8              :: xx,yy
 real*8              :: fout
 
 integer :: ix1, iy1 !< Index of closest point
+real*8  :: mx, my  !< Variables used to store min(abs(tx-xx))/min(abs(ty-yy))
 integer :: ix2, iy2 !< Index of other (usually next closest) point
 real*8  :: fx1, fx2 ! Temporary variables
+
+!$omp declare target 
 
 xx = min(max(x,minval(tx)),maxval(tx))
 yy = min(max(y,minval(ty)),maxval(ty))
 
-ix1 = minloc(abs(tx - xx), dim=1)
+!ix1 = minloc(abs(tx - xx), dim=1)
+mx = minval(abs(tx - xx))
+ix1 = 1
+do while (abs(tx(ix1) - xx) /= mx)
+  ix1 = ix1 + 1
+end do
 if (xx .ge. tx(ix1)) ix2 = ix1 + 1 ! find other index
 if (xx .lt. tx(ix1)) ix2 = ix1 - 1
 if (ix2 .gt. size(tx)) ix2 = size(tx) - 1 ! if it does not exist, extrapolate
 if (ix2 .lt. 1       ) ix2 = 2
-iy1 = minloc(abs(ty - y), dim=1)
+!iy1 = minloc(abs(ty - y), dim=1)
+my = minval(abs(ty - y))
+iy1 = 1
+do while (abs(ty(iy1) - y) /= my)
+  iy1 = iy1 + 1
+end do
 if (yy .ge. ty(iy1)) iy2 = iy1 + 1
 if (yy .lt. ty(iy1)) iy2 = iy1 - 1
 if (iy2 .gt. size(ty)) iy2 = size(ty) - 1
@@ -112,20 +125,34 @@ real*8, dimension(nz) :: fout
 
 
 integer :: ix1, iy1 !< Index of closest point
+real*8  :: mx, my  !< Variables used to store min(abs(tx-xx))/min(abs(ty-yy))
 integer :: ix2, iy2 !< Index of other (usually next closest) point
 real*8  :: fx1(nz), fx2(nz) ! Temporary variables
 
 !< Make sure the interpolation is within the data range, no extrapolation!
 
+!$omp declare target 
+
 xx = min(max(x,minval(tx)),maxval(tx))
 yy = min(max(y,minval(ty)),maxval(ty))
 
-ix1 = minloc(abs(tx - xx), dim=1)
+!ix1 = minloc(abs(tx - xx), dim=1)
+mx = minval(abs(tx - xx))
+ix1 = 1
+do while (abs(tx(ix1) - xx) /= mx)
+  ix1 = ix1 + 1
+end do
+
 if (xx .ge. tx(ix1)) ix2 = ix1 + 1 ! find other index
 if (xx .lt. tx(ix1)) ix2 = ix1 - 1
 if (ix2 .gt. size(tx)) ix2 = size(tx) - 1
 if (ix2 .lt. 1       ) ix2 = 2
-iy1 = minloc(abs(ty - yy), dim=1)
+!iy1 = minloc(abs(ty - yy), dim=1)
+my = minval(abs(ty - yy))
+iy1 = 1
+do while (abs(ty(iy1) - yy) /= my)
+  iy1 = iy1 + 1
+end do
 if (yy .ge. ty(iy1)) iy2 = iy1 + 1
 if (yy .lt. ty(iy1)) iy2 = iy1 - 1
 if (iy2 .gt. size(ty)) iy2 = size(ty) - 1
@@ -148,9 +175,11 @@ integer, intent(in) :: dim !< which dimension to interpolate in
 real*8, dimension(nz) :: fout
 
 integer :: ix1, iy1 !< Index of closest point
+real*8  :: mx, my  !< Variables used to store min(abs(tx-x))/min(abs(ty-y))
 integer :: ix2, iy2 !< Index of other (usually next closest) point
 real*8  :: fx1(nz), fx2(nz) ! Temporary variables
 
+!$omp declare target
 
 !< Make sure the interpolation is within the data range, no extrapolation!
 if ((x < minval(tx) .or. x > maxval(tx)) .and. (dim .eq. 2)) then
@@ -162,12 +191,24 @@ if ((y < minval(ty) .or. y > maxval(ty)) .and. (dim .eq. 1)) then
   return
 endif
 
-ix1 = minloc(abs(tx - x), dim=1)
+!ix1 = minloc(abs(tx - x), dim=1)
+mx = minval(abs(tx - x))
+ix1 = 1
+do while (abs(tx(ix1) - x) /= mx)
+  ix1 = ix1 + 1
+end do
+
 if (x .ge. tx(ix1)) ix2 = ix1 + 1 ! find other index
 if (x .lt. tx(ix1)) ix2 = ix1 - 1
 if (ix2 .gt. size(tx)) ix2 = size(tx) - 1 ! if it does not exist, extrapolate
 if (ix2 .lt. 1       ) ix2 = 2
-iy1 = minloc(abs(ty - y), dim=1)
+
+!iy1 = minloc(abs(ty - y), dim=1)
+my = minval(abs(ty - y))
+iy1 = 1
+do while (abs(ty(iy1) - y) /= my)
+  iy1 = iy1 + 1
+end do
 if (y .ge. ty(iy1)) iy2 = iy1 + 1
 if (y .lt. ty(iy1)) iy2 = iy1 - 1
 if (iy2 .gt. size(ty)) iy2 = size(ty) - 1

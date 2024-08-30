@@ -602,7 +602,7 @@ mpi_required = 0
                                  mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, i_tor_min=1, i_tor_max=n_tor)
 
     ! Temporary input data (to be set on compile time in the future)
-    n_batch = 10
+    n_batch = 4
     n_color = 4
     use_coloring = .true.
     ! End Temporary input data
@@ -657,7 +657,7 @@ mpi_required = 0
     !   enddo
       write(*,*) '**************************************'
       write(*,*) 'MyID: ', my_id, ' MyGPU: ', my_gpu 
-      write(*,*) 'Number of batches/groups: ', mhd_sim%n_batch
+      write(*,*) 'Number of batches/colors: ', mhd_sim%n_batch
       write(*,*) 'Local elements: ',      mhd_sim%n_local_elms
       write(*,*) 'Global size of batch/group: ', mhd_sim%max_batch_size
       write(*,*) 'Max groupsize: ', maxval(mhd_sim%group_size)

@@ -39,6 +39,8 @@ contains
 pure subroutine basisfunctions_1D_0(s,H)
   real*8, intent(in)  :: s                         !< s-coordinate in the element (in [0,1])
   real*8, intent(out) :: H(2,(n_order+1)/2)     !< Basis functions
+!$omp declare target 
+
   ! --- CUBIC
   if (n_order .eq. 3) then
     !---------------------------------------------------------- vertex (1)
@@ -67,6 +69,8 @@ pure subroutine basisfunctions_1D_1(s,H,H_s)
   real*8, intent(in)  :: s                         !< s-coordinate in the element (in [0,1])
   real*8, intent(out) :: H  (2,(n_order+1)/2)   !< Basis functions
   real*8, intent(out) :: H_s(2,(n_order+1)/2)   !< Basis functions derived with respect to s
+!$omp declare target 
+
   call basisfunctions_1D_0(s,H)
   ! --- CUBIC
   if (n_order .eq. 3) then
@@ -98,6 +102,8 @@ pure subroutine basisfunctions_1D_2(s,H,H_s,H_ss)
   real*8, intent(out) :: H   (2,(n_order+1)/2)  !< Basis functions
   real*8, intent(out) :: H_s (2,(n_order+1)/2)  !< Basis functions derived with respect to s
   real*8, intent(out) :: H_ss(2,(n_order+1)/2)  !< Basis functions derived two times with respect to s
+!$omp declare target 
+
   call basisfunctions_1D_1(s,H,H_s)
   ! --- CUBIC
   if (n_order .eq. 3) then

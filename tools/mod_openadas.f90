@@ -4,7 +4,8 @@ module mod_openadas
 use mod_interp_splinear
 implicit none
 private
-public ADF11, ADF11_all, read_ADF11, GRC_spl2
+public ADF11, ADF11_all, read_ADF11 
+public GRC_2, dGRC_dT_2, GRC_spl_2
 
 !> Custom data structure containing relevant fields from ADF11 format files (unresolved case!)
 type ADF11
@@ -195,8 +196,6 @@ real*8, intent(in)       :: temperature !< log10 temperature in K
 real*8, dimension(0:a%n_Z) :: dGRC_dT !< Generalized Radiational Coefficient at this density and temperature
 integer                  :: i_z     !< Index of charge state
 
-!$omp declare target
-
 ! If GRC exists and we are looking for a Z that is nonzero
 if (allocated(a%GRC)) then
   dGRC_dT = L2D2interp_grad(a%density,a%temperature,a%n_Z+1,a%GRC(:,:,0:a%n_Z),density,temperature,1)
@@ -207,6 +206,26 @@ else
   dGRC_dT = 0.d0
 endif
 end function dGRC_dT
+
+function dGRC_dT_2(a, density, temperature)
+  type(ADF11), intent(in) :: a           !< ADF11 datatype
+  real*8, intent(in)       :: density     !< log10 density in m^-3
+  real*8, intent(in)       :: temperature !< log10 temperature in K
+  real*8, dimension(0:a%n_Z) :: dGRC_dT_2 !< Generalized Radiational Coefficient at this density and temperature
+  integer                  :: i_z     !< Index of charge state
+  
+  !$omp declare target
+  
+  ! If GRC exists and we are looking for a Z that is nonzero
+  if (allocated(a%GRC)) then
+    dGRC_dT_2 = L2D2interp_grad(a%density,a%temperature,a%n_Z+1,a%GRC(:,:,0:a%n_Z),density,temperature,1)
+  !  do i_z = 0, a%n_z
+  !    call SL2Dinterp(a%GRCFspline(i_z),temperature,density,dfout_dx=dGRC_dT(i_z))
+  !  end do
+  else
+    dGRC_dT_2 = 0.d0
+  endif
+  end function dGRC_dT_2
 
 !> interpolation of log10 density gradient of GRC in density and temperature.
 !> Loglog gradient!
@@ -237,8 +256,6 @@ integer, intent(in)           :: z !< index in a%GRC(:,:,z) (is ionisation level
 real*8 :: GRC !< Generalized Radiational Coefficient at this density and temperature
 real*8 :: GRC_out
 
-!$omp declare target
-
 ! If GRC exists and we are looking for a Z that is nonzero
 if (allocated(a%GRC) .and. z .le. ubound(a%GRC,3) .and. z .ge. lbound(a%GRC,3)) then
   GRC_out = 10.d0**L2Dinterp(a%density,a%temperature,a%GRC(:,:,z),density,temperature)
@@ -249,6 +266,28 @@ else
 endif
 GRC = GRC_out
 end function GRC
+
+function GRC_2(a, z, density, temperature)
+  type(ADF11), intent(in) :: a           !< ADF11 datatype
+  real*8, intent(in)            :: density     !< log10 density in m^-3
+  real*8, intent(in)            :: temperature !< log10 temperature in K
+  integer, intent(in)           :: z !< index in a%GRC(:,:,z) (is ionisation level or ionisation level - 1, 1:n_z)
+  real*8 :: GRC_2 !< Generalized Radiational Coefficient at this density and temperature
+  real*8 :: GRC_out
+  
+  !$omp declare target
+  
+  ! If GRC exists and we are looking for a Z that is nonzero
+  if (allocated(a%GRC) .and. z .le. ubound(a%GRC,3) .and. z .ge. lbound(a%GRC,3)) then
+    GRC_out = 10.d0**L2Dinterp(a%density,a%temperature,a%GRC(:,:,z),density,temperature)
+    !call SL2Dinterp(a%GRCFspline(z),temperature,density,fout=GRC)
+    !GRC = 10.d0**GRC
+  else
+    GRC_out = 0.d0
+  endif
+  GRC_2 = GRC_out
+  end function GRC_2
+  
 
 !> interpolation of log10 values of GRC in density and temperature
 subroutine GRC_spl(a, z, density, temperature, GRC_out, dGRC_dT_out, dGRC_dn_out)
@@ -280,7 +319,7 @@ if (present(dGRC_dn_out)) dGRC_dn_out = dGRC_dn
 
 end subroutine GRC_spl
 
-subroutine GRC_spl2(a, z, density, temperature, GRC_out, dGRC_dT_out, dGRC_dn_out)
+subroutine GRC_spl_2(a, z, density, temperature, GRC_out, dGRC_dT_out, dGRC_dn_out)
   type(ADF11), intent(in)      :: a           !< ADF11 datatype
   real*8, intent(in)            :: density     !< log10 density in m^-3
   real*8, intent(in)            :: temperature !< log10 temperature in K
@@ -309,7 +348,7 @@ subroutine GRC_spl2(a, z, density, temperature, GRC_out, dGRC_dT_out, dGRC_dn_ou
   if (present(dGRC_dT_out)) dGRC_dT_out = dGRC_dT
   if (present(dGRC_dn_out)) dGRC_dn_out = dGRC_dn
   
-  end subroutine GRC_spl2
+  end subroutine GRC_spl_2
 
 
 end module mod_openadas

@@ -232,13 +232,13 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
     
     ! Modified for GPU puposes
     !call ad_deuterium%scd%interp( 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
-    call GRC_spl2(ad_deuterium%scd, 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
+    call GRC_spl_2(ad_deuterium%scd, 0, ne_si_log10, Te_si_log10, Sion_T, dSion_dT)
     !call ad_deuterium%acd%interp( 1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
-    call GRC_spl2(ad_deuterium%acd,  1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
+    call GRC_spl_2(ad_deuterium%acd,  1, ne_si_log10, Te_si_log10, Srec_T, dSrec_dT)
     !call ad_deuterium%prb%interp( 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
-    call GRC_spl2(ad_deuterium%prb, 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
+    call GRC_spl_2(ad_deuterium%prb, 1, ne_si_log10, Te_si_log10, LradDcont_T, dLradDCont_dT)
     !call ad_deuterium%plt%interp( 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
-    call GRC_spl2(ad_deuterium%plt, 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
+    call GRC_spl_2(ad_deuterium%plt, 0, ne_si_log10, Te_si_log10, LradDrays_T, dLradDrays_dT)
 
     if ( Te_eV < 0.2d0) then  ! --- Don't radiate or ionize below 0.2 eV, recombination allowed
       LradDcont_T   = 0.d0

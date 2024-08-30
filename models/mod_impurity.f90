@@ -153,15 +153,15 @@ module mod_impurity
 
     !$omp declare target 
     
-    !call cor%interp_linear(density,temperature,rad_out=rad)
+    call interpolate_coronal_2(cor,density,temperature,rad) !call cor%interp_linear(density,temperature,rad_out=rad)
     Lrad = rad / (10.0**density) ! This is to recover the radiation coefficient
     if (present(dLrad_dT)) then
-      !call cor%interp_linear(density,temperature,p_out=p,p_Te_out=p_Te)
-      !dradRB_dT = ad%PRB%interp_grad_T(density,temperature) !Loglog gradient still!!!
-      !dradLT_dT = ad%PLT%interp_grad_T(density,temperature) !Loglog gradient still!!!
+      call interpolate_coronal_3(cor,density,temperature,p,p_Te) !call cor%interp_linear(density,temperature,p_out=p,p_Te_out=p_Te)
+      dradRB_dT = dGRC_dT_2(ad%PRB, density, temperature) !dradRB_dT = ad%PRB%interp_grad_T(density,temperature) !Loglog gradient still!!!
+      dradLT_dT = dGRC_dT_2(ad%PLT, density, temperature) !dradLT_dT = ad%PLT%interp_grad_T(density,temperature) !Loglog gradient still!!!
       do iz=0,ad%n_Z
-        !radRB     = ad%PRB%interp_linear(iz,density,temperature)
-        !radLT     = ad%PLT%interp_linear(iz,density,temperature)
+        radRB = GRC_2(ad%PRB, iz, density, temperature) !radRB     = ad%PRB%interp_linear(iz,density,temperature)
+        radLT = GRC_2(ad%PLT, iz, density, temperature) !radLT     = ad%PLT%interp_linear(iz,density,temperature)
         rad_p(iz)   = radRB + radLT
         drad_dT(iz) = dradRB_dT(iz) * radRB / (10.0**temperature) &
                       + dradLT_dT(iz) * radLT / (10.0**temperature) ! Convert to normal gradient
@@ -253,28 +253,4 @@ module mod_impurity
 
 end subroutine output_coronal
 
-
-subroutine radiation_test(opt_ju, ad, cor, density, temperature, Lrad, dLrad_dT)
-  use phys_module
-  use mod_openadas
-  use mod_coronal
-
-  implicit none
-
-  logical         ,intent(in) ::opt_ju
-  type(adf11_all), intent(in) :: ad
-  type(coronal), intent(in)   :: cor
-  real*8, intent(in)         :: density, temperature
-  real*8, intent(out)        :: Lrad, dLrad_dT
-
-  integer :: a,b
-
-  !$omp declare target 
-
-  b = 2
-
-  a = b + 2
-
-
-end subroutine radiation_test
 end module mod_impurity

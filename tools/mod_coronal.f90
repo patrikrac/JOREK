@@ -12,6 +12,8 @@ public coronal
 public specific_coronal_equilibrium
 public coronal_prad
 
+public interpolate_coronal_2, interpolate_coronal_3
+
 !> Coronal equilibrium datatype
 type coronal
   integer :: n_Z                          !< Atomic number
@@ -234,8 +236,6 @@ real*8, dimension(0:cor%n_Z)    :: p, dp_dT    !< distribution of charge states 
 real*8, dimension(0:cor%n_Z)    :: Z           !< The charge number at each charge state
 integer                         :: iz
 
-!$omp declare target
-
 p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
 dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
 
@@ -272,6 +272,58 @@ if (present(rad_Te_out)) then
   rad_Te_out = L2Dinterp(cor%density,cor%temperature,cor%Prad_1T(:,:),density,temperature)
 endif
 end subroutine interpolate_coronal
+
+subroutine interpolate_coronal_2(cor, density, temperature, rad_out)
+type(coronal), intent(in)      :: cor         !< Coronal equilibrium type
+real*8, intent(in)              :: density     !< log10 density (m^-3)
+real*8, intent(in)              :: temperature !< log10 temperature (K)
+real*8, intent(out), optional   :: rad_out !< radiated power according to coronal equilibrium and its derivatives
+
+real*8, dimension(0:cor%n_Z)    :: p, dp_dT    !< distribution of charge states (sum = 1)
+real*8, dimension(0:cor%n_Z)    :: Z           !< The charge number at each charge state
+integer                         :: iz
+
+!$omp declare target
+
+p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
+dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
+
+if (abs(sum(p)-1.)>1.d-3) then
+write(*,*) "WARNING: Interpolation returns non-unity total fractional abundance, probably approaching ADAS parameter boundary!"
+write(*,*) "sum(p)=",sum(p),", log10(T_e(K))=",temperature,", log10(n_e(m^-3))=",density
+endif
+
+if (present(rad_out)) then
+rad_out = L2Dinterp(cor%density,cor%temperature,cor%Prad(:,:),density,temperature)
+!call SL2Dinterp(cor%PradFspline,temperature,density,fout=rad_out)
+endif
+
+end subroutine interpolate_coronal_2
+
+subroutine interpolate_coronal_3(cor, density, temperature, p_out, p_Te_out)
+type(coronal), intent(in)      :: cor         !< Coronal equilibrium type
+real*8, intent(in)              :: density     !< log10 density (m^-3)
+real*8, intent(in)              :: temperature !< log10 temperature (K)
+real*8, intent(out), optional, dimension(0:cor%n_Z) :: p_out, p_Te_out !< distribution of charge states (sum = 1)
+
+real*8, dimension(0:cor%n_Z)    :: p, dp_dT    !< distribution of charge states (sum = 1)
+real*8, dimension(0:cor%n_Z)    :: Z           !< The charge number at each charge state
+integer                         :: iz
+
+!$omp declare target
+
+p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
+dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
+
+if (abs(sum(p)-1.)>1.d-3) then
+write(*,*) "WARNING: Interpolation returns non-unity total fractional abundance, probably approaching ADAS parameter boundary!"
+write(*,*) "sum(p)=",sum(p),", log10(T_e(K))=",temperature,", log10(n_e(m^-3))=",density
+endif
+
+if (present(p_out))    p_out    = p/sum(p)
+if (present(p_Te_out)) p_Te_out = dp_dT/sum(p)
+
+end subroutine interpolate_coronal_3
 
 
 !> Linear interpolation of coronal model charge at specific density and temperature.

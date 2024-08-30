@@ -7,7 +7,7 @@ module vacuum
   
   implicit none
 
-  !$omp declare target (current_FB_fact)
+  !$omp declare target (current_FB_fact, sr)
   
   !> @name General parameters
   logical, parameter  :: vacuum_debug          = .false. !< Enable additional output and tests
@@ -504,6 +504,8 @@ module vacuum
     
     ! --- Local variables
     integer :: i
+
+    !$omp declare target
     
     ! --- Free boundary conditions only if STARWALL response provided for this toroidal harmonic
     is_freebound = .false.

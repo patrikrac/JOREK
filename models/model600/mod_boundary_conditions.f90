@@ -24,7 +24,7 @@ contains
 !*******************************************************************************
 
 subroutine boundary_conditions( my_id, node_list, element_list, bnd_node_list, local_elms,& 
-                                n_local_elms, index_min, index_max, rhs_loc, xpoint2,     &
+                                n_local_elms, group_start_idx, group_size, n_batch, index_min, index_max, rhs_loc, xpoint2,     &
                                 xcase2, R_axis, Z_axis, psi_axis, psi_bnd,                &
                                 R_xpoint, Z_xpoint, psi_xpoint, a_mat)
 
@@ -52,6 +52,9 @@ type (type_node_list),              intent(in)    :: node_list
 type (type_element_list),           intent(in)    :: element_list
 type (type_bnd_node_list),          intent(in)    :: bnd_node_list
 integer,                            intent(in)    :: local_elms(*)
+integer,                            intent(in)    :: n_batch !< Number of batches the elements are subdivided in 
+integer,                            intent(in)    :: group_start_idx(*) !< Starting index of each group
+integer,                            intent(in)    :: group_size(*) !< Detailed batch size per group n_batch_elms_max=max(group_size)
 integer,                            intent(in)    :: n_local_elms
 integer,                            intent(in)    :: index_min
 integer,                            intent(in)    :: index_max
@@ -74,7 +77,7 @@ real*8  :: ps0_b, T0_b, Ti0_b, Te0_b, u0_b, Vpar0_b, Vpar0_bb, T0_bb, Ti0_bb, Te
 real*8  :: Btot, grad_psi, u0_s, u0_t, u0_x, u0_y
 real*8  :: element_size_s, element_size_t, element_size_0, element_size_3
 real*8  :: H1(2,n_degrees_1d), H1_s(2,n_degrees_1d), H1_ss(2,n_degrees_1d)
-integer :: i, in, iv, iv2, iv3, inode, inode2, inode3, k
+integer :: i, ib, in, iv, iv2, iv3, inode, inode2, inode3, k
 integer :: index_large_i, index_node, index_node2, index_node3, ielm
 integer(kind=int_all) :: ijA_position,ijA_position2
 integer :: ilarge2, kv, kT, kTi, kTe, ku, kn, ilarge_vv, ilarge_vT, ilarge_vus, ilarge_vn
@@ -159,9 +162,21 @@ zbig_backup = zbig
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
 
-do i=1, n_local_elms !=== do elements
+!$omp target data map(to: N_rmp_har_block_size, psi_test, sigmo_fonc, zbig, zbig_backup, establish_RMP, psi_RMP_cos1, dpsi_RMP_cos_dR1, dpsi_RMP_cos_dZ1, psi_RMP_sin1, dpsi_RMP_sin_dR1, dpsi_RMP_sin_dZ1, node_indices)
 
-  ielm = local_elms(i)
+do ib = 1, n_batch
+
+  if (group_size(ib) == 0) cycle 
+
+!$omp target teams distribute parallel do private(ielm, i_bnd, inode, R_mid, Z_mid, R_center, Z_center, iv2, iv3, iv, idir, inode2, inode3, s_constant_boundary, &
+!$omp                               t_constant_boundary, iv_dir, iv_perp_dir, normal_direction, bnd_type, in, zbig, index_node, Rnode, Rnode, dRnode_ds, Znode, dZnode_ds, dRnode_dt, dZnode_dt, &
+!$omp                               delta_psi_rmp, delta_psi_rmp_dR, delta_psi_rmp_dZ, delta_psi_rmp_ds, index_large_i, index_node2, index_node3, &
+!$omp                               apply_psi_BC, apply_current_BC, apply_cs, index_tmp, kk, ll, k, &
+!$omp                               Mach1BC, Mach1BC_v, Mach1BC_T, Mach1BC_u,dMach1BC, dMach1BC_v, dMach1BC_T, dMach1BC_Ti, dMach1BC_Te, dMach1BC_Tb, dMach1BC_ubb, &
+!$omp                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb)
+do i=1, group_size(ib) !=== do elements
+
+  ielm = local_elms(group_start_idx(ib)+i)
 
   i_bnd = 0
 
@@ -727,6 +742,11 @@ do i=1, n_local_elms !=== do elements
   enddo         !=== enddo vertex
  
 enddo           !=== do elements
+!$omp end target teams distribute parallel do 
+
+enddo
+
+!$omp end target data
 
 if (RMP_on) then
   if (allocated(psi_RMP_cos1))         call tr_deallocate(psi_RMP_cos1,"psi_RMP_cos1",CAT_UNKNOWN)
