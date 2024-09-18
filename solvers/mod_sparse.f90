@@ -69,10 +69,9 @@ module mod_sparse
     verbose = solver%verbose.and.(my_id.eq.0)
 #ifdef SAVEMATRIX
     write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
-    call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-                           a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val, &
-                           a_mat%index_min(my_id+1),a_mat%index_max(my_id+1), &
-                           a_mat%block_size)
+    call save_mat_h5(fname=fname, ng=a_mat%ng, nl=a_mat%ng, nnz=a_mat%nnz, &
+                     irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, rhs=rhs_vec%val, &
+                     block_size=a_mat%block_size)
 #endif
 
     if (.not.solver%iterative) then
@@ -183,7 +182,7 @@ module mod_sparse
 #else
 
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
-      call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size, a_mat%indexing)
+      call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size)
       a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
 
 #ifdef USE_GPU

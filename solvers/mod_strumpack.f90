@@ -254,7 +254,7 @@ module mod_strumpack
       endif
       
 #if (!defined(USEMKL))
-      call convert_sorting(nnz_d, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size, a_mat%indexing)
+      call convert_sorting(nnz_d, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size)
 #endif
 
       irn_c = c_loc(a_mat%irn); jcn_c = c_loc(a_mat%jcn); val_c = c_loc(a_mat%val); dist_c = c_loc(distr)
