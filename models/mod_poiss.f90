@@ -191,14 +191,18 @@ if (my_id == 0) then
   a_mat%ng  = n_AA
   a_mat%nnz  = nz_AA
   a_mat%comm = MPI_COMM_SELF
+  
+  if (.not.associated(a_mat%irn)) allocate(a_mat%irn(a_mat%nnz))
+  if (.not.associated(a_mat%jcn)) allocate(a_mat%jcn(a_mat%nnz))
+  if (.not.associated(a_mat%val)) allocate(a_mat%val(a_mat%nnz))
 
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"a_mat_eq",CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"a_mat_eq",CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"a_mat_eq",CAT_DMATRIX)
-
-  call tr_allocatep(a_mat%val,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
-  call tr_allocatep(a_mat%irn,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
-  call tr_allocatep(a_mat%jcn,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"a_mat_eq",CAT_DMATRIX)
+  !
+  !call tr_allocatep(a_mat%val,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
+  !call tr_allocatep(a_mat%irn,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
+  !call tr_allocatep(a_mat%jcn,int1,a_mat%nnz,"a_mat_eq",CAT_DMATRIX)
 
   a_mat%irn(1:a_mat%nnz) = 0
   a_mat%jcn(1:a_mat%nnz) = 0
@@ -801,9 +805,10 @@ if (my_id == 0) then
     enddo     ! nodes
   endif       ! refinement
 
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"a_mat_eq",CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"a_mat_eq",CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"a_mat_eq",CAT_DMATRIX)
+  !if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"a_mat_eq",CAT_DMATRIX)
+  call a_mat%reset  
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs_eq",CAT_DMATRIX)
 
 end if ! my_id == 0

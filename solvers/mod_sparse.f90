@@ -182,7 +182,8 @@ module mod_sparse
 #else
 
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
-      call convert_sorting(a_mat%nnz, a_mat%irn, a_mat%jcn, a_mat%val, a_mat%block_size)
+      call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size, &
+                           coo_to_csr_map=a_mat%coo_to_csr_map, csr_mapped=a_mat%csr_mapped)
       a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
 
 #ifdef USE_GPU

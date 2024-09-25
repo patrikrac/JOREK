@@ -36,7 +36,8 @@ module mod_sparse_matrix
     logical                                      :: row_distributed = .false.
     logical                                      :: col_distributed = .false.
     logical                                      :: reduced = .false. !< matrix is available on all comm ranks (not distribued)
-    logical                                      :: is_mapped = .false.  !<matrix in mapped to the device
+    logical                                      :: csr_mapped = .false.     !< matrix mapping to CSR format is determined
+    logical                                      :: device_mapped = .false.  !<matrix in mapped to the device
 
   contains
     procedure :: copy_to
@@ -193,6 +194,9 @@ module mod_sparse_matrix
     self%row_distributed = .false.
     self%col_distributed = .false.
     self%reduced = .false.
+    self%csr_mapped = .false.
+    self%device_mapped = .false.
+    
   end subroutine reset
   
 end module mod_sparse_matrix
