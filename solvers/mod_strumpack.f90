@@ -256,7 +256,7 @@ module mod_strumpack
 #if (!defined(USEMKL))
       if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(a_mat%nnz/a_mat%block_size))
       call convert_sorting(nnz=nnz_d, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size, &
-                           coo_to_csr_map=a_mat%coo_to_csr_map, csr_mapped=a_mat%csr_mapped)      
+                           coo_to_csr_map=a_mat%coo_to_csr_map, csr_mapped=a_mat%csr_mapped)
 #endif
 
       irn_c = c_loc(a_mat%irn); jcn_c = c_loc(a_mat%jcn); val_c = c_loc(a_mat%val); dist_c = c_loc(distr)
@@ -271,7 +271,7 @@ module mod_strumpack
       deallocate(distr)
       dist_c = c_loc(spss%distr)
       
-      call spk_set_mat(n_d,dist_c,irn_c,jcn_c,val_c,spss%sscp,spss%comm,upd)
+      call spk_set_mat(n_d, dist_c, irn_c, jcn_c, val_c, spss%sscp, spss%comm,upd)
 
       call MPI_Barrier(spss%comm,ierr)
 

@@ -225,7 +225,8 @@ contains
     irn(1:nnz) = irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
     n_blocks = nnz/block_size
 
-    write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "n_blocks", n_blocks, "residue", mod(nnz, block_size)
+    write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
+                                                        "n_blocks", n_blocks, "residue", mod(nnz, block_size)
     
     if (csr_mapped) then
       allocate(iptr(nloc+1))
@@ -265,7 +266,6 @@ contains
     if ((iptr(nloc+1)-1) /= nnz) write(*,*) "Warning: iptr(nloc+1)", iptr(nloc+1) - 1 
 
     ! Initialize coo_to_csr_map with original indices
-    !allocate(coo_to_csr_map(n_blocks))
     do i = 1, n_blocks
       coo_to_csr_map(i) = i
     enddo
@@ -310,7 +310,6 @@ contains
                     jcn_tmp(cnt:cnt + block_size - 1) = jcn(i:i + block_size - 1)
                     val_tmp(cnt:cnt + block_size - 1) = val(i:i + block_size - 1)
                     map_tmp((cnt-1)/block_size + 1) = coo_to_csr_map((i-1)/block_size + 1)  ! Update the map
-                    map_tmp((cnt-1)/block_size + 1) = 1
                     cnt = cnt + block_size
                 endif
             enddo
@@ -355,6 +354,7 @@ subroutine in_place_permutation(arr, ari, index_map, n, block_size)
         if (.not. visited(i)) then
             ! Start a new cycle
             current = i
+            !write(*,*) "current", current
             
             tempr(1:block_size) = arr((i-1)*block_size + 1:i*block_size)
             tempi(1:block_size) = ari((i-1)*block_size + 1:i*block_size)

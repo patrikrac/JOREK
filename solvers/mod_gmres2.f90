@@ -122,7 +122,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
       if ((rho < atol).or.(rho/rho0 < rtol).or.(totit >= maxit)) then
         no_conv = .false.
         nrit = it-1
-        solver%iter_gmres = it
+        solver%iter_gmres = totit
         exit
       endif
 
