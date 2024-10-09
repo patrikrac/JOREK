@@ -32,7 +32,7 @@ module mod_sparse
     use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
-    use sorting_module, only : convert_sorting
+    use sorting_module, only : convert_sorting, set_csr_permutations
     use mpi_mod
 
     implicit none
@@ -182,10 +182,17 @@ module mod_sparse
 #else
 
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
-      call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size, &
-                           coo_to_csr_map=a_mat%coo_to_csr_map, csr_mapped=a_mat%csr_mapped)
+                           
+      call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
 
-      a_mat%nr = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
+      call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size)
+      
+      !do i=1, a_mat%nr+1
+      !  if (a_mat%irn(i).ne.a_mat%iptr(i)) write(*,*) "Error"
+      !enddo
+      !call exit(0)
+
+      
 
 #ifdef USE_GPU
       nnz = a_mat%nnz

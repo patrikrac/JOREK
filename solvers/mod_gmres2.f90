@@ -9,12 +9,12 @@ module mod_gmres2
   public :: gmres2_driver
   
   interface
-    subroutine cmatv(x, y, a, irn, jcn, n, nl, commg) bind(C)
+    subroutine cmatv(x, y, a, irn, jcn, csr, n, nl, block_size, commg) bind(C)
       use iso_c_binding
       implicit none
       integer :: commg
-      integer :: n, nl
-      type(c_ptr) :: x, y, a, irn, jcn
+      integer :: n, nl, block_size
+      type(c_ptr) :: x, y, a, irn, jcn, csr
     end subroutine cmatv
   end interface
 
@@ -71,7 +71,8 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   do while (no_conv)
 
     !call matv(a_mat, x, V(1:n),irn,jcn,val)
-    call cmatv(c_loc(x), c_loc(V(1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), a_mat%ng, a_mat%nr, a_mat%comm)
+    call cmatv(c_loc(x), c_loc(V(1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), &
+               c_loc(a_mat%coo_to_csr_map), a_mat%ng, a_mat%nr, a_mat%block_size, a_mat%comm)
     !write(*,"(A5,X,E18.10)") "after", dnrm2(n, V(1:n), 1);
     call prec(solver, V(1:n), V(1:n), n, MPI_GLOB, MPI_COMM_N)
     !write(*,"(A5,X,E18.10)") "after", dnrm2(n, V(1:n), 1);
@@ -93,7 +94,8 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     do it = 1, restart
       totit = totit +1
       !call matv(a_mat, V((it-1)*n+1:(it-1)*n+n), V(it*n+1:it*n+n),irn,jcn,val)
-      call cmatv(c_loc(V((it-1)*n+1)), c_loc(V(it*n+1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), a_mat%ng, a_mat%nr, a_mat%comm)
+      call cmatv(c_loc(V((it-1)*n+1)), c_loc(V(it*n+1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), &
+                 c_loc(a_mat%coo_to_csr_map), a_mat%ng, a_mat%nr, a_mat%block_size, a_mat%comm)
       call prec(solver, V(it*n+1:it*n+n), V(it*n+1:it*n+n), n, MPI_GLOB, MPI_COMM_N)
       if (GSC) then ! Gram-Schmidt Classical
         call dgemv('C', n, it, 1.d0, V(1), n, V(it*n+1), 1, 0.d0, hess((it-1)*ldh+1), 1)

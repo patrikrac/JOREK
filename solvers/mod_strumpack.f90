@@ -254,9 +254,7 @@ module mod_strumpack
       endif
       
 #if (!defined(USEMKL))
-      if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(a_mat%nnz/a_mat%block_size))
-      call convert_sorting(nnz=nnz_d, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size, &
-                           coo_to_csr_map=a_mat%coo_to_csr_map, csr_mapped=a_mat%csr_mapped)
+      call convert_sorting(nnz=nnz_d, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size)
 #endif
 
       irn_c = c_loc(a_mat%irn); jcn_c = c_loc(a_mat%jcn); val_c = c_loc(a_mat%val); dist_c = c_loc(distr)

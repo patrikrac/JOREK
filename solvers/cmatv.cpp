@@ -6,15 +6,17 @@
 #include <mpi.h>
 #include <omp.h>
 
-extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **jcn_, int *n_, int *nl_, MPI_Fint *commg_){
+extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, MPI_Fint *commg_){
 
   double *x=*x_;
   double *y=*y_;
   double *a=*a_;
   int *irn=*irn_;
   int *jcn=*jcn_;
+  int *csr=*csr_;
+  const int block_size=*block_size_;
   const int n=*n_;
-  const int n_local = *nl_;  
+  const int nl = *nl_;  
   bool offload = false;
 
   int my_id;
@@ -36,7 +38,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
   }
 #endif
     
-  double *y_tmp = (double *)malloc(n_local * sizeof(double));
+  double *y_tmp = (double *)malloc(nl * sizeof(double));
 
   std::chrono::steady_clock::time_point t0, t1;
   t0 = std::chrono::steady_clock::now();
@@ -44,9 +46,9 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
 #ifdef USE_GPU  
   if (offload){
     if (!my_id){std::cout<<"Using GPU"<<std::endl;}
-#pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:n_local])
+#pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:nl])
 #pragma omp target teams distribute
-    for (int i = 0; i < n_local; ++i) {
+    for (int i = 0; i < nl; ++i) {
       double ddum=0.0;
 #pragma omp parallel for firstprivate(i) reduction(+:ddum)
       for (int j = irn[i]-1; j < irn[i + 1]-1; ++j) {
@@ -54,23 +56,26 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
       }
       y_tmp[i] = ddum;
     }
-#pragma omp target exit data map(from: y_tmp[0:n_local]) map(delete: x[:n])
+#pragma omp target exit data map(from: y_tmp[0:nl]) map(delete: x[:n])
   }
 #endif
   if (!offload){
     if (!my_id){std::cout<<"Using CPU"<<std::endl;}
 #pragma omp parallel for
-    for (int i = 0; i < n_local; ++i) {
+    for (int i = 0; i < nl; ++i) {
       y_tmp[i] = 0.0;
       for (int j = irn[i]-1; j < irn[i + 1]-1; ++j) {
-          y_tmp[i] += a[j] * x[jcn[j]-1];
+        int ib = j/block_size;
+        int k = (csr[ib]-1)*block_size + j%block_size;
+        //y_tmp[i] += a[k] * x[jcn[k]-1];        
+        y_tmp[i] += a[j] * x[jcn[j]-1];
       }
     }
   }
 
   int *rc = new int[n_cpu];
   int *rd = new int[n_cpu];
-  MPI_Allgather(&n_local, 1, MPI_INT, rc, 1, MPI_INT, commg);
+  MPI_Allgather(&nl, 1, MPI_INT, rc, 1, MPI_INT, commg);
 
   rd[0] = 0;
   for (int i=1; i<n_cpu; i++){
@@ -78,7 +83,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
   }
 
   MPI_Barrier(commg); 
-  MPI_Allgatherv(y_tmp, n_local, MPI_DOUBLE, y, rc, rd, MPI_DOUBLE, commg);
+  MPI_Allgatherv(y_tmp, nl, MPI_DOUBLE, y, rc, rd, MPI_DOUBLE, commg);
 
   free(y_tmp);
   

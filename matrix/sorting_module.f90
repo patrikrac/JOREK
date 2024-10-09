@@ -6,7 +6,7 @@ module sorting_module
   use mod_integer_types
   implicit none
   private
-  public remove_duplicates, convert2csr, convert_sorting
+  public remove_duplicates, convert2csr, convert_sorting, set_csr_permutations
 
 #define INTSIZE 8
 #define CINT c_int64_t
@@ -193,7 +193,7 @@ contains
   !> Convert to CSR while sorting column-wise
   !! based on matrix being structured in consecutive (non-uniform)
   !! blocks of irn values
-  subroutine convert_sorting(nnz, irn, jcn, val, block_size, coo_to_csr_map, csr_mapped)
+  subroutine convert_sorting(nnz, irn, jcn, val, block_size)
 
     use, intrinsic :: iso_c_binding
     use mod_integer_types
@@ -201,13 +201,11 @@ contains
     integer(kind=int_all), intent(in) :: nnz
     integer, intent(in) :: block_size
     integer(kind=int_all), dimension(:), pointer :: irn, jcn
-    integer(kind=int_all), dimension(:), pointer :: coo_to_csr_map
     real(kind=c_double), dimension(:), pointer   :: val
     logical :: csr_mapped
 
     integer(kind=int_all), dimension(:), allocatable :: jcn_tmp, indmin, indmax, iblock, iptr
     real(kind=c_double),  dimension(:), allocatable :: val_tmp
-    integer(kind=int_all), dimension(:), allocatable :: map_tmp
 
     integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_blocks
     integer :: n_irn_block, ib
@@ -227,24 +225,7 @@ contains
 
     write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
                                                         "n_blocks", n_blocks, "residue", mod(nnz, block_size)
-    
-    if (csr_mapped) then
-      allocate(iptr(nloc+1))
-      iptr(1:nloc+1) = 0
-      iptr(1) = 1
-      do i = 1, nnz, block_size
-        iptr(irn(i) + 1) = iptr(irn(i) + 1) + block_size
-      enddo
-      do i = 2, nloc + 1
-        iptr(i) = iptr(i) + iptr(i-1)
-      enddo
-      if ((iptr(nloc+1)-1) /= nnz) write(*,*) "Warning: iptr(nloc+1)", iptr(nloc+1) - 1
-      irn(1:nloc + 1) = iptr(1:nloc + 1)
-      deallocate(iptr)
-      call in_place_permutation(val, jcn, coo_to_csr_map, n_blocks, block_size)
-      return
-    endif
-        
+       
     allocate(indmin(nloc), indmax(nloc), iptr(nloc+1))
    
     iptr = 0
@@ -265,9 +246,132 @@ contains
 
     if ((iptr(nloc+1)-1) /= nnz) write(*,*) "Warning: iptr(nloc+1)", iptr(nloc+1) - 1 
 
+    ! Determine the number of irn-blocks
+    n_irn_block = 1
+    do idum = 2, nloc
+        if (indmin(idum) > indmax(idum - 1)) n_irn_block = n_irn_block + 1
+    enddo
+
+    allocate(iblock(n_irn_block + 1))
+    iblock(1) = 1
+    iblock(n_irn_block + 1) = nloc + 1
+    ib = 2
+
+    do idum = 2, nloc
+        if (indmin(idum) > indmax(idum - 1)) then
+            iblock(ib) = idum  ! min irn belonging to block
+            ib = ib + 1
+        endif
+    enddo
+
+    ! Find maximal block size for temporary buffer allocation
+    ni = 0
+    do ib = 1, n_irn_block
+        n1 = indmin(iblock(ib))
+        n2 = indmax(iblock(ib + 1) - 1)
+        ni = max(ni, n2 - n1 + 1)
+    enddo
+
+    allocate(jcn_tmp(ni), val_tmp(ni))
+
+!$omp parallel do private(jcn_tmp, val_tmp, cnt, n1, n2, ni, idum, i, ib) shared(jcn, val, irn, iblock, indmin, indmax, block_size)
+    do ib = 1, n_irn_block
+        cnt = 1
+        n1 = indmin(iblock(ib))
+        n2 = indmax(iblock(ib + 1) - 1)
+        ni = n2 - n1 + 1
+        do idum = iblock(ib), iblock(ib + 1) - 1
+            do i = indmin(idum), indmax(idum), block_size
+                if (irn(i) == idum) then
+                    jcn_tmp(cnt:cnt + block_size - 1) = jcn(i:i + block_size - 1)
+                    val_tmp(cnt:cnt + block_size - 1) = val(i:i + block_size - 1)
+                    cnt = cnt + block_size
+                endif
+            enddo
+        enddo
+        jcn(n1:n2) = jcn_tmp(1:ni)
+        val(n1:n2) = val_tmp(1:ni)
+    enddo
+    deallocate(jcn_tmp, val_tmp)
+    
+    irn(1:nloc + 1) = iptr(1:nloc + 1)
+
+    deallocate(indmin, indmax, iptr)
+    deallocate(iblock)
+
+    call system_clock(count=cc, count_rate=cr)
+    t1 = real(cc) / cr
+    write(*,*) "Sorting/csr time (s) =", t1 - t0
+
+end subroutine convert_sorting
+
+subroutine set_csr_permutations(a_mat, irn)
+    use, intrinsic :: iso_c_binding
+    use mod_integer_types
+    use data_structure, only: type_SP_MATRIX
+
+    type(type_SP_MATRIX) :: a_mat
+    integer(kind=int_all) :: nnz
+    integer :: block_size
+    integer(kind=int_all), dimension(:), pointer :: irn
+
+    integer(kind=int_all), dimension(:), allocatable :: indmin, indmax, iblock, iptr
+    integer(kind=int_all), dimension(:), allocatable :: map_tmp
+
+    integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_blocks
+    integer :: n_irn_block, ib
+
+    logical :: check
+
+    integer :: cc, cr
+    real t0, t1
+
+    call system_clock(count=cc, count_rate=cr)
+    t0 = real(cc)/cr
+
+    block_size = a_mat%block_size
+    nnz = a_mat%nnz
+    
+    irn0 = minval(irn(1:nnz))
+    nloc = maxval(irn(1:nnz)) - irn0 + 1
+    if (a_mat%nr.ne.nloc) then
+      write(*,*) "ERROR in matrix strucutre"
+      call exit(1)
+    endif
+    irn(1:nnz) = irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
+    n_blocks = nnz/block_size
+
+    write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
+                                                        "n_blocks", n_blocks, "residue", mod(nnz, block_size)
+        
+    allocate(indmin(nloc), indmax(nloc))
+    
+    if (.not.associated(a_mat%iptr)) allocate(a_mat%iptr(nloc+1))
+    if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(n_blocks))
+   
+    a_mat%iptr(1:a_mat%nr) = 0
+    indmin = nnz
+    indmax = 1
+    a_mat%iptr(1) = 1
+    
+    ! Fill in iptr, indmin, and indmax arrays
+    do i = 1, nnz, block_size
+        a_mat%iptr(irn(i) + 1) = a_mat%iptr(irn(i) + 1) + block_size
+        indmin(irn(i)) = min(indmin(irn(i)), i)
+        indmax(irn(i)) = max(indmax(irn(i)), i + block_size - 1)
+    enddo
+    
+    do i = 2, nloc + 1
+        a_mat%iptr(i) = a_mat%iptr(i) + a_mat%iptr(i-1)
+    enddo
+
+    if ((a_mat%iptr(nloc+1)-1) /= nnz) then
+      write(*,*) "ERROR in matrix strucutre: iptr(nloc+1) != nnz", iptr(nloc+1) - 1
+    endif
+
     ! Initialize coo_to_csr_map with original indices
     do i = 1, n_blocks
-      coo_to_csr_map(i) = i
+      a_mat%coo_to_csr_map(i) = i
     enddo
 
     ! Determine the number of irn-blocks
@@ -296,9 +400,9 @@ contains
         ni = max(ni, n2 - n1 + 1)
     enddo
 
-    allocate(jcn_tmp(ni), val_tmp(ni), map_tmp(max(1,ni/block_size)))
+    allocate(map_tmp(max(1,ni/block_size)))
 
-!$omp parallel do private(jcn_tmp, val_tmp, map_tmp, cnt, n1, n2, ni, idum, i, ib) shared(jcn, val, irn, iblock, indmin, indmax, coo_to_csr_map, block_size)
+!$omp parallel do private(map_tmp, cnt, n1, n2, ni, idum, i, ib) shared(irn, iblock, indmin, indmax, a_mat, block_size)
     do ib = 1, n_irn_block
         cnt = 1
         n1 = indmin(iblock(ib))
@@ -307,74 +411,24 @@ contains
         do idum = iblock(ib), iblock(ib + 1) - 1
             do i = indmin(idum), indmax(idum), block_size
                 if (irn(i) == idum) then
-                    jcn_tmp(cnt:cnt + block_size - 1) = jcn(i:i + block_size - 1)
-                    val_tmp(cnt:cnt + block_size - 1) = val(i:i + block_size - 1)
-                    map_tmp((cnt-1)/block_size + 1) = coo_to_csr_map((i-1)/block_size + 1)  ! Update the map
+                    map_tmp((cnt-1)/block_size + 1) = a_mat%coo_to_csr_map((i-1)/block_size + 1)  ! Update the map
                     cnt = cnt + block_size
                 endif
             enddo
         enddo
-        jcn(n1:n2) = jcn_tmp(1:ni)
-        val(n1:n2) = val_tmp(1:ni)
-        coo_to_csr_map((n1-1)/block_size+1:(n2-1)/block_size+1) = map_tmp(1:ni/block_size)  ! Store the final mapping
+        a_mat%coo_to_csr_map((n1-1)/block_size+1:(n2-1)/block_size+1) = map_tmp(1:ni/block_size)  ! Store the final mapping
     enddo
-    deallocate(jcn_tmp, val_tmp, map_tmp)
+    deallocate(map_tmp)
     
-    irn(1:nloc + 1) = iptr(1:nloc + 1)
+    !irn(1:nloc + 1) = a_mat%iptr(1:nloc + 1)
 
-    deallocate(indmin, indmax, iptr)
+    deallocate(indmin, indmax)
     deallocate(iblock)
-    
-    csr_mapped = .true.
 
     call system_clock(count=cc, count_rate=cr)
     t1 = real(cc) / cr
-    write(*,*) "Sorting/csr time (s) =", t1 - t0
+    write(*,*) "set_csr_permutation time (s) =", t1 - t0
 
-end subroutine convert_sorting
-
-subroutine in_place_permutation(arr, ari, index_map, n, block_size)
-    implicit none
-    integer, intent(in) :: block_size
-    integer, intent(in) :: n
-    integer(kind=int_all), dimension(:), pointer, intent(in) :: index_map
-    real(kind=8), dimension(:), pointer, intent(inout) :: arr
-    integer(kind=int_all), dimension(:), pointer, intent(inout) :: ari
-    
-    logical :: visited(n)
-    integer :: i, current, next_idx
-    real(kind=8) :: tempr(block_size)
-    integer(kind=int_all) :: tempi(block_size)
-
-    ! Initialize the visited array to .false.
-    visited(1:n) = .false.
-
-    ! Iterate over each element to find cycles
-    do i = 1, n
-        if (.not. visited(i)) then
-            ! Start a new cycle
-            current = i
-            !write(*,*) "current", current
-            
-            tempr(1:block_size) = arr((i-1)*block_size + 1:i*block_size)
-            tempi(1:block_size) = ari((i-1)*block_size + 1:i*block_size)
-            
-            ! Process the cycle until we return to the starting index
-            do while (.not. visited(index_map(current)))
-                visited(current) = .true.
-                next_idx = index_map(current)
-                
-                ! Swap elements according to the mapping
-                arr((current-1)*block_size + 1:current*block_size) = arr((next_idx-1)*block_size + 1:next_idx*block_size)
-                ari((current-1)*block_size + 1:current*block_size) = ari((next_idx-1)*block_size + 1:next_idx*block_size)
-                current = next_idx
-            enddo
-
-            ! Place the temporary value back to avoid overwriting
-            arr((current-1)*block_size + 1:current*block_size) = tempr(1:block_size)
-            ari((current-1)*block_size + 1:current*block_size) = tempi(1:block_size)
-        endif
-    enddo
-end subroutine in_place_permutation
+end subroutine set_csr_permutations
 
 end module sorting_module
