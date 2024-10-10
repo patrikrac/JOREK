@@ -366,7 +366,7 @@ subroutine set_csr_permutations(a_mat, irn)
     enddo
 
     if ((a_mat%iptr(nloc+1)-1) /= nnz) then
-      write(*,*) "ERROR in matrix strucutre: iptr(nloc+1) != nnz", iptr(nloc+1) - 1
+      write(*,*) "ERROR in matrix strucutre: iptr(nloc+1) != nnz", a_mat%iptr(nloc+1)-1
       call exit(1)
     endif
 
@@ -424,6 +424,8 @@ subroutine set_csr_permutations(a_mat, irn)
     !do i=1,nloc+1
     !  a_mat%irn(i) = a_mat%iptr(i)
     !enddo
+    
+    a_mat%csr_mapped = .true.
 
     deallocate(indmin, indmax)
     deallocate(iblock)

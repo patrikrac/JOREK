@@ -71,7 +71,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   do while (no_conv)
 
     !call matv(a_mat, x, V(1:n),irn,jcn,val)
-    call cmatv(c_loc(x), c_loc(V(1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), &
+    call cmatv(c_loc(x), c_loc(V(1)), c_loc(a_mat%val), c_loc(a_mat%iptr), c_loc(a_mat%jcn), &
                c_loc(a_mat%coo_to_csr_map), a_mat%ng, a_mat%nr, a_mat%block_size, a_mat%comm)
     !write(*,"(A5,X,E18.10)") "after", dnrm2(n, V(1:n), 1);
     call prec(solver, V(1:n), V(1:n), n, MPI_GLOB, MPI_COMM_N)
@@ -94,7 +94,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     do it = 1, restart
       totit = totit +1
       !call matv(a_mat, V((it-1)*n+1:(it-1)*n+n), V(it*n+1:it*n+n),irn,jcn,val)
-      call cmatv(c_loc(V((it-1)*n+1)), c_loc(V(it*n+1)), c_loc(a_mat%val), c_loc(a_mat%irn), c_loc(a_mat%jcn), &
+      call cmatv(c_loc(V((it-1)*n+1)), c_loc(V(it*n+1)), c_loc(a_mat%val), c_loc(a_mat%iptr), c_loc(a_mat%jcn), &
                  c_loc(a_mat%coo_to_csr_map), a_mat%ng, a_mat%nr, a_mat%block_size, a_mat%comm)
       call prec(solver, V(it*n+1:it*n+n), V(it*n+1:it*n+n), n, MPI_GLOB, MPI_COMM_N)
       if (GSC) then ! Gram-Schmidt Classical

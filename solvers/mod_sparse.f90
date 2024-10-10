@@ -183,11 +183,9 @@ module mod_sparse
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
-                          
-      call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
-      do i=1,a_mat%nr+1
-        a_mat%irn(i)=a_mat%iptr(i)
-      enddo   
+      if (.not.a_mat%csr_mapped) then
+        call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
+      endif
       
       !allocate(idum(a_mat%nnz))
       !do i=1,a_mat%nnz
