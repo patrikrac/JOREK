@@ -349,7 +349,7 @@ subroutine set_csr_permutations(a_mat, irn)
     if (.not.associated(a_mat%iptr)) allocate(a_mat%iptr(nloc+1))
     if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(n_blocks))
    
-    a_mat%iptr(1:a_mat%nr) = 0
+    a_mat%iptr(1:a_mat%nr+1) = 0
     indmin = nnz
     indmax = 1
     a_mat%iptr(1) = 1
@@ -367,6 +367,7 @@ subroutine set_csr_permutations(a_mat, irn)
 
     if ((a_mat%iptr(nloc+1)-1) /= nnz) then
       write(*,*) "ERROR in matrix strucutre: iptr(nloc+1) != nnz", iptr(nloc+1) - 1
+      call exit(1)
     endif
 
     ! Initialize coo_to_csr_map with original indices
