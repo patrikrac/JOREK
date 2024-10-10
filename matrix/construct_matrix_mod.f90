@@ -417,7 +417,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, a_mat, rhs_vec, h
   if (.not.associated(a_mat%irn)) call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
   if (.not.associated(a_mat%jcn)) call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
   if (.not.associated(a_mat%val)) call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
-  if (.not.associated(a_mat%coo_to_csr_map)) call tr_allocatep(a_mat%coo_to_csr_map, Int1, a_mat%nnz/a_mat%block_size, "coo_to_csr_map", CAT_DMATRIX)
 
   a_mat%irn(1:a_mat%nnz) = 0
   a_mat%jcn(1:a_mat%nnz) = 0

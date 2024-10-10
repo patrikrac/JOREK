@@ -49,6 +49,9 @@ module mod_sparse
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
     character(len=10)        :: fname
+    
+    integer :: ib, k
+    integer(kind=c_int), dimension(:), pointer   :: idum => Null()
 
     integer :: nr, nnz
     integer(kind=c_int), dimension(:), pointer   :: irn => Null()
@@ -184,11 +187,27 @@ module mod_sparse
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
                            
       call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
-
-      call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size)
+      do i=1,a_mat%nr+1
+        a_mat%irn(i)=a_mat%iptr(i)
+      enddo      
       
+      !allocate(idum(a_mat%nnz))
+      !do i=1,a_mat%nnz
+      !  idum(i)=a_mat%jcn(i)
+      !enddo
+      !
+      !call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size)
+      !
       !do i=1, a_mat%nr+1
       !  if (a_mat%irn(i).ne.a_mat%iptr(i)) write(*,*) "Error"
+      !enddo
+      !do i =1, a_mat%nnz
+      !  ib = (i-1)/a_mat%block_size + 1;
+      !  k = (a_mat%coo_to_csr_map(ib)-1)*a_mat%block_size + mod(i-1,a_mat%block_size) + 1;
+      !  if (idum(k).ne.a_mat%jcn(i)) then
+      !    write(*,*) i, k, idum(k), a_mat%jcn(i), "Error"
+      !    call exit(0)
+      !  endif
       !enddo
       !call exit(0)
 

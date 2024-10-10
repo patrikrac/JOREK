@@ -6,6 +6,16 @@
 #include <mpi.h>
 #include <omp.h>
 
+#include <csignal>
+
+void signal_handler(int signal) {
+    if (signal == SIGSEGV) {
+        std::cerr << "Segmentation fault (SIGSEGV) caught!" << std::endl;
+        // Cleanup code or logging can go here
+        exit(1);  // Exit the program gracefully
+    }
+}
+
 extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, MPI_Fint *commg_){
 
   double *x=*x_;
@@ -26,6 +36,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
   MPI_Comm_size(commg, &n_cpu);
   
   if (!my_id) {std::cout<<"Sparse matrix-vector product"<<std::endl;}
+  std::signal(SIGSEGV, signal_handler);
 
 #ifdef USE_GPU
   std::cout <<my_id<<" Number of devices: " << omp_get_num_devices() << std::endl;
@@ -67,8 +78,9 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
       for (int j = irn[i]-1; j < irn[i + 1]-1; ++j) {
         int ib = j/block_size;
         int k = (csr[ib]-1)*block_size + j%block_size;
-        //y_tmp[i] += a[k] * x[jcn[k]-1];        
-        y_tmp[i] += a[j] * x[jcn[j]-1];
+        //printf("%d\n",jcn[k]);
+        y_tmp[i] += a[k] * x[jcn[k]-1];        
+        //y_tmp[i] += a[j] * x[jcn[j]-1];
       }
     }
   }

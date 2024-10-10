@@ -420,7 +420,9 @@ subroutine set_csr_permutations(a_mat, irn)
     enddo
     deallocate(map_tmp)
     
-    !irn(1:nloc + 1) = a_mat%iptr(1:nloc + 1)
+    !do i=1,nloc+1
+    !  a_mat%irn(i) = a_mat%iptr(i)
+    !enddo
 
     deallocate(indmin, indmax)
     deallocate(iblock)
