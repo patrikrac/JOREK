@@ -201,10 +201,10 @@ module mod_sparse
       call system_clock(count=cc, count_rate=cr)
       tt0 =  real(cc)/cr
 
-      if(.not.a_mat%is_mapped) then
+      if(.not.a_mat%device_mapped) then
         call check_omp_default_device
 !$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
-        a_mat%is_mapped = .true.
+        a_mat%device_mapped = .true.
         call system_clock(count=cc, count_rate=cr)
         tt1 =  real(cc)/cr
         write(*,*) "Time to offload (s)", tt1 - tt0
