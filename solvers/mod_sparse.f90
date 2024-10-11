@@ -53,10 +53,12 @@ module mod_sparse
     integer :: ib, k
     integer(kind=c_int), dimension(:), pointer   :: idum => Null()
 
-    integer :: nr, nnz
-    integer(kind=c_int), dimension(:), pointer   :: irn => Null()
+    integer :: nr, n_block
+    integer(kind=int_all) nnz
+    integer(kind=c_int), dimension(:), pointer   :: iptr => Null()
     integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
-    real(kind=c_double), dimension(:), pointer   :: val => Null()    
+    real(kind=c_double), dimension(:), pointer   :: val => Null()
+    integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
 
     integer                  :: cc, cr
     real                     :: tt1,tt0
@@ -186,42 +188,22 @@ module mod_sparse
       if (.not.a_mat%csr_mapped) then
         call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
       endif
-      
-      !allocate(idum(a_mat%nnz))
-      !do i=1,a_mat%nnz
-      !  idum(i)=a_mat%jcn(i)
-      !enddo
-      !
-      !call convert_sorting(nnz=a_mat%nnz, irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, block_size=a_mat%block_size)
-      !
-      !do i=1, a_mat%nr+1
-      !  if (a_mat%irn(i).ne.a_mat%iptr(i)) write(*,*) "Error"
-      !enddo
-      !do i =1, a_mat%nnz
-      !  ib = (i-1)/a_mat%block_size + 1;
-      !  k = (a_mat%coo_to_csr_map(ib)-1)*a_mat%block_size + mod(i-1,a_mat%block_size) + 1;
-      !  if (idum(k).ne.a_mat%jcn(i)) then
-      !    write(*,*) i, k, idum(k), a_mat%jcn(i), "Error"
-      !    call exit(0)
-      !  endif
-      !enddo
-      !call exit(0)
-
-      
 
 #ifdef USE_GPU
       nnz = a_mat%nnz
       nr = a_mat%nr
-      val=>a_mat%val(1:nnz)
-      irn=>a_mat%irn(1:nr+1)
-      jcn=>a_mat%jcn(1:nnz)
+      n_block = nnz/a_mat%block_size
+      val => a_mat%val(1:nnz)
+      iptr => a_mat%iptr(1:nr+1)
+      jcn => a_mat%jcn(1:nnz)
+      csr_map => a_mat%coo_to_csr_map(1:n_block)
 
       call system_clock(count=cc, count_rate=cr)
       tt0 =  real(cc)/cr
 
       if(.not.a_mat%is_mapped) then
         call check_omp_default_device
-!$omp target enter data map(to:val(1:nnz),irn(1:nr+1),jcn(1:nnz))
+!$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
         a_mat%is_mapped = .true.
         call system_clock(count=cc, count_rate=cr)
         tt1 =  real(cc)/cr

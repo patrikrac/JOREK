@@ -8,12 +8,12 @@
 
 #include <csignal>
 
-extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, MPI_Fint *commg_){
+extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, MPI_Fint *commg_){
 
   double *x=*x_;
   double *y=*y_;
   double *a=*a_;
-  int *irn=*irn_;
+  int *iptr=*iptr_;
   int *jcn=*jcn_;
   int *csr=*csr_;
   const int block_size=*block_size_;
@@ -53,7 +53,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
     for (int i = 0; i < nl; ++i) {
       double ddum=0.0;
 #pragma omp parallel for firstprivate(i) reduction(+:ddum)
-      for (int j = irn[i]-1; j < irn[i + 1]-1; ++j) {
+      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
           ddum += a[j] * x[jcn[j]-1];
       }
       y_tmp[i] = ddum;
@@ -66,7 +66,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **irn_, int **j
 #pragma omp parallel for
     for (int i = 0; i < nl; ++i) {
       y_tmp[i] = 0.0;
-      for (int j = irn[i]-1; j < irn[i + 1]-1; ++j) {
+      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
         int ib = j/block_size;
         int k = (csr[ib]-1)*block_size + j%block_size;
         y_tmp[i] += a[k] * x[jcn[k]-1];

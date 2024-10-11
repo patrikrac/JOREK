@@ -9,12 +9,12 @@ module mod_gmres2
   public :: gmres2_driver
   
   interface
-    subroutine cmatv(x, y, a, irn, jcn, csr, n, nl, block_size, commg) bind(C)
+    subroutine cmatv(x, y, a, iptr, jcn, csr, n, nl, block_size, commg) bind(C)
       use iso_c_binding
       implicit none
       integer :: commg
       integer :: n, nl, block_size
-      type(c_ptr) :: x, y, a, irn, jcn, csr
+      type(c_ptr) :: x, y, a, iptr, jcn, csr
     end subroutine cmatv
   end interface
 

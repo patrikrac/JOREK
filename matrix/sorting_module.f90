@@ -207,7 +207,7 @@ contains
     integer(kind=int_all), dimension(:), allocatable :: jcn_tmp, indmin, indmax, iblock, iptr
     real(kind=c_double),  dimension(:), allocatable :: val_tmp
 
-    integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_blocks
+    integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_block
     integer :: n_irn_block, ib
 
     logical :: check
@@ -221,10 +221,10 @@ contains
     irn0 = minval(irn(1:nnz))
     nloc = maxval(irn(1:nnz)) - irn0 + 1
     irn(1:nnz) = irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
-    n_blocks = nnz/block_size
+    n_block = nnz/block_size
 
     write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
-                                                        "n_blocks", n_blocks, "residue", mod(nnz, block_size)
+                                                        "n_block", n_block, "residue", mod(nnz, block_size)
        
     allocate(indmin(nloc), indmax(nloc), iptr(nloc+1))
    
@@ -318,7 +318,7 @@ subroutine set_csr_permutations(a_mat, irn)
     integer(kind=int_all), dimension(:), allocatable :: indmin, indmax, iblock, iptr
     integer(kind=int_all), dimension(:), allocatable :: map_tmp
 
-    integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_blocks
+    integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_block
     integer :: n_irn_block, ib
 
     logical :: check
@@ -339,15 +339,15 @@ subroutine set_csr_permutations(a_mat, irn)
       call exit(1)
     endif
     irn(1:nnz) = irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
-    n_blocks = nnz/block_size
+    n_block = nnz/block_size
 
     write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
-                                                        "n_blocks", n_blocks, "residue", mod(nnz, block_size)
+                                                        "n_block", n_block, "residue", mod(nnz, block_size)
         
     allocate(indmin(nloc), indmax(nloc))
     
     if (.not.associated(a_mat%iptr)) allocate(a_mat%iptr(nloc+1))
-    if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(n_blocks))
+    if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(n_block))
    
     a_mat%iptr(1:a_mat%nr+1) = 0
     indmin = nnz
@@ -371,7 +371,7 @@ subroutine set_csr_permutations(a_mat, irn)
     endif
 
     ! Initialize coo_to_csr_map with original indices
-    do i = 1, n_blocks
+    do i = 1, n_block
       a_mat%coo_to_csr_map(i) = i
     enddo
 
