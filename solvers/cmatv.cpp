@@ -52,15 +52,11 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 #pragma omp target teams distribute
     for (int i = 0; i < nl; ++i) {
       double ddum=0.0;
-#pragma omp parallel for firstprivate(i) reduction(+:ddum)
-      for (int j = iptr[i]-1; j < iptr[i + 1]-1; j += block_size) {
-          double block_sum = 0.0;
-          int ib = j/block_size;
-          int l = (csr[ib]-1)*block_size;
-          for (int k = 0; k < block_size; ++k) {          
-            block_sum += a[l + k] * x[jcn[l + k]-1];
-          }
-          ddum += block_sum;
+#pragma omp parallel for reduction(+:ddum)
+      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
+          int ib = j / block_size;
+	  int k = (csr[ib] - 1 - ib)*block_size + j;
+          ddum += a[k] * x[jcn[k]-1];
       }
       y_tmp[i] = ddum;
     }
@@ -72,15 +68,11 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 #pragma omp parallel for
     for (int i = 0; i < nl; ++i) {
       y_tmp[i] = 0.0;
-      for (int j = iptr[i]-1; j < iptr[i + 1]-1; j+=block_size) {
-        double block_sum = 0.0;
-        int ib = j/block_size;
-        int l = (csr[ib]-1)*block_size;        
-        for (int k = 0; k < block_size; ++k) {
-          block_sum += a[l + k] * x[jcn[l + k]-1];
-        }
-        y_tmp[i] += block_sum;
-      }
+      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
+          int ib = j / block_size;
+          int k = (csr[ib] - 1 - ib)*block_size + j;
+          y_tmp[i] += a[k] * x[jcn[k]-1];
+      }	  
     }
   }
 
