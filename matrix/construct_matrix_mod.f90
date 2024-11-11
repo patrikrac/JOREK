@@ -261,182 +261,6 @@ contains
     
   end subroutine elementary_matrix_build
 
-  subroutine elementary_matrix_build3(element, nodes, xpoint2, xcase2, R_axis,         &
-    &                             Z_axis, psi_axis, psi_bnd, ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, &
-    &                             RHS_p, RHS_k, eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, &
-    &                             delta_s, delta_t, ELM_pnn, R_xpoint, Z_xpoint,   &
-    &                             omp_tid, ife, n_local_elms, node_list, i_tor_min, i_tor_max, &
-                                  aux_nodes)
-
- ! --- Modules
- use mod_parameters,           only : n_tor, jorek_model, n_vertex_max, n_degrees, unified_element_matrix, n_plane
- use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
- USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
- !use mod_boundary_matrix_open, only : boundary_matrix_open
- !use mod_elt_matrix,           only : element_matrix
- use mod_elt_matrix_fft,       only : element_matrix_fft
- use mpi_mod
- use gauss, only: n_gauss
-  
- #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
- #define DIM1 n_plane
- #define DIM2 1:n_vertex_max*n_var*n_degrees
- 
- ! --- Routine parameters
- type (type_element)      :: element
- type (type_node)           :: nodes(n_vertex_max)
- logical                             :: xpoint2
- integer                            :: xcase2
- real*8                              :: R_axis
- real*8                              :: Z_axis
- real*8                              :: psi_axis
- real*8                              :: psi_bnd
-real*8, dimension (DIM0,DIM0)       :: ELM
-real*8, dimension (DIM0)            :: RHS
- real*8, dimension(DIM1, DIM2, DIM2) :: ELM_p
- real*8, dimension(DIM1, DIM2, DIM2) :: ELM_n
- real*8, dimension(DIM1, DIM2, DIM2) :: ELM_k
- real*8, dimension(DIM1, DIM2, DIM2) :: ELM_kn
- real*8, dimension(DIM1, DIM2)       :: RHS_p
- real*8, dimension(DIM1, DIM2)       :: RHS_k
- real*8, dimension(DIM1, DIM2, DIM2) :: ELM_pnn
- real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_g, eq_s, eq_t
- real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_p
- real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_ss, eq_st, eq_tt
- real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: delta_g, delta_s, delta_t
- real*8                              :: R_xpoint(2)
- real*8                              :: Z_xpoint(2)
- integer                             :: omp_tid
- integer                             :: ife
- integer                             :: n_local_elms
- integer                             :: i_tor_min   
- integer                             :: i_tor_max   
- TYPE (type_node_list)             :: node_list
- type (type_node), optional      :: aux_nodes(n_vertex_max)
- 
- ! -- internal parameters
- integer :: iv, iv2, iv3, iv4, inode1, inode2, inode3, inode4, i, j
- integer :: vertex(2), direction(n_degrees_1d), bnd1, bnd2, side1, side2
- integer :: i_max   ! for keep_n0_const max index which should be updated
- integer :: n_tor_local
-
- !$omp declare target
-
- ! --- Call element_matrix
- if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
-   .or. (unified_element_matrix) ) then
-   ! (use the FFT element matrix construction or the unified one in case it has been combined
-   ! for the respective model)
-   call element_matrix_fft(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
-     R_xpoint, Z_xpoint, ELM, RHS, omp_tid,       &
-     ELM_p, ELM_n, ELM_k,  &
-     ELM_kn, RHS_p, RHS_k, &
-     eq_g, eq_s, eq_t,     &
-     eq_p, eq_ss, eq_st,   &
-     eq_tt, delta_g,                              &
-     delta_s, delta_t, i_tor_min, i_tor_max,      &
-     aux_nodes, ELM_pnn)
- endif
- 
- ! --- Apply sheath boundary conditions at the targets
- if (bc_natural_open) then
-   ! --- Loop over the 4 nodes
-   do iv = 1, n_vertex_max
-     
-     iv2  = mod(iv, n_vertex_max) + 1
-     iv3 = mod(iv2, n_vertex_max) + 1
-     iv4 = mod(iv3, n_vertex_max) + 1
-     
-     inode1 = element%vertex(iv)
-     inode2 = element%vertex(iv2)
-     inode3 = element%vertex(iv3)
-     inode4 = element%vertex(iv4)
-    	
-     bnd1 = node_list%node(inode1)%boundary
-     bnd2 = node_list%node(inode2)%boundary
-     
-     ! --- carry on only if on boundary
-     if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
-     
-     nodes(1) = node_list%node(inode1)
-     nodes(2) = node_list%node(inode2)
-     nodes(3) = node_list%node(inode3)
-     nodes(4) = node_list%node(inode4)
-     vertex    = (/ iv, iv2 /)
-     
-     if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
-       side1 = 0                  ; side2 = 0
-       if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
-       if (bnd1 .eq.11) side1 = 2 ; if (bnd2 .eq.11) side2 = 2
-       if (bnd1 .eq. 5) side1 = 3 ; if (bnd2 .eq. 5) side2 = 3
-       if (bnd1 .eq.15) side1 = 3 ; if (bnd2 .eq.15) side2 = 3
-       if (bnd1 .eq. 2) side1 = 3 ; if (bnd2 .eq. 2) side2 = 3
-       if (bnd1 .eq.12) side1 = 2 ; if (bnd2 .eq.12) side2 = 2
-       if (bnd1 .eq. 4) side1 = 2 ; if (bnd2 .eq. 4) side2 = 2
-       direction(1) = 1
-       if     ( (side1 .eq. 2) .or. (side2 .eq. 2) ) then
-         direction(2) = 2
-         if (n_order .ge. 5) direction(3) = 5
-       elseif ( (side1 .eq. 3) .or. (side2 .eq. 3) ) then
-         direction(2) = 3
-         if (n_order .ge. 5) direction(3) = 6
-       endif
-     else
-       ! --- The target has boundary 1 or 3
-       direction(1) = 1
-       if (     (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 3))  ) &
-           .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 9))  ) &
-           .or. (  ((bnd1 .eq. 4) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 9))  ) &
-           .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 4)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 1))  ) ) then
-         
-         direction(2) = 2
-         if (n_order .ge. 5) direction(3) = 5
-         
-       elseif (  ((bnd1 .eq. 5) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 5) .or. (bnd2 .eq. 9)) ) then
-         
-         direction(2) = 3
-         if (n_order .ge. 5) direction(3) = 6
-         
-       elseif (  ((bnd1 .eq. 2) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 2) .or. (bnd2 .eq. 3)) ) then
-         
-         direction(2) = 3
-         if (n_order .ge. 5) direction(3) = 6
-         
-       else
-         !  Modified due to error: NVFORTRAN-S-1058-Call to Compiler runtime function not supported - pgf90io_encode_fmta (matrix/construct_matrix_mod.f90: 157)
-         !write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
-          !                  inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
-         cycle
-       endif
-     endif
-    	  
-
-     ! --- Build matrix elements for boundary
-     !call boundary_matrix_open(vertex, direction, element, nodes, & 
-     !                          xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-     !                          thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, i_tor_min, i_tor_max)
-    
-   enddo
- endif
- 
-
- n_tor_local = i_tor_max - i_tor_min + 1
- ! --- If keep_n0_const then the n0 component should be frozen = diagonal entries high
- if ( keep_n0_const ) then
-   i_max =  n_degrees*n_vertex_max*n_var*n_tor_local
-#ifdef JECCD
-   ! n0 component of eccd current should not be frozen when keep_n0_const=.t. (last variable)
-   i_max = n_degrees*n_vertex_max*(n_var-1)*n_tor_local
-#endif
-   do i = 1, i_max, n_tor_local
-     !TODO: Swap for team_struct argument
-     !thread_struct(omp_tid)%ELM(i,i) = 1.d15
-   enddo
- endif
- 
-end subroutine elementary_matrix_build3
-
-
 !> Construct the main matrix from the contributions of the Bezier elements.
 !!
 !! The element contributions are determined by element_matrix(_fft). Additional
@@ -627,8 +451,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !   omp_nthreads = 1
   !   omp_tid      = 1
   ! #endif
-  omp_tid      = 1 ! UNUSED VALUE AS OF INTRODUCTION OF omp_tm (omp_tm currently also unused)
-  
+  omp_tid      = 1 ! UNUSED VALUE (No OMP Threads in the GPU version)
+
   n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min + 1
   if(treat_axis) then
      do i = 1, n_var
@@ -652,69 +476,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
   !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 
-
-!Archive ===
-! !$omp target teams private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, omp_tm, iv) 
-
-!   omp_tm = omp_get_team_num() + 1
-
-!   if (omp_tm .eq. 1) write(*,*) "Running with ", omp_get_num_teams(), " teams"
-
-! ! --- Loop over local elements
-! ! First stage ========================================================
-! ! Compute the element matrices
-  
-!   !$omp distribute  
-!   do ife = 1, n_local_elms
-!     ! --- Get element
-!     ielm = local_elms(ife)
-!     element = element_list%element(ielm)
-    
-!     ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-!     if (refinement .and. .not. harmonic_matrix) then
-
-!       i_father = element_list%element(ielm)%father
-
-!       if (i_father .ne. 0) then
-!       element_father = element_list%element(i_father)
-!       do iv = 1, n_vertex_max
-!         inode_father=element_father%vertex(iv)
-!         nodes_father(iv) = node_list%node(inode_father)
-!       enddo
-!      endif
-
-!     else
-       
-!       do iv = 1, n_vertex_max
-!        inode   = element%vertex(iv)
-!        nodes(iv) = node_list%node(inode)
-!        aux_nodes(iv) = aux_node_list%node(inode)
-!       enddo
-
-!     endif
-
-!     ! !call elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis,        &
-!     ! !  psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, local_i_tor_min,local_i_tor_max, aux_nodes)
-!     call elementary_matrix_build3(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
-!         psi_bnd, ELM(:,:,ife), RHS(:,ife), ELM_p(:,:,:,ife), ELM_n(:,:,:,ife), ELM_k(:,:,:,ife), ELM_kn(:,:,:,ife), RHS_p(:,:,ife), RHS_k(:,:,ife), eq_g(:,:,:,:,ife), eq_s(:,:,:,:,ife), eq_t(:,:,:,:,ife), &
-!         eq_p(:,:,:,:,ife), eq_ss(:,:,:,:,ife), eq_st(:,:,:,:,ife), eq_tt(:,:,:,:,ife), delta_g(:,:,:,:,ife), delta_s(:,:,:,:,ife), delta_t(:,:,:,:,ife), ELM_pnn(:,:,:,ife), R_xpoint, Z_xpoint, omp_tm, &
-!         ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes)
-
-!     ! TODO: Reintroduce 
-!     ! ! Transform basis functions for the axis nodes. mhd_sim% will solve for new degrees of freedom at the axis.
-!     ! !if(treat_axis .and. (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node) ) then
-!     ! !  call transform_basis_for_axis_element(nodes, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, i_v, n_var, i_harm, n_tor_local)
-!     ! !endif
-
-!   end do
-
-!   !$omp end target teams
-  !End Archive ===
-
   start_time = omp_get_wtime()
   
   do ib = 1, n_batch
-    !write(*,*) my_id, ": ", ib, " -> ", group_size(ib), " / ", n_batch_elms_max
 
     !Only process batch if it contains elements
     if (group_size(ib) == 0) cycle 
@@ -741,10 +505,16 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       ielm = local_elms_grouped(group_start_idx(ib)+ife)
       element = element_list%element(ielm)
 
+      ! TODO: transform_basis_for_axis_element
+      ! if(treat_axis .and. (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node) ) then
+      !   call transform_basis_for_axis_element(nodes, gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), i_v, n_var, i_harm, n_tor_local)
+      ! endif
+
+      !TODO: ch_nod_rhs_elm
       ! --- Define element nodes (depends if it's refined)
       if (refinement .and. .not. harmonic_matrix) then   
-        !call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
-        !        gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), node_out)
+        ! call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
+        !         gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), node_out)
       else
         do i=1, n_vertex_max
           node_out(i) = element%vertex(i)   
@@ -888,7 +658,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   if (my_id .eq. 0) then
     write(*,*) '****************************************'
     write(*,*) '*     matrix construction complete     *'
-    write(*,*) "* Time taken: ", end_time-start_time, "s *"
+    write(*,*) "* Time after assembly: ", end_time-start_time, "s *"
   endif
 
 
@@ -964,11 +734,12 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! !$omp target update from(rhs_local)
   ! call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
   ! !$omp target update to(rhs_vec%val)
+  
   rhs_vec%n  = a_mat%ng
 
   end_time = omp_get_wtime()
   if (my_id .eq. 0) then
-    write(*,*) "* 2nd Time taken: ", end_time-start_time, "s *"
+    write(*,*) "* Time after reduction: ", end_time-start_time, "s *"
     write(*,*) '****************************************'
   endif
 

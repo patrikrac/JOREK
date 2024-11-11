@@ -612,14 +612,16 @@ mpi_required = 0
       call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
       n_color, mhd_sim%n_local_elms, a_mat)
 
+      ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
       call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
       write(*,*) '******************************************************'
       write(*,*) "MyID: ", my_id, " Number of colors: ", n_color
       write(*,*) '******************************************************'
 
+      ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
       if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
-      write(*,*) "WARNING: Balanced group size might be too small!" 
+        write(*,*) "WARNING: Balanced group size might be too small!" 
       endif
 
       ! Call color_elements again for optimal group balancing 
@@ -631,11 +633,11 @@ mpi_required = 0
       mhd_sim%n_batch = n_batch
     endif
     
-    
+
     call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)
     call tr_allocatep(group_start_idx, 1, mhd_sim%n_batch, "group_start_idx", CAT_FEM)
     call tr_allocatep(group_size, 1, mhd_sim%n_batch, "group_size", CAT_FEM)
-    
+  
     mhd_sim%local_elms_grouped => local_elms_grouped
     mhd_sim%group_start_idx => group_start_idx
     mhd_sim%group_size => group_size
@@ -646,15 +648,8 @@ mpi_required = 0
     
     call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
  
-
+    ! Print various metrics about the setup (for debugging and user information) 
     if (my_id >= 0) then
-    !   do istep = 1, n_color
-    !     write(*,*) istep, " group size: ", mhd_sim%group_size(istep), " group_start_idx: ", mhd_sim%group_start_idx(istep)
-    !     write(*,*) istep, " element: ", mhd_sim%local_elms_grouped(istep)
-    !   enddo
-    !   do istep = 1,mhd_sim%group_size(1)
-    !     write(*,*) istep, " element: ", mhd_sim%local_elms_grouped(mhd_sim%group_start_idx(1) + istep)
-    !   enddo
       write(*,*) '**************************************'
       write(*,*) 'MyID: ', my_id, ' MyGPU: ', my_gpu 
       write(*,*) 'Number of batches/colors: ', mhd_sim%n_batch
