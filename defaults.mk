@@ -209,12 +209,22 @@ ifeq (1, $(USE_FFTW))
   INCLUDES := $(INCLUDES) $(INC_FFTW)
 endif
 
-# Check for CuFFT Flag
-ifeq (1, $(USE_CUFFT))
-  LIBS     := $(LIBS) $(LIBCUFFT)
-  DEFINES  := $(DEFINES) -DUSE_CUFFT
-  INCLUDES := $(INCLUDES) $(INC_CUFFT)
+ifeq (1, $(USE_GPU))
+  DEFINES  := $(DEFINES) -DUSE_GPU
+
+  # Check for CuFFT Flag
+  ifeq (1, $(USE_CUFFT))
+    LIBS     := $(LIBS) $(LIBCUFFT)
+    DEFINES  := $(DEFINES) -DUSE_CUFFT
+    INCLUDES := $(INCLUDES) $(INC_CUFFT)
+  else ifeq (1, $(USE_ROCFFT))
+    #LIBS     := $(LIBS) $(LIBROCFFT)
+    #DEFINES  := $(DEFINES) -DUSE_CUFFT
+    #INCLUDES := $(INCLUDES) $(INC_ROCFFT)
+  endif
 endif
+
+
 
 # polynomial order > 3 requires more Gauss points
 N_ORDER_PARAMETER = $(shell cat models/mod_settings.f90 |grep n_order |grep -v n_degrees | grep -v SETTINGS | awk '{print $$6}' | bc)

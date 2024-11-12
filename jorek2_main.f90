@@ -86,11 +86,13 @@ use matio_module, only: save_mat_h5
                                             stderr=>error_unit
   use mod_newton_solver, only: solve_newton
 
+#ifdef USE_GPU
   use omp_lib, only: omp_set_default_device, omp_get_num_devices
 
-  #ifdef USE_CUFFT
-    use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
-  #endif
+# ifdef USE_CUFFT
+  use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
+# endif
+#endif
 
   implicit none
 
@@ -128,10 +130,12 @@ use matio_module, only: save_mat_h5
   real*8                   :: t_matrix, t_send, t_solve
   type(clcktype)           :: t_itstart, t0, t1
   real*8                   :: mindelta, maxdelta
-  integer                  :: my_id, my_gpu
+  integer                  :: my_id
+#ifdef USE_GPU
+  integer                  :: my_gpu
+#endif
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
-  integer                  :: n_batch, n_color
   logical                  :: use_coloring
   integer                  :: n_cpu
   character*8              :: label, itlabel
@@ -172,9 +176,11 @@ use matio_module, only: save_mat_h5
   complex*16 :: out_fft(1:n_plane)
 #endif
 !=================CuFFT================================
-#ifdef USE_CUFFT
+#ifdef USE_GPU
+# ifdef USE_CUFFT
   integer(c_int)    ::  cufft_error
   integer(c_int)    :: cufft_version
+# endif
 #endif
 !======================================================
 
@@ -228,6 +234,7 @@ mpi_required = 0
   call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
   my_id = rank
 
+#ifdef USE_GPU
   ! --- Determine the 'node local' ID of each MPI proc
   call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
                             MPI_INFO_NULL, node_comm,ierr)
@@ -253,6 +260,7 @@ mpi_required = 0
 
   ! --- Set the appropriate GPU as device 
   call omp_set_default_device(my_gpu)
+#endif
   
   ! --- Process command line arguments
   if ( my_id == 0 ) call jorek2help(n_cpu, nbthreads)
@@ -601,38 +609,26 @@ mpi_required = 0
     call global_matrix_structure(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%bnd_elm_list, freeboundary,&
                                  mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, i_tor_min=1, i_tor_max=n_tor)
 
-    ! Temporary input data (to be set on compile time in the future)
-    n_batch = 4
-    n_color = 4
-    use_coloring = .true.
-    ! End Temporary input data
-
-             
-    if (use_coloring) then
-      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-      n_color, mhd_sim%n_local_elms, a_mat)
-
-      ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
-      call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
-
-      write(*,*) '******************************************************'
-      write(*,*) "MyID: ", my_id, " Number of colors: ", n_color
-      write(*,*) '******************************************************'
-
-      ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
-      if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
-        write(*,*) "WARNING: Balanced group size might be too small!" 
-      endif
-
-      ! Call color_elements again for optimal group balancing 
-      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-      n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
-
-      mhd_sim%n_batch = n_color
-    else
-      mhd_sim%n_batch = n_batch
-    endif
     
+#ifdef USE_GPU
+    use_coloring = .true. ! Legacy setting that allowed to switch the coloring of elements off for GPU simulations.
+   
+    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+    n_color, mhd_sim%n_local_elms, a_mat)
+
+    ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
+    call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+
+    ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
+    if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
+      write(*,*) "WARNING: Balanced group size might be too small!" 
+    endif
+
+    ! Call color_elements again for optimal group balancing 
+    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+    n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
+
+    mhd_sim%n_batch = n_color
 
     call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)
     call tr_allocatep(group_start_idx, 1, mhd_sim%n_batch, "group_start_idx", CAT_FEM)
@@ -660,7 +656,8 @@ mpi_required = 0
       write(*,*) 'Max start idx: ', maxval(mhd_sim%group_start_idx)
       write(*,*) '**************************************'
     endif
-    
+#endif    
+  
     call MPI_Barrier(a_mat%comm,ierr)
 
   endif ! (nstep >0)
@@ -689,7 +686,8 @@ mpi_required = 0
     write(*,*) '  values after restarting.'
   end if
 
-#ifdef USE_CUFFT
+#ifdef USE_GPU
+# ifdef USE_CUFFT
   ! --- Initialize CuFFT
   cufft_error = cufftGetVersion(cufft_version)
   write(*,*) '******************************************************'
@@ -708,6 +706,7 @@ mpi_required = 0
    call exit(1)
  endif
 
+# endif
 #endif
   
   

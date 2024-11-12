@@ -826,6 +826,7 @@ if (my_id .eq. 0) then
   call MPI_PACK(catalyst_scripts,65536,MPI_CHARACTER,buffer,bufsize,position,MPI_COMM_WORLD,ierr)
 #endif
 
+  call MPI_PACK(n_color,         1,MPI_INTEGER,buffer,bufsize,position,MPI_COMM_WORLD,ierr)
 
     ! --- Please leave this as last parameter
   test_value = 42
@@ -1635,6 +1636,8 @@ if (my_id .ne. 0) then
   call MPI_UNPACK(buffer,bufsize,position,catalyst_scripts,    65536,MPI_CHARACTER,MPI_COMM_WORLD,ierr)
 #endif
   
+  call MPI_UNPACK(buffer,bufsize,position,n_color,         1,MPI_INTEGER,MPI_COMM_WORLD,ierr)
+
   ! --- Please leave this as last parameter
   call MPI_UNPACK(buffer,bufsize,position,test_value,             1,MPI_INTEGER,MPI_COMM_WORLD,ierr)
   if ( test_value /= 42 ) then
