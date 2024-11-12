@@ -788,7 +788,7 @@ mpi_required = 0
     !--------- Constructing Global Matrix
     mhd_sim%es => es ! assign pointer to the equilibrium state
     call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, &
-                            mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, a_mat, rhs_vec, harmonic_matrix=.false., use_coloring=use_coloring)
+                            mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, a_mat, rhs_vec, harmonic_matrix=.false.)
   
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
     if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in construct global matrix :',tsecond
