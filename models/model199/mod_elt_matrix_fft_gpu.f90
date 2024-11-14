@@ -21,6 +21,8 @@ module mod_elt_matrix_fft_gpu
       use mod_sources
 #ifdef USE_GPU
       use mod_elm_apply_fft_gpu
+#else
+      use mod_elm_apply_fft
 #endif
     
       use omp_lib
@@ -170,14 +172,6 @@ module mod_elt_matrix_fft_gpu
         enddo
       enddo
       !$omp end target teams distribute parallel do simd
-    
-    
-      !---------------------------------------------------- value of (x,y) and derivatives on Gaussian points
-      ! x_g  = 0.d0; x_s  = 0.d0; x_t  = 0.d0; x_st  = 0.d0; x_ss  = 0.d0; x_tt  = 0.d0;
-      ! y_g  = 0.d0; y_s  = 0.d0; y_t  = 0.d0; y_st  = 0.d0; y_ss  = 0.d0; y_tt  = 0.d0;
-      ! eq_g = 0.d0; eq_s = 0.d0; eq_t = 0.d0; eq_st = 0.d0; eq_ss = 0.d0; eq_tt = 0.d0; eq_p = 0.d0;
-    
-      ! delta_g = 0.d0; delta_s = 0.d0; delta_t = 0.d0
     
     
       !$omp target teams defaultmap(none) private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in)
@@ -824,13 +818,8 @@ module mod_elt_matrix_fft_gpu
       enddo
       !$omp end target teams distribute parallel do simd
 
-#ifdef USE_GPU
-      call ELM_apply_fft_gpu(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
-#else
-    ! TODO: Reinsert the code for the FFT on CPU, potentially also capsulated into a new function??
-#endif
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
 
-    
     !$omp end target data
     
     return
