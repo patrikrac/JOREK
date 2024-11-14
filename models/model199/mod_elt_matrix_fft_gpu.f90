@@ -20,9 +20,9 @@ module mod_elt_matrix_fft_gpu
       use equil_info, only : get_psi_n
       use mod_sources
 #ifdef USE_GPU
-      use mod_elm_apply_fft_gpu
+      use mod_elm_apply_fft_gpu, only: ELM_apply_fft
 #else
-      use mod_elm_apply_fft
+      use mod_elm_apply_fft, only: ELM_apply_fft
 #endif
     
       use omp_lib

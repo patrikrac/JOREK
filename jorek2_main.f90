@@ -661,10 +661,10 @@ mpi_required = 0
     mhd_sim%local_elms_grouped => local_elms
     call tr_allocatep(group_start_idx, 1, 1, "group_start_idx", CAT_FEM)
     call tr_allocatep(group_size, 1, 1, "group_size", CAT_FEM)
-    group_start_idx(1) = 1
     mhd_sim%group_start_idx => group_start_idx
-    group_size(1) = n_local_elms
+    mhd_sim%group_start_idx(1) = 1
     mhd_sim%group_size => group_size
+    mhd_sim%group_size(1) = mhd_sim%n_local_elms
 #endif
   
     call MPI_Barrier(a_mat%comm,ierr)

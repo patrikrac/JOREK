@@ -49,7 +49,7 @@ contains
     integer :: i_max   ! for keep_n0_const max index which should be updated
     integer :: n_tor_local
 
-    #ifdef COMPARE_ELEMENT_MATRIX
+  #ifdef COMPARE_ELEMENT_MATRIX
     integer  :: jvertex, jorder, jvar, jtor, ivertex, iorder, ivar, itor
     integer  :: my_id, rank, ierr
 
@@ -57,6 +57,9 @@ contains
     call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
     my_id = rank
     #endif
+    #endif
+
+  #endif
 
     ! --- Call element_matrix
     !if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
@@ -678,7 +681,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       end if
 
     end do ! Element Loop for the entire assembly process (CPU) or for the addition to the globale matrix (GPU)
-
 #ifdef USE_GPU
     !$omp end target teams
 #else
@@ -687,7 +689,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     !$omp end parallel
 #endif
 
-  enddo
+  enddo !< n_batch
 
   ! end_time = omp_get_wtime()
   ! if (my_id .eq. 0) then
