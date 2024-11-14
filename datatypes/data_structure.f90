@@ -239,11 +239,9 @@ module data_structure
 #endif    
   end type type_PRECOND
 
-  !$omp declare target (thread_struct)
   integer                                         , public :: nbthreads
-  integer                                          ,public :: nteams
   TYPE(type_thread_buffer), dimension(:), pointer  ,public :: thread_struct => NULL()
-  TYPE(type_gpu_buffer)                            , public :: gpu_struct
+  TYPE(type_gpu_buffer)                            ,public :: gpu_struct
   
 contains
 
@@ -262,17 +260,6 @@ contains
 #endif
   end subroutine init_threads
 
-  subroutine init_teams(num_teams)
-    use omp_lib
-    integer, intent(in)   :: num_teams
-    !$omp target teams num_teams(num_teams) map(tofrom: nteams)
-    if (omp_get_team_num() == 0) then 
-      nteams = omp_get_num_teams()
-    endif
-    !$omp end target teams
-    write(*,*) "omp_nteams = ", nteams
-  end subroutine init_teams
-
   subroutine new_thread_buffers()
     integer i
     if (.not. associated(thread_struct)) then
@@ -280,7 +267,7 @@ contains
        call tr_register_mem(sizeof(thread_struct),"thread_struct",CAT_MATELEM)
        do i = 1, nbthreads
           call tr_debug_write("Init thread_struct, thread_id=",i)
-          call tr_allocate(thread_struct(i)%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_p",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, "ELM_p",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_n",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_k",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_kn",CAT_MATELEM)

@@ -63,7 +63,7 @@ contains
     .or. (unified_element_matrix) ) then
     ! (use the FFT element matrix construction or the unified one in case it has been combined
     ! for the respective model)
-    call element_matrix_fft(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
+    call element_matrix_fft_kern(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
       R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, omp_tid,       &
       thread_struct(omp_tid)%ELM_p, thread_struct(omp_tid)%ELM_n, thread_struct(omp_tid)%ELM_k,  &
       thread_struct(omp_tid)%ELM_kn, thread_struct(omp_tid)%RHS_p, thread_struct(omp_tid)%RHS_k, &
@@ -71,7 +71,7 @@ contains
       thread_struct(omp_tid)%eq_p, thread_struct(omp_tid)%eq_ss, thread_struct(omp_tid)%eq_st,   &
       thread_struct(omp_tid)%eq_tt, thread_struct(omp_tid)%delta_g,                              &
       thread_struct(omp_tid)%delta_s, thread_struct(omp_tid)%delta_t, i_tor_min, i_tor_max,      &
-      aux_nodes, thread_struct(omp_tid)%ELM_pnn)
+      harmonic_matrix, thread_struct(omp_tid)%ELM_pnn, element, nodes, aux_nodes)
     else
     ! (use the element matrix by toroidal integration in case of very few harmonics or in case
     ! of direct construction of the harmonic matrices used in preconditioning)
@@ -606,13 +606,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
                 index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
-#ifndef USE_GPU
-                !$omp atomic 
-#endif
+#ifdef USE_GPU
                 rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
-#ifndef USE_GPU
+#else
+                !$omp atomic 
+                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij)
                 !$omp end atomic
 #endif
+
               enddo
 
               do k=1,n_vertex_max
