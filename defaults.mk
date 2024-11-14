@@ -13,8 +13,7 @@ INCLUDES += -I$(MODDIR)
 
 # Detect the compiler vendors (sort to remove duplicates)
 F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
-#C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
-C_COMPILER_FAMILY := nvidia
+C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|pgcc\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed -e 's/pgcc/nvidia/' -e 's/gcc/gnu/'))
 CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]\|nvidia' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
 ifneq ($(F_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
   $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
@@ -108,7 +107,7 @@ ifeq ($(COMPILER_FAMILY), intel)
 endif
 
 ifeq ($(COMPILER_FAMILY), nvidia)
-  FLAGS += -cpp -mp=gpu -Minfo=mp -gpu=cc80
+  FLAGS += -cpp
   #FFLAGS += -Mfree
   FFLAGS += -r8
 
@@ -210,6 +209,7 @@ ifeq (1, $(USE_FFTW))
 endif
 
 ifeq (1, $(USE_GPU))
+  FLAGS += -mp=gpu -Minfo=mp -gpu=cc80
   DEFINES  := $(DEFINES) -DUSE_GPU
 
   # Check for CuFFT Flag
