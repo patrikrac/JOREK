@@ -1,9 +1,8 @@
 module mod_elm_apply_fft_gpu
     implicit none
     contains
-
+#ifdef USE_GPU
     subroutine ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
-    
         ! --- Modules
         use phys_module
         use mod_parameters    
@@ -837,4 +836,5 @@ module mod_elm_apply_fft_gpu
         !$omp end target data
 
     end subroutine ELM_apply_fft
+#endif
 end module mod_elm_apply_fft_gpu

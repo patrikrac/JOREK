@@ -13,15 +13,14 @@ contains
   subroutine elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis,         &
        &                             Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint,   &
        &                             omp_tid, ife, n_local_elms, node_list, i_tor_min, i_tor_max, &
-                                     aux_nodes)
+                                     aux_nodes, harmonic_matrix)
 
     ! --- Modules
     use mod_parameters,           only : n_tor, jorek_model, n_vertex_max, n_degrees, unified_element_matrix
     use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
     USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
     use mod_boundary_matrix_open, only : boundary_matrix_open
-    use mod_elt_matrix,           only : element_matrix
-    use mod_elt_matrix_fft,       only : element_matrix_fft
+    use mod_elt_matrix_fft_gpu,   only : element_matrix_fft_kern
     use mpi_mod
 
     ! --- Routine parameters
@@ -42,6 +41,7 @@ contains
     integer,                          intent(in)     :: i_tor_max   
     TYPE (type_node_list),            intent(in)     :: node_list
     type (type_node), optional,       intent(inout)  :: aux_nodes(n_vertex_max)
+    logical,                          intent(in)    :: harmonic_matrix
 
     ! -- internal parameters
     integer :: iv, iv2, iv3, iv4, inode1, inode2, inode3, inode4, i, j
@@ -59,12 +59,12 @@ contains
     #endif
 
     ! --- Call element_matrix
-    if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
-    .or. (unified_element_matrix) ) then
+    !if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
+    !.or. (unified_element_matrix) ) then
     ! (use the FFT element matrix construction or the unified one in case it has been combined
     ! for the respective model)
     call element_matrix_fft_kern(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
-      R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, omp_tid,       &
+      R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,                &
       thread_struct(omp_tid)%ELM_p, thread_struct(omp_tid)%ELM_n, thread_struct(omp_tid)%ELM_k,  &
       thread_struct(omp_tid)%ELM_kn, thread_struct(omp_tid)%RHS_p, thread_struct(omp_tid)%RHS_k, &
       thread_struct(omp_tid)%eq_g, thread_struct(omp_tid)%eq_s, thread_struct(omp_tid)%eq_t,     &
@@ -72,13 +72,13 @@ contains
       thread_struct(omp_tid)%eq_tt, thread_struct(omp_tid)%delta_g,                              &
       thread_struct(omp_tid)%delta_s, thread_struct(omp_tid)%delta_t, i_tor_min, i_tor_max,      &
       harmonic_matrix, thread_struct(omp_tid)%ELM_pnn, element, nodes, aux_nodes)
-    else
+    !else
     ! (use the element matrix by toroidal integration in case of very few harmonics or in case
     ! of direct construction of the harmonic matrices used in preconditioning)
-    call element_matrix(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,       &
-      R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, omp_tid,       &
-      i_tor_min, i_tor_max, aux_nodes)
-    endif
+    !call element_matrix(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,       &
+    !  R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, omp_tid,       &
+    !  i_tor_min, i_tor_max, aux_nodes)
+    !endif
 
     ! --- Apply sheath boundary conditions at the targets
     if (bc_natural_open) then
@@ -547,7 +547,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     endif
 
     call elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis,        &
-      psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes)
+      psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes, harmonic_matrix)
 #endif
 
 
