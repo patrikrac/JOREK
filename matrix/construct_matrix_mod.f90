@@ -49,17 +49,15 @@ contains
     integer :: i_max   ! for keep_n0_const max index which should be updated
     integer :: n_tor_local
 
-  #ifdef COMPARE_ELEMENT_MATRIX
+# ifdef COMPARE_ELEMENT_MATRIX
     integer  :: jvertex, jorder, jvar, jtor, ivertex, iorder, ivar, itor
     integer  :: my_id, rank, ierr
 
     ! --- Determine ID of each MPI proc
     call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
     my_id = rank
-    #endif
-    #endif
-
-  #endif
+# endif
+ 
 
     ! --- Call element_matrix
     !if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
@@ -175,17 +173,17 @@ contains
     ! --- If keep_n0_const then the n0 component should be frozen = diagonal entries high
     if ( keep_n0_const ) then
     i_max =  n_degrees*n_vertex_max*n_var*n_tor_local
-    #ifdef JECCD
+# ifdef JECCD
     ! n0 component of eccd current should not be frozen when keep_n0_const=.t. (last variable)
     i_max = n_degrees*n_vertex_max*(n_var-1)*n_tor_local
-    #endif
+# endif
     do i = 1, i_max, n_tor_local
       thread_struct(omp_tid)%ELM(i,i) = 1.d15
     enddo
     endif
 
     ! --- Compare the two element_matrix routines (error thresholds might need to be adapted!)
-    #ifdef COMPARE_ELEMENT_MATRIX
+# ifdef COMPARE_ELEMENT_MATRIX
     ! --- Comparison is performed only for one finite element
     if (ife .eq. n_local_elms/2) then
 
@@ -263,7 +261,7 @@ contains
     enddo
     
     endif
-    #endif /* End of element_matrix comparison */
+# endif /* End of element_matrix comparison */
 
   end subroutine elementary_matrix_build
 #endif
@@ -330,7 +328,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
   type (type_element)               :: element_father
   type (type_node)                  :: nodes_father(n_vertex_max)
+#ifdef USE_GPU
+  real*8,              pointer      :: rhs_local(:)
+#else
   real*8,              allocatable  :: rhs_local(:)
+#endif 
   integer                           :: i, ib, ife, iv, iv2, inode, inode1, inode2, knode, j, k, l, index_ij, index_kl
   integer                           :: index_node1, index_node2, index_min_loc, index_max_loc
   integer(kind=int_all)             :: ijA_position
@@ -353,6 +355,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: a_i
 
   double precision                  :: start_time, end_time
+
+  type(c_ptr)                       :: a_irn, a_jcn, a_val, rhs_val, rhs_local_C !-- Temporary solution, memory operations on device should be capsuled
+  real*8                            :: r8
 
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
@@ -428,7 +433,28 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   endif ! (.not. harmonic_matrix)
 
-  ! --- Memory allocation
+
+#ifdef USE_GPU
+  if (associated(a_mat%irn)) call omp_target_free(C_LOC(a_mat%irn), omp_get_default_device())
+  if (associated(a_mat%jcn)) call omp_target_free(C_LOC(a_mat%jcn), omp_get_default_device())
+  if (associated(a_mat%val)) call omp_target_free(C_LOC(a_mat%val), omp_get_default_device())
+
+  a_irn = omp_target_alloc(a_mat%nnz*sizeof(i), omp_get_default_device())
+  a_jcn = omp_target_alloc(a_mat%nnz*sizeof(i), omp_get_default_device())
+  a_val = omp_target_alloc(a_mat%nnz*sizeof(r8), omp_get_default_device())
+  call c_f_pointer(a_irn, a_mat%irn, [a_mat%nnz])
+  call c_f_pointer(a_jcn, a_mat%jcn, [a_mat%nnz])
+  call c_f_pointer(a_val, a_mat%val, [a_mat%nnz])
+
+  if (associated(rhs_vec%val)) call omp_target_free(C_LOC(rhs_vec%val), omp_get_default_device())
+  rhs_val = omp_target_alloc(a_mat%ng*sizeof(r8), omp_get_default_device())
+  call c_f_pointer(rhs_val, rhs_vec%val, [a_mat%ng])
+
+  rhs_local_C = omp_target_alloc(a_mat%ng*sizeof(r8), omp_get_default_device())
+  call c_f_pointer(rhs_local_C, rhs_local, [a_mat%ng])
+
+#else
+  ! --- Memory allocation on CPU 
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
   if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
   if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
@@ -451,11 +477,12 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0 ) ) then
     call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
   endif
+#endif
 
 #ifndef USE_GPU
   ! --- Declare shared and private variables for CPU omp threading
   !$omp parallel default(none) &
-  !$omp   shared(n_local_elms,local_elms,element_list,node_list, aux_node_list,                                &
+  !$omp   shared(n_batch, group_size,group_start_idx, local_elms_grouped,n_local_elms,local_elms,element_list,node_list, aux_node_list,                                &
   !$omp          my_ind_min, my_ind_max,xpoint2,xcase2,R_axis,Z_axis,psi_axis,psi_bnd,Z_xpoint,harmonic_matrix,  &
   !$omp          a_mat, rhs_local, rhs_vec,                                                               &
   !$omp          R_xpoint,my_id,bc_natural_open,bc_natural_flux,refinement,thread_struct,n_tor_fft_thresh,     &
@@ -472,7 +499,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 # ifdef _OPENMP
   omp_nthreads = omp_get_num_threads()
   omp_tid      = 1+omp_get_thread_num()
-#else
+# else
   omp_nthreads = 1
   omp_tid      = 1
 # endif
@@ -490,13 +517,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 
   !$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
-  !$omp                 n_local_elms, n_batch, n_batch_elms_max, local_elms(:n_local_elms), local_elms_grouped(:n_local_elms), group_start_idx(:n_batch), group_size(:n_batch), & 
   !$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
   !$omp                 psi_bnd, R_xpoint, Z_xpoint, &
-  !$omp                 node_out(:n_vertex_max), &
-  !$omp                 a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) &
-  !$omp             map(tofrom: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:), rhs_local(:), rhs_vec, rhs_vec%val(:)) &
-  !$omp use_device_addr(gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
+  !$omp                 node_out(:n_vertex_max), a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn) &
+  !$omp use_device_addr(n_local_elms, n_batch, n_batch_elms_max, local_elms, local_elms_grouped, group_start_idx, group_size, &
+  !$omp                 a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
   !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
   !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
   !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
@@ -685,11 +710,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     !$omp end target teams
 #else
     !$omp end do
-
-    !$omp end parallel
 #endif
 
   enddo !< n_batch
+
+#ifndef USE_GPU
+  !$omp end parallel
+#endif
 
   ! end_time = omp_get_wtime()
   ! if (my_id .eq. 0) then
@@ -785,14 +812,18 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   !$omp end target data
 
+#ifdef USE_GPU
+  call omp_target_free(C_LOC(RHS_local), omp_get_default_device())
+#else
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
+#endif
   
-  call check_if_distributed(a_mat)
+  !call check_if_distributed(a_mat)
   
      
   ! --- Memory tracking
-  call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
-  call tr_debug_write("ndof",a_mat%ng)
+  !call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
+  !call tr_debug_write("ndof",a_mat%ng)
   
   ! --- Free the buffers needed by OpenMP threads (ELM-RHS etc.)
   !call del_thread_buffers()

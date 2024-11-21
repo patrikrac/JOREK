@@ -717,6 +717,9 @@ mpi_required = 0
 
 # endif
 #endif
+
+  !$omp target enter data map(always, to: mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, &
+  !$omp                            mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size)
   
   
   !***********************************************************************

@@ -37,7 +37,7 @@ module mod_elt_matrix_fft_gpu
       integer                             :: max_batch_size, n_batch_elms
       integer                             :: batch_start !< To be removed in future versions
     
-      #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
+#define DIM0 n_tor*n_vertex_max*n_degrees*n_var
     
       real*8, dimension (DIM0,DIM0, max_batch_size)       :: ELM
       real*8, dimension (DIM0, max_batch_size)            :: RHS
@@ -84,8 +84,8 @@ module mod_elt_matrix_fft_gpu
       logical    :: xpoint2
     
     
-      #define DIM1 n_plane
-      #define DIM2 n_vertex_max*n_var*n_degrees
+#define DIM1 n_plane
+#define DIM2 n_vertex_max*n_var*n_degrees
     
       real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_p
       real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_n
@@ -296,14 +296,14 @@ module mod_elt_matrix_fft_gpu
       !$omp end target teams distribute parallel do
     
     
-      !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+      !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
       !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
-      !$omp                               mp, ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
+      !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
       !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
       !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
       !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
       !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
-      !$omp                               i, j, index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
+      !$omp                               index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
       !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
       !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
       !$omp                               ij1, ij2, ij3, ij4, ij5, ij6, &

@@ -23,8 +23,8 @@ implicit none
 
 type (type_element), intent(in)       :: element
 type (type_node)   , intent(in)       :: nodes(n_vertex_max)
-real*8, dimension (:,:)     :: ELM
-real*8, dimension (:)       :: RHS
+real*8, dimension (:,:), allocatable  :: ELM
+real*8, dimension (:)  , allocatable  :: RHS
 integer                   , intent(in):: tid, i_tor_min, i_tor_max
 type (type_node), optional, intent(in):: aux_nodes(n_vertex_max)
 
@@ -60,44 +60,26 @@ real*8     :: amat_stab_31, amat_stab_32, amat_stab_33, amat_stab_34 ,amat_stab_
 logical    :: xpoint2 
 integer    :: n_tor_local
 
-real *8 :: gamma_local ! Defined here as there seems to be a problem declaring gamma as gpu target
-
 real*8, dimension(n_gauss,n_gauss)    :: x_g, x_s, x_t
 real*8, dimension(n_gauss,n_gauss)    :: x_ss, x_st, x_tt
 real*8, dimension(n_gauss,n_gauss)    :: y_g, y_s, y_t
 real*8, dimension(n_gauss,n_gauss)    :: y_ss, y_st, y_tt
 
-! real*8, dimension(:,:,:,:) , pointer :: eq_g, eq_s, eq_t
-! real*8, dimension(:,:,:,:) , pointer :: eq_st, eq_ss, eq_tt
-! real*8, dimension(:,:,:,:) , pointer :: eq_p
-! real*8, dimension(:,:,:,:) , pointer :: delta_g, delta_s, delta_t
+real*8, dimension(:,:,:,:) , pointer :: eq_g, eq_s, eq_t
+real*8, dimension(:,:,:,:) , pointer :: eq_st, eq_ss, eq_tt
+real*8, dimension(:,:,:,:) , pointer :: eq_p
+real*8, dimension(:,:,:,:) , pointer :: delta_g, delta_s, delta_t
 
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_g, eq_s, eq_t
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_p
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_ss, eq_st, eq_tt
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: delta_g, delta_s, delta_t
-
-#if GAUSS_ORDER == 8
- real*8 :: Wgauss_local(n_gauss) = &
-     [0.050614268145188d0, 0.111190517226687d0, 0.156853322938944d0, 0.181341891689181d0, 0.181341891689181d0, &
-     0.156853322938944d0, 0.111190517226687d0, 0.050614268145188d0]
-#else
-  real*8 :: Wgauss_local(n_gauss) = &
-    [0.173927422568727d0,  0.326072577431273d0, 0.326072577431273d0,  0.173927422568727d0]      !< Weights of Gaussian points
-#endif
-
-!$omp declare target
-
-! eq_g    => thread_struct(tid)%eq_g   
-! eq_s    => thread_struct(tid)%eq_s   
-! eq_t    => thread_struct(tid)%eq_t   
-! eq_p    => thread_struct(tid)%eq_p   
-! eq_ss   => thread_struct(tid)%eq_ss   
-! eq_st   => thread_struct(tid)%eq_st   
-! eq_tt   => thread_struct(tid)%eq_tt   
-! delta_g => thread_struct(tid)%delta_g
-! delta_s => thread_struct(tid)%delta_s
-! delta_t => thread_struct(tid)%delta_t
+eq_g    => thread_struct(tid)%eq_g   
+eq_s    => thread_struct(tid)%eq_s   
+eq_t    => thread_struct(tid)%eq_t   
+eq_p    => thread_struct(tid)%eq_p   
+eq_ss   => thread_struct(tid)%eq_ss   
+eq_st   => thread_struct(tid)%eq_st   
+eq_tt   => thread_struct(tid)%eq_tt   
+delta_g => thread_struct(tid)%delta_g
+delta_s => thread_struct(tid)%delta_s
+delta_t => thread_struct(tid)%delta_t
 
 
 ELM = 0.d0
@@ -108,8 +90,6 @@ theta = time_evol_theta
 !zeta  = time_evol_zeta
 ! change zeta for variable dt
 zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
-
-gamma_local = 5.d0 / 3.d0
 
 !---------------------------------------------------- value of (x,y) and derivatives on Gaussian points
 x_g  = 0.d0; x_s  = 0.d0; x_t  = 0.d0; x_st  = 0.d0; x_ss  = 0.d0; x_tt  = 0.d0;
@@ -185,30 +165,11 @@ delta_s = delta_s * tstep / tstep_prev
 delta_t = delta_t * tstep / tstep_prev
 
 !--------------------------------------------------- sum over the Gaussian integration points
-!$omp loop bind(thread) collapse(2) & 
-!$omp& private(ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t) &
-!$omp& private(u0, u0_x, u0_y, u0_p, u0_s, u0_t, vv2) &
-!$omp& private(zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t) &
-!$omp& private(w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_tt, w0_st, w0_xx, w0_yy, w0_xy) &
-!$omp& private(r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat) &
-!$omp& private(T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t) &
-!$omp& private(delta_u_x, delta_u_y, eta_T,  deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm) &
-!$omp& private(visco_T, dvisco_dT,psi_norm, D_prof, ZK_prof) &
-!$omp& private(i, j, index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy) &
-!$omp& private(Bgrad_rho_star, Bgrad_rho, Bgrad_T_star, Bgrad_T) &
-!$omp& private(BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_6) &
-!$omp& private(ij1, ij2, ij3, ij4, ij5, ij6) &
-!$omp& private(k, l, psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_tt, psi_st, psi_xx, psi_yy) &
-!$omp& private(u, u_x, u_y, u_p, u_s, u_t, w_xx, w_yy, rho_hat, rho_x_hat, rho_y_hat, index_kl) &
-!$omp& private(amat_11, amat_12, amat_13, amat_16, amat_22, amat_21, amat_23, amat_24, amat_25, amat_26) &
-!$omp& private(amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, BB2_psi) &
-!$omp& private(amat_51, amat_52, amat_55, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T) &
-!$omp& private(amat_61, amat_62, amat_63, amat_66, kl1, kl2, kl3, kl4, kl5, kl6) 
 do ms=1, n_gauss
 
  do mt=1, n_gauss
 
-   wst = Wgauss_local(ms)*Wgauss_local(mt)
+   wst = wgauss(ms)*wgauss(mt)
 
    xjac    = x_s(ms,mt)*y_t(ms,mt)  - x_t(ms,mt)*y_s(ms,mt)
    
@@ -225,7 +186,6 @@ do ms=1, n_gauss
 
    eps_cyl = 1.d0          ! for cylinder geometry : epscyl = eps
 
-    !$omp loop bind(thread) collapse(1)
    do mp = 1, n_plane
 
      ps0   = eq_g(mp,1,ms,mt)
@@ -356,8 +316,6 @@ do ms=1, n_gauss
      endif
 
      n_tor_local = i_tor_max - i_tor_min + 1
-
-     !$omp loop bind(thread) collapse(3)
      do i=1,n_vertex_max
 
        do j=1,n_degrees
@@ -428,11 +386,11 @@ do ms=1, n_gauss
 
            rhs_ij_6 = v * BigR * heat_source(ms,mt)                               * xjac * tstep &
                     + v * BigR**2 * ( T0_s * u0_t - T0_t * u0_s)                         * tstep &
-                    + v * 2.d0* (gamma_local-1.d0) * BigR * T0 * u0_y                   * xjac * tstep &
+                    + v * 2.d0* (GAMMA-1.d0) * BigR * T0 * u0_y                   * xjac * tstep &
                     - (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_star * Bgrad_T      * xjac * tstep &
                     - ZK_prof * BigR * (v_x*T0_x + v_y*T0_y + v_p*T0_p /BigR**2 ) * xjac * tstep &
                     + zeta * v * delta_g(mp,6,ms,mt) * BigR                       * xjac         & 
-                    + v * (gamma_local-1.d0) * eta_T_ohm * (zj0 / BigR)**2.d0    * BigR * xjac  * tstep
+                    + v * (gamma-1.d0) * eta_T_ohm * (zj0 / BigR)**2.d0    * BigR * xjac  * tstep
 
            ij1 = index_ij
            ij2 = index_ij + 1*n_tor_local
@@ -441,16 +399,13 @@ do ms=1, n_gauss
            ij5 = index_ij + 4*n_tor_local
            ij6 = index_ij + 5*n_tor_local
 
-           !$omp atomic update
            RHS(ij1) = RHS(ij1) + rhs_ij_1 * wst
            RHS(ij2) = RHS(ij2) + rhs_ij_2 * wst
            RHS(ij3) = RHS(ij3) + rhs_ij_3 * wst
            RHS(ij4) = RHS(ij4) + rhs_ij_4 * wst
            RHS(ij5) = RHS(ij5) + rhs_ij_5 * wst
            RHS(ij6) = RHS(ij6) + rhs_ij_6 * wst
-           !$omp end atomic
-          
-           !$omp loop bind(thread) collapse(3)
+
            do k=1,n_vertex_max
 
              do l=1,n_degrees
@@ -575,16 +530,16 @@ do ms=1, n_gauss
                            + (ZK_par-ZK_prof) * BigR / BB2     * Bgrad_T_star          * Bgrad_T_psi * xjac * theta * tstep
 
                  amat_62 = - v * BigR**2 * ( T0_s * u_t - T0_t * u_s)                    * theta * tstep &
-                           - v * 2.d0* (gamma_local-1.d0) * BigR * T0 * u_y             * xjac * theta * tstep
+                           - v * 2.d0* (GAMMA-1.d0) * BigR * T0 * u_y             * xjac * theta * tstep
 
-                 amat_63 = - v * (gamma_local-1.d0) * eta_T_ohm * 2.d0 * zj * zj0 / (BigR**2)      *  BigR * xjac * theta * tstep
+                 amat_63 = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0 / (BigR**2)      *  BigR * xjac * theta * tstep
 
                  amat_66 =   v * T   * BigR * xjac * (1.d0 + zeta)                                           &
                            - v * BigR**2 * ( T_s * u0_t - T_t * u0_s)                        * theta * tstep &
-                           - v * 2.d0* (gamma_local-1.d0) * BigR * T * u0_y                 * xjac * theta * tstep &
+                           - v * 2.d0* (GAMMA-1.d0) * BigR * T * u0_y                 * xjac * theta * tstep &
                            + (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_star * Bgrad_T_T * xjac * theta * tstep &
                            + ZK_prof * BigR * (v_x*T_x + v_y*T_y + v_p*T_p /BigR**2 ) * xjac * theta * tstep &
-                           - v * T * (gamma_local-1.d0) * deta_dT_ohm * (zj0 / BigR)**2.d0  * BigR * xjac  * theta * tstep
+                           - v * T * (gamma-1.d0) * deta_dT_ohm * (zj0 / BigR)**2.d0  * BigR * xjac  * theta * tstep
 
 
                  kl1 = index_kl
@@ -593,8 +548,7 @@ do ms=1, n_gauss
                  kl4 = index_kl + 3*n_tor_local
                  kl5 = index_kl + 4*n_tor_local
                  kl6 = index_kl + 5*n_tor_local
-                
-                 !$omp atomic update
+
                  ELM(ij1,kl1) =  ELM(ij1,kl1) + wst * amat_11
                  ELM(ij1,kl2) =  ELM(ij1,kl2) + wst * amat_12
                  ELM(ij1,kl3) =  ELM(ij1,kl3) + wst * amat_13
@@ -621,7 +575,6 @@ do ms=1, n_gauss
                  ELM(ij6,kl2) =  ELM(ij6,kl2) + wst * amat_62
                  ELM(ij6,kl3) =  ELM(ij6,kl3) + wst * amat_63
                  ELM(ij6,kl6) =  ELM(ij6,kl6) + wst * amat_66
-                 !$omp end atomic
 
                enddo
              enddo
