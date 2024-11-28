@@ -3,6 +3,9 @@
 module tr_module
 
   use mod_integer_types
+#ifdef USE_GPU
+  use omp_lib, only: omp_target_alloc, omp_target_free, omp_get_default_device
+#endif
 
   implicit none
   interface tr_register_mem
@@ -62,6 +65,29 @@ module tr_module
           tr_deallocatep3d_i, tr_deallocatep4d_d, &
           tr_deallocatep4d_i
   end interface
+
+#ifdef USE_GPU
+  !*** surdefinition for allocation on the device ***
+  interface tr_allocatep_device
+     module procedure &
+          tr_allocatep_device1d_i, tr_allocatep_device1d_d, &
+          tr_allocatep_device2d_d, &
+          tr_allocatep_device3d_d, &
+          tr_allocatep_device4d_d, &
+          tr_allocatep_device5d_d
+  end interface
+
+    !*** surdefinition for deallocation on the device ***
+  interface tr_deallocatep_device
+     module procedure &
+          tr_deallocatep_device1d_i, tr_deallocatep_device1d_d, &
+          tr_deallocatep_device2d_d, &
+          tr_deallocatep_device3d_d, &
+          tr_deallocatep_device4d_d, &
+          tr_deallocatep_device5d_d
+  end interface
+#endif
+  
 
   !*** surdefinition for deallocation ***
   interface tr_debug_write
@@ -167,6 +193,45 @@ contains
 #endif
   end subroutine tr_vnorms
 
+#ifdef USE_GPU
+  subroutine tr_vnorms_device(prefix,mat,nnz)
+    use mpi_mod
+    REAL*8, dimension(:), pointer :: mat
+    character(len=*) :: prefix
+    INTEGER(kind=int_all) :: nnz
+
+# ifdef NORMTRACE
+    REAL*8  :: lnorms(1:3)
+    REAL*8  :: l1, l2, linf, absv
+    character(len=92) :: bufstring
+    INTEGER :: ierr
+    INTEGER :: i
+    l1 = 0._8
+    l2 = 0._8
+    linf = 0._8
+    !$omp target data use_device_addr(mat)
+    !$omp target teams distribute parallel do reduction(+:l2,l1) reduction(max:linf) private(absv)
+    do i = 1, nnz
+      absv = abs(mat(i))
+      l2   = l2   + mat(i)*mat(i) 
+      l1   = l1   + absv
+      if (absv .gt. linf) linf = absv
+    end do
+    !$omp end target teams distribute parallel do 
+    !$omp end target data
+
+    call MPI_AllReduce(l1,lnorms(1),1,MPI_DOUBLE_PRECISION,&
+        MPI_SUM,MPI_COMM_WORLD,ierr)
+    call MPI_AllReduce(l2,lnorms(2),1,MPI_DOUBLE_PRECISION,&
+        MPI_SUM,MPI_COMM_WORLD,ierr)
+    call MPI_AllReduce(linf,lnorms(3),1,MPI_DOUBLE_PRECISION,&
+        MPI_MAX,MPI_COMM_WORLD,ierr)
+    write(bufstring,'(A20,A4,1X,3E22.13)') trim(prefix), ":gn:", lnorms(1:3)
+    call tr_write(bufstring)  
+# endif
+  end subroutine tr_vnorms_device
+#endif
+
   subroutine tr_locvnorms(prefix,mat,nnz)
     use mpi_mod
     REAL*8, dimension(:) :: mat
@@ -192,6 +257,38 @@ contains
     call tr_write(bufstring)
 #endif
   end subroutine tr_locvnorms
+
+#ifdef USE_GPU
+  subroutine tr_locvnorms_device(prefix,mat,nnz)
+    use mpi_mod
+    REAL*8, dimension(:), pointer :: mat
+    character(len=*) :: prefix
+    INTEGER(kind=int_all) :: nnz
+# ifdef NORMTRACE
+    REAL*8  :: lnorms(1:3)
+    REAL*8  :: l1, l2, linf, absv
+    character(len=92) :: bufstring
+    INTEGER :: ierr
+    INTEGER :: i
+    l1 = 0._8
+    l2 = 0._8
+    linf = 0._8
+    !$omp target data use_device_addr(mat)
+    !$omp target teams distribute parallel do reduction(+:l2,l1) reduction(max:linf) private(absv)
+    do i = 1, nnz
+       absv = abs(mat(i))
+       l2   = l2   + mat(i)*mat(i) 
+       l1   = l1   + absv
+       if (absv .gt. linf) linf = absv
+    end do
+    !$omp end target teams distribute parallel do
+    !$omp end target data
+    lnorms(1:3) = (/ l1, l2, linf /)
+    write(bufstring,'(A20,A4,1X,3E22.13)') trim(prefix), ":ln:", lnorms(1:3)
+    call tr_write(bufstring)
+# endif
+  end subroutine tr_locvnorms_device
+#endif
 
   subroutine tr_locvnorms_cmplx(prefix,mat,nnz)
     use mpi_mod
@@ -1703,58 +1800,58 @@ contains
   subroutine tr_allocate5d_d(array5d,begin_dim1,end_dim1, &
     begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4, &
     begin_dim5,end_dim5,var_name,ocategory)
- real(RKIND), dimension(:,:,:,:,:), allocatable :: array5d
- integer                        , intent(in) :: begin_dim1
- integer                        , intent(in) :: end_dim1
- integer                        , intent(in) :: begin_dim2
- integer                        , intent(in) :: end_dim2
- integer                        , intent(in) :: begin_dim3
- integer                        , intent(in) :: end_dim3
- integer                        , intent(in) :: begin_dim4
- integer                        , intent(in) :: end_dim4
- integer                        , intent(in) :: begin_dim5
- integer                        , intent(in) :: end_dim5
- character*(*)    , intent(in)             :: var_name
- integer  , optional, intent(in) :: ocategory
+    real(RKIND), dimension(:,:,:,:,:), allocatable :: array5d
+    integer                        , intent(in) :: begin_dim1
+    integer                        , intent(in) :: end_dim1
+    integer                        , intent(in) :: begin_dim2
+    integer                        , intent(in) :: end_dim2
+    integer                        , intent(in) :: begin_dim3
+    integer                        , intent(in) :: end_dim3
+    integer                        , intent(in) :: begin_dim4
+    integer                        , intent(in) :: end_dim4
+    integer                        , intent(in) :: begin_dim5
+    integer                        , intent(in) :: end_dim5
+    character*(*)    , intent(in)             :: var_name
+    integer  , optional, intent(in) :: ocategory
 
- integer category
- integer   :: err
- integer   :: i1, i2, i3, i4, i5
- integer*8 :: size_array 
+    integer category
+    integer   :: err
+    integer   :: i1, i2, i3, i4, i5
+    integer*8 :: size_array 
 
- if (.not. present(ocategory)) then
-   category = CAT_UNKNOWN
- else
-   category = ocategory
- end if
- allocate(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
-      begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5),stat=err)
- size_array = (end_dim1-begin_dim1+1) * &
-      (end_dim2-begin_dim2+1)* &
-      (end_dim3-begin_dim3+1)* &
-      (end_dim4-begin_dim4+1)* &
-      (end_dim5-begin_dim5+1)*sizeof(myreal)
- call tr_memwriteadd(size_array,'double array5D',var_name,category)
- if (err.eq.0) then
-    do i5 = begin_dim5,end_dim5
-      do i4 = begin_dim4,end_dim4
-        do i3 = begin_dim3,end_dim3
-            do i2 = begin_dim2,end_dim2
-              do i1 = begin_dim1,end_dim1
-                array5d(i1,i2,i3,i4,i5) = 0._RKIND
-              end do
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    allocate(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+          begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5),stat=err)
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1)* &
+          (end_dim3-begin_dim3+1)* &
+          (end_dim4-begin_dim4+1)* &
+          (end_dim5-begin_dim5+1)*sizeof(myreal)
+    call tr_memwriteadd(size_array,'double array5D',var_name,category)
+    if (err.eq.0) then
+        do i5 = begin_dim5,end_dim5
+          do i4 = begin_dim4,end_dim4
+            do i3 = begin_dim3,end_dim3
+                do i2 = begin_dim2,end_dim2
+                  do i1 = begin_dim1,end_dim1
+                    array5d(i1,i2,i3,i4,i5) = 0._RKIND
+                  end do
+                end do
             end do
+          end do
         end do
-      end do
-    end do
- else
-    print*,'problem in allocating ',var_name
-    print*,'-> required memory (in Bytes) = ',size_array
-    stop
- end if
- nb_allocate(category) = nb_allocate(category) + size_array
- max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
-end subroutine tr_allocate5d_d
+    else
+        print*,'problem in allocating ',var_name
+        print*,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocate5d_d
 
   !---------------------------------------- 
   ! memory deallocation of array 1D
@@ -2242,6 +2339,486 @@ end subroutine tr_allocate5d_d
     end if
   end subroutine tr_deallocate3d_i
 
+  !***********************************************
+  !  Memory allocation on accelerator Device (GPU)
+  !***********************************************
+#ifdef USE_GPU
+  subroutine tr_allocatep_device1d_i(array1d,begin_dim1,end_dim1,var_name,ocategory, pzeroing)
+    integer, dimension(:)    , pointer    :: array1d
+    integer                  , intent(in) :: begin_dim1
+    integer                  , intent(in) :: end_dim1
+    character*(*), intent(in)             :: var_name
+    integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pzeroing
+
+    integer   ::  category
+    logical   ::  zeroing
+
+    integer   :: i1
+    integer*8 :: size_array 
+    type(c_ptr) :: c_array1d
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+    
+    size_array = (end_dim1-begin_dim1+1) * sizeof(myint)
+
+    c_array1d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array1d, array1d, [end_dim1-begin_dim1+1])
+
+    call tr_memwriteadd(size_array,'integer array1D',var_name,category)
+    if (c_associated(c_array1d)) then
+      if (zeroing) then
+        !$omp target data use_device_addr(array1d)
+        !$omp target teams distribute parallel do
+        do i1 = begin_dim1,end_dim1
+          array1d(i1) = 0
+        end do
+        !$omp end target teams distribute parallel do
+        !$omp end target data
+      endif
+    else
+      print*,'problem in allocating ',var_name, ' on device'
+      print*,'-> required memory (in Bytes) = ',size_array
+      stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device1d_i
+
+  subroutine tr_allocatep_device1d_d(array1d,begin_dim1,end_dim1,var_name,ocategory,pzeroing)
+    real(RKIND), dimension(:), pointer :: array1d
+    integer                  , intent(in) :: begin_dim1
+    integer                  , intent(in) :: end_dim1
+    character*(*), intent(in)             :: var_name
+    integer  , optional, intent(in) :: ocategory
+    logical, optional, intent(in) :: pzeroing
+    logical :: zeroing
+    integer :: category
+    integer   :: i1
+    integer*8 :: size_array
+    type(c_ptr) :: c_array1d
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+
+    size_array = (end_dim1-begin_dim1+1) * sizeof(myreal)
+    c_array1d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array1d, array1d, [end_dim1-begin_dim1+1])
+    
+    call tr_memwriteadd(size_array,'double array1D',var_name,category)
+    if (c_associated(c_array1d)) then
+      if (zeroing) then
+          !$omp target data use_device_addr(array1d)
+          !$omp target teams distribute parallel do
+          do i1 = begin_dim1,end_dim1
+            array1d(i1) = 0._RKIND
+          end do
+          !$omp end target teams distribute parallel do
+          !$omp end target data
+      end if
+    else
+      print*,'problem in allocating ',var_name, ' on device'
+      print*,'-> required memory (in Bytes) = ',size_array
+      stop
+    end if
+
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device1d_d
+
+  subroutine tr_allocatep_device2d_d(array2d,begin_dim1,end_dim1, &
+                                      begin_dim2,end_dim2,var_name,ocategory,pzeroing)
+    real(RKIND)  , dimension(:,:), pointer :: array2d
+    integer                      , intent(in) :: begin_dim1
+    integer                      , intent(in) :: end_dim1  
+    integer                      , intent(in) :: begin_dim2
+    integer                      , intent(in) :: end_dim2
+    character*(*)    , intent(in)             :: var_name
+    integer  , optional, intent(in) :: ocategory
+    logical, optional, intent(in) :: pzeroing
+    logical :: zeroing
+    integer :: category
+    integer   :: i1, i2
+    integer*8 :: size_array 
+    type(c_ptr) :: c_array2d
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1) * sizeof(myreal)
+
+    c_array2d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array2d, array2d, [end_dim1-begin_dim1+1, end_dim2-begin_dim2+1])
+
+    call tr_memwriteadd(size_array,'double array2D',var_name,category)
+    if (c_associated(c_array2d)) then
+        if (zeroing) then
+          !$omp target data use_device_addr(array2d)
+          !$omp target teams distribute parallel do collapse(2)
+          do i2 = begin_dim2,end_dim2
+              do i1 = begin_dim1,end_dim1
+                array2d(i1,i2) = 0._RKIND
+              end do
+          end do
+          !$omp end target teams distribute parallel do
+          !$omp end target data
+        end if
+    else
+        print*,'problem in allocating ',var_name, ' on device'
+        print*,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device2d_d
+
+  subroutine tr_allocatep_device3d_d(array3d,begin_dim1,end_dim1, &
+                                      begin_dim2,end_dim2,begin_dim3,end_dim3,var_name,ocategory,pzeroing)
+    real(RKIND), dimension(:,:,:), pointer    :: array3d
+    integer                      , intent(in) :: begin_dim1
+    integer                      , intent(in) :: end_dim1
+    integer                      , intent(in) :: begin_dim2
+    integer                      , intent(in) :: end_dim2
+    integer                      , intent(in) :: begin_dim3
+    integer                      , intent(in) :: end_dim3
+    character*(*)    , intent(in)             :: var_name
+    integer            , optional, intent(in) :: ocategory
+    logical            , optional, intent(in) :: pzeroing
+    logical :: zeroing
+    integer :: category
+    integer   :: i1, i2, i3
+    integer*8 :: size_array
+    type(c_ptr) :: c_array3d
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1)* &
+          (end_dim3-begin_dim3+1)* sizeof(myreal)
+
+    c_array3d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array3d, array3d, [end_dim1-begin_dim1+1, end_dim2-begin_dim2+1, end_dim3-begin_dim3+1])
+
+    call tr_memwriteadd(size_array,'double array3D',var_name,category)
+    if (c_associated(c_array3d)) then
+        if (zeroing) then
+          !$omp target data use_device_addr(array3d)
+          !$omp target teams distribute parallel do collapse(3)
+          do i3 = begin_dim3,end_dim3
+              do i2 = begin_dim2,end_dim2
+                do i1 = begin_dim1,end_dim1
+                    array3d(i1,i2,i3) = 0._RKIND
+                end do
+              end do
+          end do
+          !$omp end target teams distribute parallel do
+          !$omp end target data
+        end if
+    else
+        print*,'problem in allocating ',var_name, ' on device'
+        print*,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device3d_d
+
+  subroutine tr_allocatep_device4d_d(array4d,begin_dim1,end_dim1, &
+                                begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4,&
+                                var_name,ocategory,pzeroing)
+    real(RKIND), dimension(:,:,:,:), pointer    :: array4d
+    integer                        , intent(in) :: begin_dim1
+    integer                        , intent(in) :: end_dim1
+    integer                        , intent(in) :: begin_dim2
+    integer                        , intent(in) :: end_dim2
+    integer                        , intent(in) :: begin_dim3
+    integer                        , intent(in) :: end_dim3
+    integer                        , intent(in) :: begin_dim4
+    integer                        , intent(in) :: end_dim4
+    character*(*)                  , intent(in) :: var_name
+    integer              , optional, intent(in) :: ocategory
+    logical              , optional, intent(in) :: pzeroing
+    logical   :: zeroing
+    integer   :: category
+    integer   :: i1, i2, i3, i4
+    integer*8 :: size_array
+    type(c_ptr) :: c_array4d 
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1)* &
+          (end_dim3-begin_dim3+1)*(end_dim4-begin_dim4+1)* sizeof(myreal)
+
+    c_array4d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array4d, array4d, [end_dim1-begin_dim1+1, end_dim2-begin_dim2+1, &
+                                            end_dim3-begin_dim3+1, end_dim4-begin_dim4+1])
+
+
+    call tr_memwriteadd(size_array,'double array4D',var_name,category)
+    if (c_associated(c_array4d)) then
+        if (zeroing) then
+          !$omp target data use_device_addr(array4d)
+          !$omp target teams distribute parallel do collapse(4)
+          do i4 = begin_dim4,end_dim4
+              do i3 = begin_dim3,end_dim3
+                do i2 = begin_dim2,end_dim2
+                    do i1 = begin_dim1,end_dim1
+                      array4d(i1,i2,i3,i4) = 0._RKIND
+                    end do
+                end do
+              end do
+          end do
+          !$omp end target teams distribute parallel do
+          !$omp end target data
+        end if
+    else
+        print *,'problem in allocating ',var_name, ' on device'
+        print *,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device4d_d
+
+  subroutine tr_allocatep_device5d_d(array5d,begin_dim1,end_dim1, &
+                                      begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4, &
+                                      begin_dim5,end_dim5,var_name,ocategory,pzeroing)
+    real(RKIND), dimension(:,:,:,:,:), pointer :: array5d
+    integer                        , intent(in) :: begin_dim1
+    integer                        , intent(in) :: end_dim1
+    integer                        , intent(in) :: begin_dim2
+    integer                        , intent(in) :: end_dim2
+    integer                        , intent(in) :: begin_dim3
+    integer                        , intent(in) :: end_dim3
+    integer                        , intent(in) :: begin_dim4
+    integer                        , intent(in) :: end_dim4
+    integer                        , intent(in) :: begin_dim5
+    integer                        , intent(in) :: end_dim5
+    character*(*)    , intent(in)             :: var_name
+    integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pzeroing
+
+    logical   :: zeroing
+    integer   :: category
+    integer   :: i1, i2, i3, i4, i5
+    integer*8 :: size_array 
+    type(c_ptr) :: c_array5d 
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1)* &
+          (end_dim3-begin_dim3+1)* &
+          (end_dim4-begin_dim4+1)* &
+          (end_dim5-begin_dim5+1)*sizeof(myreal)
+
+    c_array5d = omp_target_alloc(size_array, omp_get_default_device())
+    call c_f_pointer(c_array5d, array5d, [end_dim1-begin_dim1+1, end_dim2-begin_dim2+1, &
+                                            end_dim3-begin_dim3+1, end_dim4-begin_dim4+1, end_dim5-begin_dim5+1])
+
+    call tr_memwriteadd(size_array,'double array5D',var_name,category)
+    if (c_associated(c_array5d)) then
+      if (zeroing) then
+        !$omp target data use_device_addr(array5d)
+        !$omp target teams distribute parallel do collapse(5)
+        do i5 = begin_dim5,end_dim5
+          do i4 = begin_dim4,end_dim4
+            do i3 = begin_dim3,end_dim3
+              do i2 = begin_dim2,end_dim2
+                do i1 = begin_dim1,end_dim1
+                  array5d(i1,i2,i3,i4,i5) = 0._RKIND
+                end do
+              end do
+            end do
+          end do
+        end do
+        !$omp end target teams distribute parallel do
+        !$omp end target data
+      endif
+    else
+        print*,'problem in allocating ',var_name, ' on device'
+        print*,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep_device5d_d
+
+
+  subroutine tr_deallocatep_device1d_i(array1d,var_name,ocategory)
+    integer, dimension(:), pointer     :: array1d
+    character*(*)        , intent(in)  :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer :: category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array1d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array1d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array1d), omp_get_default_device())
+       array1d => NULL()
+    end if
+  end subroutine tr_deallocatep_device1d_i
+
+  subroutine tr_deallocatep_device1d_d(array1d,var_name,ocategory)
+    real(RKIND), dimension(:), pointer :: array1d
+    character*(*)        , intent(in)  :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer :: category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array1d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array1d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array1d), omp_get_default_device())
+       array1d => NULL()
+    end if
+  end subroutine tr_deallocatep_device1d_d
+
+  subroutine tr_deallocatep_device2d_d(array2d,var_name,ocategory)
+    real(RKIND), dimension(:,:), pointer :: array2d
+    character*(*)              , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array2d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array2d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array2d), omp_get_default_device())
+       array2d => null()
+    end if
+  end subroutine tr_deallocatep_device2d_d
+
+  subroutine tr_deallocatep_device3d_d(array3d,var_name,ocategory)
+    real(RKIND), dimension(:,:,:), pointer :: array3d
+    character*(*)              , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array3d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array3d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array3d), omp_get_default_device())
+       array3d => null()
+    end if
+  end subroutine tr_deallocatep_device3d_d
+
+  subroutine tr_deallocatep_device4d_d(array4d,var_name,ocategory)
+    real(RKIND), dimension(:,:,:,:), pointer :: array4d
+    character*(*)              , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array4d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array4d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array4d), omp_get_default_device())
+       array4d => null()
+    end if
+  end subroutine tr_deallocatep_device4d_d
+
+  subroutine tr_deallocatep_device5d_d(array5d,var_name,ocategory)
+    real(RKIND), dimension(:,:,:,:,:), pointer :: array5d
+    character*(*)              , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (associated(array5d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array5d)
+       call tr_memwritedel(var_name,category)
+       call omp_target_free(C_LOC(array5d), omp_get_default_device())
+       array5d => null()
+    end if
+  end subroutine tr_deallocatep_device5d_d
+#endif
 
   !***********************************************
   !  function for program analysis
