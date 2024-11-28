@@ -122,22 +122,22 @@ module data_structure
   end type type_surface_list
 
   TYPE type_thread_buffer
-     real*8, dimension (:,:,:), allocatable :: ELM_p
-     real*8, dimension (:,:,:), allocatable:: ELM_n
-     real*8, dimension (:,:,:), allocatable:: ELM_k
-     real*8, dimension (:,:,:), allocatable:: ELM_kn
-     real*8, dimension (:,:,:), allocatable:: ELM_pnn
-     real*8, dimension (:,:)  , allocatable:: RHS_p
-     real*8, dimension (:,:)  , allocatable:: RHS_k
-     real*8, dimension (:,:)  , allocatable :: ELM
-     real*8, dimension (:,:)  , allocatable :: ELM2
-     real*8, dimension (:)    , allocatable :: RHS
-     real*8, dimension (:)    , allocatable :: RHS2
+     real*8, dimension (:,:,:,:), allocatable :: ELM_p
+     real*8, dimension (:,:,:,:), allocatable:: ELM_n
+     real*8, dimension (:,:,:,:), allocatable:: ELM_k
+     real*8, dimension (:,:,:,:), allocatable:: ELM_kn
+     real*8, dimension (:,:,:,:), allocatable:: ELM_pnn
+     real*8, dimension (:,:,:)  , allocatable:: RHS_p
+     real*8, dimension (:,:,:)  , allocatable:: RHS_k
+     real*8, dimension (:,:,:)  , allocatable :: ELM
+     real*8, dimension (:,:,:)  , allocatable :: ELM2
+     real*8, dimension (:,:)    , allocatable :: RHS
+     real*8, dimension (:,:)    , allocatable :: RHS2
 
-     real*8, dimension(:,:,:,:) , allocatable :: eq_g, eq_s, eq_t
-     real*8, dimension(:,:,:,:) , allocatable :: eq_p, eq_pp
-     real*8, dimension(:,:,:,:) , allocatable:: eq_ss, eq_st, eq_tt   
-     real*8, dimension(:,:,:,:) , allocatable :: delta_g, delta_s, delta_t
+     real*8, dimension(:,:,:,:,:) , allocatable :: eq_g, eq_s, eq_t
+     real*8, dimension(:,:,:,:,:) , allocatable :: eq_p, eq_pp
+     real*8, dimension(:,:,:,:,:) , allocatable:: eq_ss, eq_st, eq_tt   
+     real*8, dimension(:,:,:,:,:) , allocatable :: delta_g, delta_s, delta_t
 
      real*8, dimension(:), allocatable  :: synch_buff
   END TYPE type_thread_buffer
@@ -267,15 +267,15 @@ contains
        call tr_register_mem(sizeof(thread_struct),"thread_struct",CAT_MATELEM)
        do i = 1, nbthreads
           call tr_debug_write("Init thread_struct, thread_id=",i)
-          call tr_allocate(thread_struct(i)%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, "ELM_p",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_n",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_k",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_kn",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,"ELM_pnn",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,"RHS_p",CAT_MATELEM)                                     
-          call tr_allocate(thread_struct(i)%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,"RHS_k",CAT_MATELEM)                                     
-          call tr_allocate(thread_struct(i)%ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,"ELM",CAT_MATELEM)       
-          call tr_allocate(thread_struct(i)%RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,"RHS",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1,1, "ELM_p",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_n",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_k",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_kn",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_pnn",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_p",CAT_MATELEM)                                     
+          call tr_allocate(thread_struct(i)%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_k",CAT_MATELEM)                                     
+          call tr_allocate(thread_struct(i)%ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"ELM",CAT_MATELEM)       
+          call tr_allocate(thread_struct(i)%RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"RHS",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%synch_buff, 1,n_tor*n_var*n_tor*n_var,"synch_buff",CAT_MATELEM)
           thread_struct(i)%ELM_p   = 0.d0
           thread_struct(i)%ELM_n   = 0.d0
@@ -287,17 +287,17 @@ contains
           thread_struct(i)%ELM     = 0.d0
           thread_struct(i)%RHS     = 0.d0
           thread_struct(i)%synch_buff     = 0.d0
-          call tr_allocate(thread_struct(i)%eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_g",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_s",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_t   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_t",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_p   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_p",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_ss  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_ss",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_st  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_st",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_tt  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_tt",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%eq_pp  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"eq_pp",CAT_MATELEM) 
-          call tr_allocate(thread_struct(i)%delta_g,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"delta_g",CAT_MATELEM) 
-          call tr_allocate(thread_struct(i)%delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"delta_s",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,"delta_t",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_g",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_s",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_t   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_t",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_p   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_p",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_ss  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_ss",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_st  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_st",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_tt  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_tt",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%eq_pp  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"eq_pp",CAT_MATELEM) 
+          call tr_allocate(thread_struct(i)%delta_g,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"delta_g",CAT_MATELEM) 
+          call tr_allocate(thread_struct(i)%delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"delta_s",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,1,"delta_t",CAT_MATELEM)
           thread_struct(i)%eq_g    = 0.d0
           thread_struct(i)%eq_s    = 0.d0
           thread_struct(i)%eq_t    = 0.d0
@@ -310,8 +310,8 @@ contains
           thread_struct(i)%delta_s = 0.d0
           thread_struct(i)%delta_t = 0.d0
 #ifdef COMPARE_ELEMENT_MATRIX
-          call tr_allocate(thread_struct(i)%ELM2,  1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,"ELM2",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%RHS2,  1,n_tor*n_vertex_max*n_degrees*n_var,"RHS2",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%ELM2,  1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"ELM2",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%RHS2,  1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"RHS2",CAT_MATELEM)
           thread_struct(i)%ELM2    = 0.d0
           thread_struct(i)%RHS2    = 0.d0
 #endif
@@ -319,6 +319,7 @@ contains
     end if
   end subroutine new_thread_buffers
 
+#ifdef USE_GPU
   subroutine new_gpu_buffer(n_batch_elms)
     use omp_lib
 
@@ -387,6 +388,7 @@ contains
     c_synch_buff = omp_target_alloc(n_tor*n_var*n_tor*n_var*n_batch_elms*sizeof(r8), omp_get_default_device())
     call c_f_pointer(c_synch_buff, gpu_struct%synch_buff, [n_tor*n_var*n_tor*n_var, n_batch_elms])
   end subroutine new_gpu_buffer
+#endif
   
   subroutine del_thread_buffers()
     integer i
@@ -421,6 +423,7 @@ contains
     deallocate(thread_struct)
   end subroutine del_thread_buffers
 
+#ifdef USE_GPU
   subroutine del_gpu_buffer()
     use omp_lib
 
@@ -447,6 +450,7 @@ contains
 
     call omp_target_free(C_LOC(gpu_struct%synch_buff), omp_get_default_device())
   end subroutine del_gpu_buffer
+#endif
 
 end module data_structure
 
