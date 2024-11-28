@@ -324,69 +324,32 @@ contains
     use omp_lib
 
     integer, intent(in) :: n_batch_elms
+    
+    call tr_register_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
 
-    type(c_ptr) :: c_ELM_p
-    type(c_ptr) :: c_ELM_n
-    type(c_ptr) :: c_ELM_k
-    type(c_ptr) :: c_ELM_kn
-    type(c_ptr) :: c_ELM
-    type(c_ptr)       :: c_RHS_p
-    type(c_ptr)      :: c_RHS_k
-    type(c_ptr)      ::c_RHS
-    type(c_ptr) :: c_ELM_pnn
+    call tr_allocatep_device(gpu_struct%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1, n_batch_elms, "ELM_p",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_n",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_k",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_kn",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_pnn",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_p",CAT_MATELEM, pzeroing=.true.)                                     
+    call tr_allocatep_device(gpu_struct%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_k",CAT_MATELEM)                                     
+    call tr_allocatep_device(gpu_struct%ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1,n_batch_elms,"ELM",CAT_MATELEM, pzeroing=.true.)       
+    call tr_allocatep_device(gpu_struct%RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,1, n_batch_elms,"RHS",CAT_MATELEM, pzeroing=.true.)
 
-    type(c_ptr) :: c_eq_g, c_eq_s, c_eq_t
-    type(c_ptr) :: c_eq_p
-    type(c_ptr) :: c_eq_ss, c_eq_st, c_eq_tt
-    type(c_ptr) :: c_delta_g, c_delta_s, c_delta_t
+    call tr_allocatep_device(gpu_struct%eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_g",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_s",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_t   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_t",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_p   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_p",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_ss  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_ss",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_st  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_st",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_tt  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_tt",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%eq_pp  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_pp",CAT_MATELEM, pzeroing=.true.) 
+    call tr_allocatep_device(gpu_struct%delta_g,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_g",CAT_MATELEM, pzeroing=.true.) 
+    call tr_allocatep_device(gpu_struct%delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_s",CAT_MATELEM, pzeroing=.true.)
+    call tr_allocatep_device(gpu_struct%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_t",CAT_MATELEM, pzeroing=.true.)
 
-    type(c_ptr) ::  c_synch_buff
-
-    real*8  :: r8
-
-    c_ELM_p = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_ELM_n = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_ELM_k = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_ELM_kn = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_ELM_pnn = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_ELM = omp_target_alloc(n_tor*n_vertex_max*n_degrees*n_var*n_tor*n_vertex_max*n_degrees*n_var*n_batch_elms*sizeof(r8),  omp_get_default_device())
-    c_RHS_p = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_RHS_k = omp_target_alloc(n_plane*n_vertex_max*n_var*n_degrees*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_RHS = omp_target_alloc(n_tor*n_vertex_max*n_degrees*n_var*n_batch_elms*sizeof(r8), omp_get_default_device())
-    call c_f_pointer(c_ELM_p, gpu_struct%ELM_p, [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_ELM_n, gpu_struct%ELM_n,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_ELM_k, gpu_struct%ELM_k,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_ELM_kn, gpu_struct%ELM_kn,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_ELM_pnn, gpu_struct%ELM_pnn,  [n_plane, n_vertex_max*n_var*n_degrees, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_ELM, gpu_struct%ELM, [n_tor*n_vertex_max*n_degrees*n_var,n_tor*n_vertex_max*n_degrees*n_var, n_batch_elms])
-    call c_f_pointer(c_RHS_p, gpu_struct%RHS_p,  [n_plane, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_RHS_k, gpu_struct%RHS_k,  [n_plane, n_vertex_max*n_var*n_degrees, n_batch_elms])
-    call c_f_pointer(c_RHS, gpu_struct%RHS, [n_tor*n_vertex_max*n_degrees*n_var, n_batch_elms])
-
-    c_eq_g = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_s = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_t = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_p = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_ss = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_st = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_eq_tt = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_delta_g = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_delta_s = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-    c_delta_t = omp_target_alloc(n_plane*n_var*n_gauss*n_gauss*n_batch_elms*sizeof(r8), omp_get_default_device())
-
-    call c_f_pointer(c_eq_g, gpu_struct%eq_g, [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_s, gpu_struct%eq_s,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_t, gpu_struct%eq_t,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_p, gpu_struct%eq_p,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_ss, gpu_struct%eq_ss,    [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_st, gpu_struct%eq_st,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_eq_tt, gpu_struct%eq_tt,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_delta_g, gpu_struct%delta_g,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_delta_s, gpu_struct%delta_s,   [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-    call c_f_pointer(c_delta_t, gpu_struct%delta_t,  [n_plane, n_var, n_gauss, n_gauss, n_batch_elms])
-
-    c_synch_buff = omp_target_alloc(n_tor*n_var*n_tor*n_var*n_batch_elms*sizeof(r8), omp_get_default_device())
-    call c_f_pointer(c_synch_buff, gpu_struct%synch_buff, [n_tor*n_var*n_tor*n_var, n_batch_elms])
+    call tr_allocatep_device(gpu_struct%synch_buff, 1,n_tor*n_var*n_tor*n_var, 1, n_batch_elms, "synch_buff",CAT_MATELEM, pzeroing=.true.)
   end subroutine new_gpu_buffer
 #endif
   
@@ -426,29 +389,29 @@ contains
 #ifdef USE_GPU
   subroutine del_gpu_buffer()
     use omp_lib
+    call tr_deallocatep_device(gpu_struct%ELM_p,"ELM_p",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%ELM_n,"ELM_n",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%ELM_k,"ELM_k",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%ELM_kn,"ELM_kn",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%ELM_pnn,"ELM_pnn",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%RHS_p,"RHS_p",CAT_MATELEM)                                     
+    call tr_deallocatep_device(gpu_struct%RHS_k,"RHS_k",CAT_MATELEM)                                     
+    call tr_deallocatep_device(gpu_struct%ELM,"ELM",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%RHS,"RHS",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%synch_buff,"synch_buff",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_g   ,"eq_g",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_s   ,"eq_s",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_t   ,"eq_t",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_p   ,"eq_p",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_ss  ,"eq_ss",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_st  ,"eq_st",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_tt  ,"eq_tt",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%eq_pp  ,"eq_pp",CAT_MATELEM) 
+    call tr_deallocatep_device(gpu_struct%delta_g,"delta_g",CAT_MATELEM) 
+    call tr_deallocatep_device(gpu_struct%delta_s,"delta_s",CAT_MATELEM)
+    call tr_deallocatep_device(gpu_struct%delta_t,"delta_t",CAT_MATELEM)
 
-    call omp_target_free(C_LOC(gpu_struct%ELM_p), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%ELM_n), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%ELM_k), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%ELM_kn), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%ELM), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%RHS_p), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%RHS_k), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%RHS), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%ELM_pnn), omp_get_default_device())
-    
-    call omp_target_free(C_LOC(gpu_struct%eq_g), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_s), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_t), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_p), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_ss), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_st), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%eq_tt), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%delta_g), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%delta_s), omp_get_default_device())
-    call omp_target_free(C_LOC(gpu_struct%delta_t), omp_get_default_device())
-
-    call omp_target_free(C_LOC(gpu_struct%synch_buff), omp_get_default_device())
+    call tr_unregister_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
   end subroutine del_gpu_buffer
 #endif
 

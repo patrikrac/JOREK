@@ -439,24 +439,18 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation is either performed on the CPU or directly on device
 !===============================================================
 #ifdef USE_GPU
-  if (associated(a_mat%irn)) call omp_target_free(C_LOC(a_mat%irn), omp_get_default_device())
-  if (associated(a_mat%jcn)) call omp_target_free(C_LOC(a_mat%jcn), omp_get_default_device())
-  if (associated(a_mat%val)) call omp_target_free(C_LOC(a_mat%val), omp_get_default_device())
+  if (associated(a_mat%irn)) call tr_deallocatep_device(a_mat%irn, "irn", CAT_DMATRIX)
+  if (associated(a_mat%jcn)) call tr_deallocatep_device(a_mat%jcn, "jcn", CAT_DMATRIX)
+  if (associated(a_mat%val)) call tr_deallocatep_device(a_mat%val, "val", CAT_DMATRIX)
 
-  a_irn = omp_target_alloc(a_mat%nnz*sizeof(i), omp_get_default_device())
-  a_jcn = omp_target_alloc(a_mat%nnz*sizeof(i), omp_get_default_device())
-  a_val = omp_target_alloc(a_mat%nnz*sizeof(r8), omp_get_default_device())
-  call c_f_pointer(a_irn, a_mat%irn, [a_mat%nnz])
-  call c_f_pointer(a_jcn, a_mat%jcn, [a_mat%nnz])
-  call c_f_pointer(a_val, a_mat%val, [a_mat%nnz])
+  call tr_allocatep_device(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.true.)
+  call tr_allocatep_device(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.true.)
+  call tr_allocatep_device(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.true.)
 
-  if (associated(rhs_vec%val)) call omp_target_free(C_LOC(rhs_vec%val), omp_get_default_device())
-  rhs_val = omp_target_alloc(a_mat%ng*sizeof(r8), omp_get_default_device())
-  call c_f_pointer(rhs_val, rhs_vec%val, [a_mat%ng])
+  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
+  call tr_allocatep_device(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true.)
 
-  rhs_local_C = omp_target_alloc(a_mat%ng*sizeof(r8), omp_get_default_device())
-  call c_f_pointer(rhs_local_C, rhs_local, [a_mat%ng])
-
+  call tr_allocatep_device(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.true.)
 #else
   ! --- Memory allocation on CPU 
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
@@ -731,13 +725,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end parallel
 #endif
 
-  ! end_time = omp_get_wtime()
-  ! if (my_id .eq. 0) then
-  !   write(*,*) '****************************************'
-  !   write(*,*) '*     matrix construction complete     *'
-  !   write(*,*) "* Time after assembly: ", end_time-start_time, "s *"
-  ! endif
-
   ! --- Memory tracking
 #ifndef USE_GPU
   call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
@@ -755,7 +742,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 
   ! --- Memory tracking
-#ifndef USE_GPU
+#ifdef USE_GPU
+  call tr_vnorms_device("cm_A_aft_bc", a_mat%val, a_mat%nnz)
+#else
   call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
 #endif
 
@@ -810,40 +799,31 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp target data use_device_addr(rhs_local, rhs_vec%val) 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
   !$omp end target data
-  
-  ! Fall back implementaiton if GPU-aware MPI is not avaliable
-  ! !$omp target update from(rhs_local)
-  ! call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
-  ! !$omp target update to(rhs_vec%val)
-  rhs_vec%n  = a_mat%ng
 
-  ! end_time = omp_get_wtime()
-  ! if (my_id .eq. 0) then
-  !   write(*,*) "* Time after reduction: ", end_time-start_time, "s *"
-  !   write(*,*) '****************************************'
-  ! endif
+  rhs_vec%n  = a_mat%ng
 
 #ifdef USE_GPU
   !$omp end target data
 #endif
 
 #ifdef USE_GPU
-  call omp_target_free(C_LOC(RHS_local), omp_get_default_device())
+  call tr_deallocatep_device(RHS_local,"RHS_local",CAT_DMATRIX)
 #else
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
 #endif
   
-  !call check_if_distributed(a_mat)
-  
-     
+  call check_if_distributed(a_mat)
+   
   ! --- Memory tracking
-  !call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
-  !call tr_debug_write("ndof",a_mat%ng)
-  
-  ! --- Free the buffers needed by OpenMP threads (ELM-RHS etc.)
-  !call del_thread_buffers()
+#ifdef USE_GPU
+  call tr_locvnorms_device("cm_BCRhs",rhs_vec%val,a_mat%ng)
+#else
+  call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
+#endif
 
-  ! --- Free the buffers in the GPU (ELM-RHS etc.)
+  call tr_debug_write("ndof",a_mat%ng)
+  
+  ! --- Free the buffers (ELM-RHS etc.) 
 #ifdef USE_GPU
   call del_gpu_buffer()
 #else
@@ -896,11 +876,25 @@ subroutine check_if_distributed(a_mat)
   integer(kind=int_all) :: nloc, nglob
   integer               :: ierr
 
+#ifdef USE_GPU
+  !$omp target data use_device_addr(a_mat%irn, a_mat%jcn)
+  !$omp target map(from: nloc)
+#endif
   nloc = a_mat%irn(a_mat%nnz) - a_mat%irn(1) + 1
+#ifdef USE_GPU
+  !$omp end target
+#endif
   call MPI_AllReduce(nloc,nglob,1,MPI_INTEGER_ALL,MPI_SUM,a_mat%comm,ierr)
   a_mat%row_distributed = (nglob.eq.a_mat%ng)
 
+#ifdef USE_GPU
+  !$omp target map(from: nloc)
+#endif
   nloc = a_mat%jcn(a_mat%nnz) - a_mat%jcn(1) + 1
+#ifdef USE_GPU
+  !$omp end target
+  !$omp end target data
+#endif
   call MPI_AllReduce(nloc,nglob,1,MPI_INTEGER_ALL,MPI_SUM,a_mat%comm,ierr)
   a_mat%col_distributed = (nglob.eq.a_mat%ng)
 
