@@ -178,7 +178,7 @@ contains
     i_max = n_degrees*n_vertex_max*(n_var-1)*n_tor_local
 # endif
     do i = 1, i_max, n_tor_local
-      thread_struct(omp_tid)%ELM(i,i) = 1.d15
+      thread_struct(omp_tid)%ELM(i,i,1) = 1.d15
     enddo
     endif
 
@@ -398,7 +398,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   my_ind_min = a_mat%index_min(my_id+1)
   my_ind_max = a_mat%index_max(my_id+1)
-  
+
   ! --- Memory tracking
   call tr_print_memsize("DebConstM")
 
@@ -434,6 +434,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif ! (.not. harmonic_matrix)
 
 
+!===============================================================
+! Allocation of the global matrix and large buffers
+! Allocation is either performed on the CPU or directly on device
+!===============================================================
 #ifdef USE_GPU
   if (associated(a_mat%irn)) call omp_target_free(C_LOC(a_mat%irn), omp_get_default_device())
   if (associated(a_mat%jcn)) call omp_target_free(C_LOC(a_mat%jcn), omp_get_default_device())
@@ -479,6 +483,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 #endif
 
+
 #ifndef USE_GPU
   ! --- Declare shared and private variables for CPU omp threading
   !$omp parallel default(none) &
@@ -516,6 +521,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
      enddo
   endif
 
+
+!===============================================================
+! Memory operations on the GPU
+!===============================================================
+#ifdef USE_GPU
   !$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
   !$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
   !$omp                 psi_bnd, R_xpoint, Z_xpoint, &
@@ -525,9 +535,12 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
   !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
   !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
+#endif
 
-  ! start_time = omp_get_wtime()
-  
+!===============================================================
+! Start of the matrix construction routine
+! On the CPU we have n_btach = 1
+!===============================================================
   do ib = 1, n_batch
 
     !Only process batch if it contains elements
@@ -638,7 +651,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                 rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
 #else
                 !$omp atomic 
-                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij)
+                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
                 !$omp end atomic
 #endif
 
@@ -680,7 +693,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
 #else
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
-                        thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl)
+                        thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
 #endif
                     enddo ! n_var * n_tor_local
 
@@ -810,7 +823,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !   write(*,*) '****************************************'
   ! endif
 
+#ifdef USE_GPU
   !$omp end target data
+#endif
 
 #ifdef USE_GPU
   call omp_target_free(C_LOC(RHS_local), omp_get_default_device())

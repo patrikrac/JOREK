@@ -120,14 +120,17 @@ module mod_elt_matrix_fft_gpu
       current_source  = 0.d0
       particle_source = 0.d0
       heat_source     = 0.d0
-    
+
+#ifdef USE_GPU
     !$omp target data map(to: current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                         x_g, x_s, x_t, x_st, x_ss, x_tt, y_g, y_s, y_st, y_ss, y_tt) 
-    
-    
+#endif  
+
+#ifdef USE_GPU  
       !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+#endif
       do ife = 1,n_batch_elms
         do i = 1, n_tor*n_vertex_max*n_degrees*n_var
           do j = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -135,9 +138,13 @@ module mod_elt_matrix_fft_gpu
           enddo
         enddo
       enddo
+#ifdef USE_GPU
       !$omp end target teams distribute parallel do simd
-    
-      !$omp target teams distribute parallel do simd collapse(3) defaultmap(none) 
+#endif
+        
+#ifdef USE_GPU
+      !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+#endif 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
           do i=1,n_vertex_max*n_var*n_degrees
@@ -152,10 +159,13 @@ module mod_elt_matrix_fft_gpu
           enddo
         enddo
       enddo
+#ifdef USE_GPU
       !$omp end target teams distribute parallel do simd
+#endif
     
-    
+#ifdef USE_GPU
       !$omp target teams distribute parallel do simd collapse(5) defaultmap(none)  
+#endif
       do ife = 1,n_batch_elms
         do ms=1, n_gauss
           do mt=1, n_gauss
@@ -171,12 +181,16 @@ module mod_elt_matrix_fft_gpu
           enddo
         enddo
       enddo
+#ifdef USE_GPU
       !$omp end target teams distribute parallel do simd
-    
-    
+#endif
+
+#ifdef USE_GPU
       !$omp target teams defaultmap(none) private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in)
       !$omp distribute
+#endif
       do ife = 1, n_batch_elms
+
 #ifdef USE_GPU
         ! --- Get element
         ielm = local_elms(batch_start + ife)
@@ -203,8 +217,9 @@ module mod_elt_matrix_fft_gpu
     
         do i=1,n_vertex_max
           do j=1,n_degrees
-    
+#ifdef USE_GPU    
             !$omp parallel do simd collapse(2)
+#endif
             do ms=1, n_gauss
               do mt=1, n_gauss
     
@@ -224,8 +239,9 @@ module mod_elt_matrix_fft_gpu
     
               enddo
             enddo
-    
+#ifdef USE_GPU    
             !$omp parallel do simd collapse(4)
+#endif
             do ms=1, n_gauss
               do mt=1, n_gauss
     
@@ -259,8 +275,9 @@ module mod_elt_matrix_fft_gpu
     
               enddo
             enddo
-    
+#ifdef USE_GPU    
             !$omp parallel do collapse(2)
+#endif
             do ms=1, n_gauss
               do mt=1, n_gauss
     
@@ -275,11 +292,14 @@ module mod_elt_matrix_fft_gpu
           enddo
         enddo
       enddo
-    
+#ifdef USE_GPU    
       !$omp end target teams
+#endif
     
       !changes deltas for variable time steps
+#ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(5) defaultmap(none) shared(tstep, tstep_prev)
+#endif
       do ife = 1,n_batch_elms
         do i = 1,n_plane
           do j= 1,n_var
@@ -293,9 +313,11 @@ module mod_elt_matrix_fft_gpu
           enddo
         enddo
       enddo
+#ifdef USE_GPU
       !$omp end target teams distribute parallel do
+#endif
     
-    
+#ifdef USE_GPU
       !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
       !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
       !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
@@ -313,6 +335,7 @@ module mod_elt_matrix_fft_gpu
       !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
       !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
       !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6)
+#endif
       do ife = 1,n_batch_elms
 
           do mp = 1, n_plane
@@ -816,11 +839,15 @@ module mod_elt_matrix_fft_gpu
         enddo
     
       enddo
+#ifdef USE_GPU
       !$omp end target teams distribute parallel do simd
+#endif
 
       call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
 
+#ifdef USE_GPU
     !$omp end target data
+#endif
     
     return
   end subroutine element_matrix_fft_kern
