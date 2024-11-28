@@ -107,7 +107,7 @@ ifeq ($(COMPILER_FAMILY), intel)
 endif
 
 ifeq ($(COMPILER_FAMILY), nvidia)
-  FLAGS += -cpp
+  FLAGS += -cpp -mp
   #FFLAGS += -Mfree
   FFLAGS += -r8
 
