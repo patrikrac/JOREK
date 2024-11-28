@@ -25,7 +25,7 @@ module tr_module
           tr_allocate2d_c, tr_allocate2d_ll,&
           tr_allocate3d_i, tr_allocate3d_d, &
           tr_allocate3d_c,                  &
-          tr_allocate4d_d
+          tr_allocate4d_d, tr_allocate5d_d
   end interface
 
   !*** surdefinition for deallocation ***
@@ -38,7 +38,7 @@ module tr_module
           tr_deallocate2d_c, tr_deallocate2d_l, &
           tr_deallocate3d_i, tr_deallocate3d_d, &
           tr_deallocate3d_c,                    &
-          tr_deallocate4d_d
+          tr_deallocate4d_d, tr_deallocate5d_d
   end interface
 
   !*** surdefinition for allocation ***
@@ -1698,6 +1698,65 @@ contains
   end subroutine tr_allocate4d_d
 
   !---------------------------------------- 
+  ! memory allocation for a 5D array
+  !----------------------------------------
+  subroutine tr_allocate5d_d(array5d,begin_dim1,end_dim1, &
+    begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4, &
+    begin_dim5,end_dim5,var_name,ocategory)
+ real(RKIND), dimension(:,:,:,:,:), allocatable :: array5d
+ integer                        , intent(in) :: begin_dim1
+ integer                        , intent(in) :: end_dim1
+ integer                        , intent(in) :: begin_dim2
+ integer                        , intent(in) :: end_dim2
+ integer                        , intent(in) :: begin_dim3
+ integer                        , intent(in) :: end_dim3
+ integer                        , intent(in) :: begin_dim4
+ integer                        , intent(in) :: end_dim4
+ integer                        , intent(in) :: begin_dim5
+ integer                        , intent(in) :: end_dim5
+ character*(*)    , intent(in)             :: var_name
+ integer  , optional, intent(in) :: ocategory
+
+ integer category
+ integer   :: err
+ integer   :: i1, i2, i3, i4, i5
+ integer*8 :: size_array 
+
+ if (.not. present(ocategory)) then
+   category = CAT_UNKNOWN
+ else
+   category = ocategory
+ end if
+ allocate(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+      begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5),stat=err)
+ size_array = (end_dim1-begin_dim1+1) * &
+      (end_dim2-begin_dim2+1)* &
+      (end_dim3-begin_dim3+1)* &
+      (end_dim4-begin_dim4+1)* &
+      (end_dim5-begin_dim5+1)*sizeof(myreal)
+ call tr_memwriteadd(size_array,'double array5D',var_name,category)
+ if (err.eq.0) then
+    do i5 = begin_dim5,end_dim5
+      do i4 = begin_dim4,end_dim4
+        do i3 = begin_dim3,end_dim3
+            do i2 = begin_dim2,end_dim2
+              do i1 = begin_dim1,end_dim1
+                array5d(i1,i2,i3,i4,i5) = 0._RKIND
+              end do
+            end do
+        end do
+      end do
+    end do
+ else
+    print*,'problem in allocating ',var_name
+    print*,'-> required memory (in Bytes) = ',size_array
+    stop
+ end if
+ nb_allocate(category) = nb_allocate(category) + size_array
+ max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+end subroutine tr_allocate5d_d
+
+  !---------------------------------------- 
   ! memory deallocation of array 1D
   !----------------------------------------
   subroutine tr_deallocatep1d_i(array1d,var_name,ocategory)
@@ -2125,6 +2184,25 @@ contains
        deallocate(array4d)
     end if
   end subroutine tr_deallocate4d_d
+
+    subroutine tr_deallocate5d_d(array5d,var_name,ocategory)
+    real(RKIND), dimension(:,:,:,:,:) , allocatable :: array5d
+    character*(*)                   , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+
+    if (allocated(array5d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array5d)
+       call tr_memwritedel(var_name,category)
+       deallocate(array5d)
+    end if
+  end subroutine tr_deallocate5d_d
 
   subroutine tr_deallocate3d_c(array3d,var_name,ocategory)
     complex      , dimension(:,:,:), allocatable :: array3d
