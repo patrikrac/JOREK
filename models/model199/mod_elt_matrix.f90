@@ -70,16 +70,17 @@ real*8, dimension(:,:,:,:) , pointer :: eq_st, eq_ss, eq_tt
 real*8, dimension(:,:,:,:) , pointer :: eq_p
 real*8, dimension(:,:,:,:) , pointer :: delta_g, delta_s, delta_t
 
-eq_g    => thread_struct(tid)%eq_g   
-eq_s    => thread_struct(tid)%eq_s   
-eq_t    => thread_struct(tid)%eq_t   
-eq_p    => thread_struct(tid)%eq_p   
-eq_ss   => thread_struct(tid)%eq_ss   
-eq_st   => thread_struct(tid)%eq_st   
-eq_tt   => thread_struct(tid)%eq_tt   
-delta_g => thread_struct(tid)%delta_g
-delta_s => thread_struct(tid)%delta_s
-delta_t => thread_struct(tid)%delta_t
+!TODO: Temporary Fix 
+eq_g    => thread_struct(tid)%eq_g(:,:,:,:,1)   
+eq_s    => thread_struct(tid)%eq_s(:,:,:,:,1)   
+eq_t    => thread_struct(tid)%eq_t(:,:,:,:,1)      
+eq_p    => thread_struct(tid)%eq_p(:,:,:,:,1)      
+eq_ss   => thread_struct(tid)%eq_ss(:,:,:,:,1)      
+eq_st   => thread_struct(tid)%eq_st(:,:,:,:,1)      
+eq_tt   => thread_struct(tid)%eq_tt(:,:,:,:,1)      
+delta_g => thread_struct(tid)%delta_g(:,:,:,:,1)   
+delta_s => thread_struct(tid)%delta_s(:,:,:,:,1)   
+delta_t => thread_struct(tid)%delta_t(:,:,:,:,1)   
 
 
 ELM = 0.d0

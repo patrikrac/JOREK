@@ -35,7 +35,7 @@ module mod_elt_matrix_fft_gpu
       
       integer, dimension(:), pointer      :: local_elms
       integer                             :: max_batch_size, n_batch_elms
-      integer                             :: batch_start !< To be removed in future versions
+      integer                             :: batch_start 
     
 #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
     
