@@ -434,10 +434,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif ! (.not. harmonic_matrix)
 
 
-!===============================================================
+!================================================================
 ! Allocation of the global matrix and large buffers
 ! Allocation is either performed on the CPU or directly on device
-!===============================================================
+!================================================================
 #ifdef USE_GPU
   if (associated(a_mat%irn)) call tr_deallocatep_device(a_mat%irn, "irn", CAT_DMATRIX)
   if (associated(a_mat%jcn)) call tr_deallocatep_device(a_mat%jcn, "jcn", CAT_DMATRIX)
@@ -494,7 +494,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp           index_ij_model400_e, index_kl_model400_e,  tmp_rhs, tmp_elm, tmp_elm_v2_8,    &
   !$omp           i_v, i_harm                                                                              )
 
-! --- omp id
+! --- omp id (not used in case of GPU acceleration)
 # ifdef _OPENMP
   omp_nthreads = omp_get_num_threads()
   omp_tid      = 1+omp_get_thread_num()
@@ -540,11 +540,38 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     !Only process batch if it contains elements
     if (group_size(ib) == 0) cycle 
   
-  ! Element loop in case of CPU version
+  ! Loop over all elements in case of CPU 
 #ifndef USE_GPU
     !$omp do schedule(runtime)
     do ife = 1, n_local_elms
+      ! --- Get element
+      ielm = local_elms(ife)
+      element = element_list%element(ielm)
+      
+      ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
+      if (refinement .and. .not. harmonic_matrix) then
+
+        i_father = element_list%element(ielm)%father
+
+        if (i_father .ne. 0) then
+        element_father = element_list%element(i_father)
+        do iv = 1, n_vertex_max
+          inode_father=element_father%vertex(iv)
+          nodes_father(iv) = node_list%node(inode_father)
+        enddo
+      endif
+
+      else
+        
+        do iv = 1, n_vertex_max
+        inode   = element%vertex(iv)
+        nodes(iv) = node_list%node(inode)
+        aux_nodes(iv) = aux_node_list%node(inode)
+        enddo
+
+      endif
 #endif
+
   ! First stage ========================================================
   ! Compute the element matrices
 #ifdef USE_GPU
@@ -554,47 +581,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, a_mat%i_tor_min, a_mat%i_tor_max, &
       harmonic_matrix, gpu_struct%ELM_pnn)
 #else
-    ! --- Get element
-    ielm = local_elms(ife)
-    element = element_list%element(ielm)
-    
-    ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-    if (refinement .and. .not. harmonic_matrix) then
-
-      i_father = element_list%element(ielm)%father
-
-      if (i_father .ne. 0) then
-      element_father = element_list%element(i_father)
-      do iv = 1, n_vertex_max
-        inode_father=element_father%vertex(iv)
-        nodes_father(iv) = node_list%node(inode_father)
-      enddo
-     endif
-
-    else
-       
-      do iv = 1, n_vertex_max
-       inode   = element%vertex(iv)
-       nodes(iv) = node_list%node(inode)
-       aux_nodes(iv) = aux_node_list%node(inode)
-      enddo
-
-    endif
-
     call elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis,        &
       psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes, harmonic_matrix)
 #endif
 
 
+  ! Second stage ===============================================
+  ! Assembly into the global matrix
 #ifdef USE_GPU
-    ! Second stage ===============================================
-    ! Assembly into the global matrix
-    ! The assembly into the global matrix is done in a seperate kernel from the already computed ELM matrices (present on gpu)
-
-    !$omp target teams private(ife, ielm, element, &
+    !$omp target teams private(ife, ielm, element, i_father, element_father, inode_father, nodes_father, inode, nodes, aux_nodes, &
     !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
     !$omp         i, j, k, l, a_i)
-
     !$omp distribute
     do ife = 1, group_size(ib)
 
@@ -726,7 +723,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
   ! --- Memory tracking
-#ifndef USE_GPU
+#ifdef USE_GPU
+  call tr_vnorms_device("cm_A_bef_bc", a_mat%val, a_mat%nnz)
+#else
   call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
 #endif
 
