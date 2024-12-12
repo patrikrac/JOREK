@@ -162,10 +162,13 @@ zbig_backup = zbig
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
 
-!$omp target data map(to: N_rmp_har_block_size, psi_test, sigmo_fonc, zbig, zbig_backup, establish_RMP, psi_RMP_cos1, dpsi_RMP_cos_dR1, dpsi_RMP_cos_dZ1, psi_RMP_sin1, dpsi_RMP_sin_dR1, dpsi_RMP_sin_dZ1, node_indices)
+#ifdef USE_GPU
+  !$omp target data map(to: N_rmp_har_block_size, psi_test, sigmo_fonc, zbig, zbig_backup, establish_RMP, psi_RMP_cos1, dpsi_RMP_cos_dR1, dpsi_RMP_cos_dZ1, psi_RMP_sin1, dpsi_RMP_sin_dR1, dpsi_RMP_sin_dZ1, node_indices)
+#endif
 
 do ib = 1, n_batch
 
+#ifdef USE_GPU
   if (group_size(ib) == 0) cycle 
 
 !$omp target teams distribute parallel do private(ielm, i_bnd, inode, R_mid, Z_mid, R_center, Z_center, iv2, iv3, iv, idir, inode2, inode3, s_constant_boundary, &
@@ -177,6 +180,11 @@ do ib = 1, n_batch
 do i=1, group_size(ib) !=== do elements
 
   ielm = local_elms(group_start_idx(ib)+i)
+#else
+do i=1, n_local_elms
+
+  ielm = local_elms(i)
+#endif
 
   i_bnd = 0
 
@@ -742,11 +750,15 @@ do i=1, group_size(ib) !=== do elements
   enddo         !=== enddo vertex
  
 enddo           !=== do elements
+#ifdef USE_GPU
 !$omp end target teams distribute parallel do 
+#endif
 
 enddo
 
+#ifdef USE_GPU
 !$omp end target data
+#endif
 
 if (RMP_on) then
   if (allocated(psi_RMP_cos1))         call tr_deallocate(psi_RMP_cos1,"psi_RMP_cos1",CAT_UNKNOWN)

@@ -4,12 +4,12 @@ module mod_elt_matrix_fft_gpu
   
   contains
   
-  #include "corr_neg_include.f90"
+#include "corr_neg_include.f90"
   
   subroutine element_matrix_fft_kern(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
                                     ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
                                     eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                    i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, get_terms)
+                                    i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, element_opt, nodes_opt, aux_nodes_opt)
   !---------------------------------------------------------------
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
@@ -32,26 +32,31 @@ module mod_elt_matrix_fft_gpu
   use mod_sources
   use mod_model_settings
   use mod_plasma_functions
-  use mod_elm_apply_fft_gpu
+#ifdef USE_GPU
+  use mod_elm_apply_fft_gpu, only: ELM_apply_fft
+#else
+  use mod_elm_apply_fft, only: ELM_apply_fft
+#endif
 
   use omp_lib
   
   implicit none
 
   ! Input parameters 
+  type (type_element), optional       :: element_opt
+  type (type_node), optional          :: nodes_opt(n_vertex_max), aux_nodes_opt(n_vertex_max)
+
   integer, dimension(:), pointer      :: local_elms
   integer                             :: max_batch_size, n_batch_elms
-  integer                             :: batch_start !< To be removed in future versions
+  integer                             :: batch_start 
   
-  #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
+#define DIM0 n_tor*n_vertex_max*n_degrees*n_var
   
   real*8, dimension (DIM0,DIM0, max_batch_size)  :: ELM
   real*8, dimension (DIM0, max_batch_size)       :: RHS
   integer                , intent(in) :: i_tor_min, i_tor_max
   logical                 , intent(in) :: harmonic_matrix
   
-  logical, intent(in), optional  :: get_terms 
-
   ! Local parameters
   type (type_element)       :: element
   type (type_node)          :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
@@ -211,8 +216,8 @@ module mod_elt_matrix_fft_gpu
   ! --- Factor to use old viscosity model
   real*8     :: visco_fact_old, visco_fact_new
   
-  #define DIM1 n_plane
-  #define DIM2 1:n_vertex_max*n_var*n_degrees
+#define DIM1 n_plane
+#define DIM2 1:n_vertex_max*n_var*n_degrees
   
   real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_p
   real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_n
@@ -239,22 +244,16 @@ module mod_elt_matrix_fft_gpu
   real*8     :: s_p, src_p, src_pi, src_pe, rho_eff, rhoi_eff, rhoe_eff
   real*8     :: divU
 
+  if (present(element_opt)) element = element_opt
+  if (present(nodes_opt)) nodes = nodes_opt
+  if (present(aux_nodes_opt)) aux_nodes = aux_nodes_opt
+
   ! if (present(get_terms)) then
   !   max_terms_loop = max_terms
   ! else
   !   max_terms_loop = 1
   ! endif
   max_terms_loop = 1
-  
-!   ELM_p = 0.d0
-!   ELM_n = 0.d0
-!   ELM_k = 0.d0
-!   ELM_kn = 0.d0
-!   ELM_pnn=0.d0
-!   RHS_p = 0.d0
-!   RHS_k = 0.d0
-!   ELM   = 0.d0
-!   RHS   = 0.d0
   
   epsil=1.d-3
   
@@ -307,14 +306,8 @@ module mod_elt_matrix_fft_gpu
   
   rhs_ij  = 0.d0; rhs_ij_k  = 0.d0; 
   amat    = 0.d0; amat_k    = 0.d0; amat_n = 0.d0; amat_kn = 0.d0; amat_nn = 0.d0
-  !---------------------------------------------------- value of (x,y) and derivatives on Gaussian points
-  ! x_g  = 0.d0; x_s  = 0.d0; x_t  = 0.d0; x_st  = 0.d0; x_ss  = 0.d0; x_tt  = 0.d0;
-  ! y_g  = 0.d0; y_s  = 0.d0; y_t  = 0.d0; y_st  = 0.d0; y_ss  = 0.d0; y_tt  = 0.d0;
-  ! eq_g = 0.d0; eq_s = 0.d0; eq_t = 0.d0; eq_st = 0.d0; eq_ss = 0.d0; eq_tt = 0.d0; eq_p = 0.d0; 
-  eq_spp = 0.d0; eq_tpp = 0.d0
-  
-  ! delta_g = 0.d0; delta_s = 0.d0; delta_t = 0.d0
 
+  eq_spp = 0.d0; eq_tpp = 0.d0
   
   current_source  = 0.d0
   particle_source = 0.d0
@@ -340,6 +333,7 @@ module mod_elt_matrix_fft_gpu
     allocate(dP_imp_dT(0:imp_adas(1)%n_Z))
   endif
 
+#ifdef USE_GPU
   !$omp target data map(to: rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
   !$omp                     eq_spp, eq_tpp, &
   !$omp                     current_source, particle_source, heat_source, &
@@ -350,9 +344,12 @@ module mod_elt_matrix_fft_gpu
   !$omp                     max_terms_loop, epsil, fact_conservative_u, gamma, theta, zeta, tstep, tstep_prev, use_fft, n_tor_start, n_tor_end, n_tor_local) &
   !$omp             map(alloc: element, element_father, nodes, aux_nodes, nodes_father,  &
   !$omp                         midp_edge1, midp_edge2, midp_edge3, midp_edge4, &
-  !$omp                         x_g, x_s, x_t, x_st, x_ss, x_tt, y_g, y_s, y_st, y_ss, y_tt) 
+  !$omp                         x_g, x_s, x_t, x_st, x_ss, x_tt, y_g, y_s, y_st, y_ss, y_tt)
+#endif
 
+#ifdef USE_GPU
   !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+#endif
   do ife = 1,n_batch_elms
     do i = 1, n_tor*n_vertex_max*n_degrees*n_var
       do j = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -360,9 +357,13 @@ module mod_elt_matrix_fft_gpu
       enddo
     enddo
   enddo
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do simd
+#endif
 
+#ifdef USE_GPU
   !$omp target teams distribute parallel do simd collapse(3) defaultmap(none) 
+#endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane
       do i=1,n_vertex_max*n_var*n_degrees
@@ -378,9 +379,13 @@ module mod_elt_matrix_fft_gpu
       enddo
     enddo
   enddo
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do simd
+#endif
 
-  !$omp target teams distribute parallel do simd collapse(5) defaultmap(none)  
+#ifdef USE_GPU
+  !$omp target teams distribute parallel do simd collapse(5) defaultmap(none) 
+#endif
   do ife = 1,n_batch_elms
     do ms=1, n_gauss
       do mt=1, n_gauss
@@ -396,13 +401,17 @@ module mod_elt_matrix_fft_gpu
       enddo
     enddo
   enddo
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do simd
+#endif
 
-
+#ifdef USE_GPU
   !$omp target teams private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in)
   !$omp distribute
+#endif
   do ife = 1, n_batch_elms
-    
+
+#ifdef USE_GPU
     ! --- Get element
     ielm = local_elms(batch_start + ife)
     element = element_list%element(ielm)
@@ -424,10 +433,13 @@ module mod_elt_matrix_fft_gpu
        aux_nodes(iv) = aux_node_list%node(inode)
       enddo
     endif
+#endif
 
     do i=1,n_vertex_max
         do j=1,n_degrees
+#ifdef USE_GPU
         !$omp parallel do simd collapse(2)
+#endif
         do ms=1, n_gauss
             do mt=1, n_gauss
     
@@ -449,8 +461,9 @@ module mod_elt_matrix_fft_gpu
     
             end do
         end do
-
+#ifdef USE_GPU
         !$omp parallel do simd collapse(4)
+#endif
         do ms=1, n_gauss
             do mt=1, n_gauss
             do k=1,n_var
@@ -482,11 +495,14 @@ module mod_elt_matrix_fft_gpu
         enddo
     enddo
   enddo ! Element loop
-
+#ifdef USE_GPU
   !$omp end target teams
+#endif
  
   !changes deltas for variable time steps
+#ifdef USE_GPU
   !$omp target teams distribute parallel do collapse(5)
+#endif
   do ife = 1,n_batch_elms
     do i = 1,n_plane
       do j= 1,n_var
@@ -500,16 +516,22 @@ module mod_elt_matrix_fft_gpu
       enddo
     enddo
   enddo
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do
+#endif
   
   ! len1 = sqrt( (midp_edge1(1)-midp_edge3(1))**2 + (midp_edge1(2)-midp_edge3(2))**2 )
   ! len2 = sqrt( (midp_edge2(1)-midp_edge4(1))**2 + (midp_edge2(2)-midp_edge4(2))**2 )
   ! h_e = dmin1(len1, len2)
-  
+
+#ifdef USE_GPU
   !$omp target teams distribute defaultmap(none) 
+#endif
   do ife = 1, n_batch_elms
 
+#ifdef USE_GPU
     !$omp parallel do collapse(2)
+#endif
     do ms=1, n_gauss
         do mt=1, n_gauss
         if (keep_current_prof) &
@@ -555,9 +577,11 @@ module mod_elt_matrix_fft_gpu
         enddo
     enddo
   enddo
-  !$omp end target teams distribute 
+#ifdef USE_GPU
+  !$omp end target teams distribute
+#endif
   
-  
+#ifdef USE_GPU 
   !$omp target teams distribute parallel do simd collapse(4) defaultmap(default) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
   !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
@@ -629,11 +653,13 @@ module mod_elt_matrix_fft_gpu
   !$omp                               dr0_corr_dn, E_ion, dE_ion_dT, E_ion_bg, ion_i, ion_k, T_or_Te, T_or_Te_corr, T_or_Te_0, dT_or_Te_corr_dT, visco_fact_old, visco_fact_new, &
   !$omp                               Ptot, Ptot_x,  Ptot_y,  Ptot_p, Ptot_corr, f_p, d_p, tau_sc, R_rho, R_Ti, R_Te, R_T, R_rhon, R_rhoimp, s_p, src_p, src_pi, src_pe, rho_eff, rhoi_eff, rhoe_eff, divU, &
   !$omp                               index_ij, index_kl, k, l, in, ij, kl)
+#endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane
       do i=1,n_vertex_max
         do j=1,n_degrees
-    
+
+#ifdef USE_GPU
     ielm = local_elms(batch_start + ife)
     element = element_list%element(ielm)
     
@@ -659,6 +685,7 @@ module mod_elt_matrix_fft_gpu
       enddo
 
     endif
+#endif
 
     ! approximate estimate of the element length h_e
     ! needed for shock capturing stabilization
@@ -679,7 +706,7 @@ module mod_elt_matrix_fft_gpu
     !   ELM_k(:,:,1:n_var)  = 0
     !   ELM_kn(:,:,1:n_var) = 0
     !   ELM_pnn(:,:,1:n_var)= 0
-    ! endif !TODO: Is this still valid/correct??? -> get_terms might be broken for GPU
+    ! endif
     
     do ms=1, n_gauss
       do mt=1, n_gauss
@@ -5164,64 +5191,18 @@ module mod_elt_matrix_fft_gpu
     enddo ! mt loop
 
   enddo ! ife -- element batch loop
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do simd
+#endif
 
- ! !DEBUG GPU SECTION (to be removed)
-  !!$omp target
- ! !Print the entries of the Element one 
-  !  ife = 1; mp = 1; 
-
-  !   do i=1,n_vertex_max*n_var*n_degrees
-  !     do j=1, n_vertex_max*n_var*n_degrees
-  !       write(*,*) "ELM_p(1, ", j, ", ", i, "): ", ELM_p(mp,j,i,ife)
-  !     enddo
-  !   enddo
-
-  ! write(*,*) ""
-
-!     do i=1,n_vertex_max*n_var*n_degrees
-!       do j=1, n_vertex_max*n_var*n_degrees
-!         write(*,*) "ELM_n(1, ", j, ", ", i, "): ", ELM_n(mp,j,i,ife)
-!       enddo
-!     enddo
-
-!  write(*,*) ""
-
-!     do i=1,n_vertex_max*n_var*n_degrees
-!       do j=1, n_vertex_max*n_var*n_degrees
-
-!         write(*,*) "ELM_k(1, ", j, ", ", i, "): ", ELM_k(mp,j,i,ife)
-
-!       enddo
-!     enddo
-
-!  write(*,*) ""
-!  do i=1,n_vertex_max*n_var*n_degrees
-!       do j=1, n_vertex_max*n_var*n_degrees
-
-!         write(*,*) "ELM_kn(1,", j, ", ", i, "): ", ELM_kn(mp,j,i,ife)
-
-!       enddo
-!     enddo
-!  write(*,*) ""
-
-!     do i=1,n_vertex_max*n_var*n_degrees
-!       do j=1, n_vertex_max*n_var*n_degrees
-!         write(*,*) "ELM_pnn(1", j, ", ", i, "): ", ELM_pnn(mp,j,i,ife)
-!       enddo
-!     enddo
-  !ELM_p = 0.d0
-! ELM_n = 0.d0
-!    ELM_k = 0.d0
-!    ELM_kn = 0.d0
-!    ELM_pnn = 0.d0
-!   !$omp end target
   
   if (use_fft) then
-    call ELM_apply_fft_gpu(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
+    call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
   endif
 
-!$omp end target data
+#ifdef USE_GPU
+  !$omp end target data
+#endif
 
   
   
@@ -5233,7 +5214,6 @@ module mod_elt_matrix_fft_gpu
   
   ! subroutine that calculates shock-capturing stabilization related terms
   subroutine calculate_sc_quantities()
-  !$omp declare target
   ! initialize variables
   f_p = 0.d0 ; d_p = 0.d0 ; s_p = 0.d0
   
@@ -5625,7 +5605,6 @@ module mod_elt_matrix_fft_gpu
     
     implicit none
 
-    !$omp declare target
   
     ne_SI = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density
     if (ne_SI < 1.d16) ne_SI = 1.d16 ! To prevent absurd numbers in the Coulomb log.
@@ -5765,8 +5744,6 @@ module mod_elt_matrix_fft_gpu
   subroutine construct_pressure()
   
     implicit none
-
-    !$omp declare target
     
     if (with_impurities) then
        
@@ -5867,8 +5844,6 @@ module mod_elt_matrix_fft_gpu
   subroutine construct_radiation_parameters()
   
     implicit none
-
-    !$omp declare target
   
     ne_SI       = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density 
     Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)       

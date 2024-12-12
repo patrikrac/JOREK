@@ -1,27 +1,27 @@
 module mod_elm_apply_fft_gpu
     implicit none
     contains
-
-    subroutine ELM_apply_fft_gpu(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
+#ifdef USE_GPU
+    subroutine ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
     
         ! --- Modules
         use phys_module
         use mod_parameters    
         use data_structure
-    #ifdef USE_CUFFT
+#ifdef USE_CUFFT
         use cufft
-    #endif
+#endif
         use, intrinsic :: iso_c_binding
 
         integer :: max_batch_size, n_batch_elms
 
-    #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
+#define DIM0 n_tor*n_vertex_max*n_degrees*n_var
 
         real*8, dimension (DIM0,DIM0, max_batch_size)       :: ELM
         real*8, dimension (DIM0, max_batch_size)            :: RHS
     
-    #define DIM1 n_plane
-    #define DIM2 n_vertex_max*n_var*n_degrees
+#define DIM1 n_plane
+#define DIM2 n_vertex_max*n_var*n_degrees
         
         real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_p
         real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_n
@@ -31,7 +31,7 @@ module mod_elm_apply_fft_gpu
         real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_k
         real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_pnn
 
-    #ifdef USE_CUFFT
+#ifdef USE_CUFFT
         ! CUFFT parameters
         integer(c_int)   :: cufft_error
         real*8    :: in_fft_cufft(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
@@ -41,7 +41,7 @@ module mod_elm_apply_fft_gpu
         complex*16    :: out_fft_cufft_rhs(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees)
       
         integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
-    #endif
+#endif
 
         integer :: ife, i, j, mp, k, m, ik, im, index_k, index_m, l, index
         logical :: perform_fft
@@ -1024,5 +1024,6 @@ module mod_elm_apply_fft_gpu
 
         !$omp end target data
 
-    end subroutine ELM_apply_fft_gpu
+    end subroutine ELM_apply_fft
+#endif
 end module mod_elm_apply_fft_gpu
