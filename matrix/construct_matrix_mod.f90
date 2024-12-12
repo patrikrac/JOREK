@@ -342,6 +342,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: vertex(2), direction(2)
   integer                           :: omp_nthreads, omp_tid, n_tor_local
   integer                           :: node_out(n_vertex_max)
+#ifdef USE_GPU
+  integer                           :: node_out_batch(n_vertex_max, n_batch_elms_max)
+#endif
   integer                           :: i_father, inode_father, ios
   integer                           :: ilarge_vp, in, ivertex, iorder, ivar, itor, jvertex, jorder, jvar, jtor
   integer                           :: random_element, n_var_reduced, v1, v2, im, index_ij_model400_e, index_kl_model400_e
@@ -522,8 +525,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #ifdef USE_GPU
   !$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
   !$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
-  !$omp                 psi_bnd, R_xpoint, Z_xpoint, &
-  !$omp                 node_out(:n_vertex_max), a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn) &
+  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, &
+  !$omp                 node_out(:n_vertex_max), node_out_batch, a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn) &
   !$omp use_device_addr(n_local_elms, n_batch, n_batch_elms_max, local_elms, local_elms_grouped, group_start_idx, group_size, &
   !$omp                 a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
   !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
@@ -585,6 +588,34 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes, harmonic_matrix)
 #endif
 
+    ! Transform basis functions for the axis nodes. mhd_sim% will solve for new degrees of freedom at the axis.
+#ifdef USE_GPU
+    if(treat_axis) then
+      call transform_basis_for_axis_element_gpu(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), gpu_struct%ELM, gpu_struct%RHS, i_v, n_var, i_harm, n_tor_local, harmonic_matrix)
+    endif
+#else    
+    if(treat_axis .and. (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node) ) then
+      call transform_basis_for_axis_element(nodes, thread_struct(omp_tid)%ELM(:,:,1), thread_struct(omp_tid)%RHS(:,1), i_v, n_var, i_harm, n_tor_local)
+    endif
+#endif
+
+#ifdef USE_GPU
+    if (refinement .and. .not. harmonic_matrix) then   
+      call ch_nod_rhs_elm_gpu(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), gpu_struct%ELM, gpu_struct%RHS, node_out_batch, harmonic_matrix)
+    endif
+#else
+    ! --- Define element nodes (depends if it's refined)
+    if (refinement .and. .not. harmonic_matrix) then   
+      call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
+              thread_struct(omp_tid)%ELM(:,:,1), thread_struct(omp_tid)%RHS(:,1),node_out)
+    else
+      do i=1, n_vertex_max
+        node_out(i) = element%vertex(i)   
+      enddo 
+    endif
+#endif
+
+
 
   ! Second stage ===============================================
   ! Assembly into the global matrix
@@ -597,23 +628,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
       ielm = local_elms_grouped(group_start_idx(ib)+ife)
       element = element_list%element(ielm)
-#endif
 
-      ! TODO: transform_basis_for_axis_element
-      !if(treat_axis .and. (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node) ) then
-      !   call transform_basis_for_axis_element(nodes, gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), i_v, n_var, i_harm, n_tor_local)
-      !endif
-
-      !TODO: ch_nod_rhs_elm
-      ! --- Define element nodes (depends if it's refined)
       if (refinement .and. .not. harmonic_matrix) then   
-        ! call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
-        !         gpu_struct%ELM(:,:,ife), gpu_struct%RHS(:,ife), node_out)
+        do i=1, n_vertex_max
+          node_out(i) = node_out_batch(i,ife)
+        enddo 
       else
         do i=1, n_vertex_max
           node_out(i) = element%vertex(i)   
         enddo 
       endif
+#endif
 
       ! --- We only look at non-refined elements
       if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
