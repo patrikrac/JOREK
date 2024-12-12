@@ -87,10 +87,14 @@ use matio_module, only: save_mat_h5
   use mod_newton_solver, only: solve_newton
 
 #ifdef USE_GPU
-  use omp_lib, only: omp_set_default_device, omp_get_num_devices
+  use omp_lib, only: omp_set_default_device, omp_get_num_devices, omp_target_memcpy, omp_get_initial_device, omp_get_default_device
 
 # ifdef USE_CUFFT
   use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
+# endif
+
+# ifdef USE_ROCFFT
+  use rocfft !< RocFFT for better FFT performance on AMD GPUs
 # endif
 #endif
 
@@ -200,7 +204,16 @@ use matio_module, only: save_mat_h5
   type(type_SP_SOLVER)        :: solver
   
   character(len=10)        :: fname
-  
+
+#ifdef SAVEMATRIX
+# ifdef USE_GPU
+  INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
+  integer,  dimension(:),   pointer   :: h_a_irn, h_a_jcn
+  real*8,   dimension(:),   pointer   :: h_a_val
+  real*8,   dimension(:),   pointer   :: h_r_val
+  INTEGER(KIND=C_INT)     :: err
+# endif
+#endif
   
  
   call init_expr()
@@ -579,7 +592,10 @@ mpi_required = 0
     call save_special_points('special_equilibrium_points.dat', .false., ierr)
   end if
 
+#ifdef USE_GPU
+  ! Push the global variables in phys_mod to the device
   call update_target_phys_module()
+#endif
 
   !***********************************************************************
   !*                 end of initilisation/equilibrium                    *
@@ -780,8 +796,11 @@ mpi_required = 0
       call bootstrap_find_minRad(mhd_sim%node_list, mhd_sim%element_list, ES%R_axis, ES%Z_axis, ES%psi_axis, ES%psi_bnd)
       call bootstrap_get_q_and_ft_splines(mhd_sim%node_list, mhd_sim%element_list, ES%psi_axis, ES%psi_xpoint, ES%R_xpoint, ES%Z_xpoint)
     endif
-    
+  
+#ifdef USE_GPU
+    ! Push the value of minRad to the GPU
     !$omp target update to(minRad)
+#endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
     call tr_debug_write("JMAIN:Find_axis_Z",ES%Z_axis)
@@ -806,11 +825,57 @@ mpi_required = 0
     if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in construct global matrix :',tsecond
     
 #ifdef SAVEMATRIX
+# ifdef USE_GPU
+  ! Allocate memory on the host and copy the GPU buffer using omp_target_memcpy
+  allocate(h_a_irn(a_mat%nnz))
+  allocate(h_a_jcn(a_mat%nnz))
+  allocate(h_a_val(a_mat%nnz))
+  allocate(h_r_val(a_mat%ng))
+
+  dst_offset = 0; src_offset = 0
+
+  !$omp target data use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn, rhs_vec%val)
+  ! Transfer the row index field
+  err = omp_target_memcpy(C_LOC(h_a_irn), C_LOC(a_mat%irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  if (err  /= 0) then
+    write(*,*) "Memory transfer to host unsuccesfull. a_mat%irn."
+  endif
+  ! Transfer the column index field
+  err = omp_target_memcpy(C_LOC(h_a_jcn), C_LOC(a_mat%jcn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  if (err /= 0) then
+    write(*,*) "Memory transfer to host unsuccesfull. a_mat%jcn."
+  endif
+  ! Transfer the value field 
+  err = omp_target_memcpy(C_LOC(h_a_val), C_LOC(a_mat%val), a_mat%nnz*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  if (err /= 0) then
+      write(*,*) "Memory transfer to host unsuccesfull. a_mat%val."
+  endif
+  ! Transfer the rhs value field
+  err = omp_target_memcpy(C_LOC(h_r_val), C_LOC(rhs_vec%val), a_mat%ng*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  if (err /= 0) then
+     write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
+  endif
+  !$omp end target data
+# endif
+
     write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
-    call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-                           a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
-                           ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
-                           block_size=a_mat%block_size)
+
+# ifdef USE_GPU
+  call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+                      h_a_irn, h_a_jcn, h_a_val, rhs=h_r_val, &
+                      ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
+                      block_size=a_mat%block_size)
+                    
+  deallocate(h_a_irn)
+  deallocate(h_a_jcn)
+  deallocate(h_a_val)
+  deallocate(h_r_val)
+# else
+  call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+                        a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
+                        ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
+                        block_size=a_mat%block_size)
+# endif
 #endif
   ! call MPI_Barrier(a_mat%comm,ierr)
   ! ! Construct the matrix again for testing purposes
