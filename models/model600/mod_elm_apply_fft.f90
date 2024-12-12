@@ -1,7 +1,7 @@
 module mod_elm_apply_fft
     implicit none
     contains
-    !TODO: Adjust for model 600 
+    
     subroutine ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
     
         ! --- Modules
@@ -295,6 +295,57 @@ module mod_elm_apply_fft
                     ELM(index_k,  index_m+1,1) = ELM(index_k,  index_m+1,1) - imag(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
                     ELM(index_k+1,index_m+1,1) = ELM(index_k+1,index_m+1,1) + real(out_fft(abs(l)+1)) * float(mode(im)) * float(mode(ik))
           
+                  endif
+          
+                enddo
+          
+              enddo
+          
+            endif
+            enddo
+          
+          enddo
+          
+
+          do i=1,n_vertex_max*n_var*n_degrees
+          
+            do j=1, n_vertex_max*n_var*n_degrees
+          
+            if (maxval(abs(ELM_pnn(1:n_plane,i,j,1))) .ne. 0.d0) then
+          
+              in_fft =  ELM_pnn(1:n_plane,i,j,1)
+          
+#ifdef USE_FFTW
+              call dfftw_execute_dft_r2c(fftw_plan, in_fft, out_fft)
+#else
+              call my_fft(in_fft, out_fft, n_plane)
+#endif
+              
+              do k=1,(n_tor+1)/2
+          
+                index_k = n_tor*(i-1) + max(2*(k-1),1)
+          
+                do m=1,(n_tor+1)/2
+            
+                  im = max(2*(m-1),1)
+                  index_m = n_tor*(j-1) + max(2*(m-1),1)
+  
+                  l = (k-1) + (m-1)
+  
+                  if (abs(l) .le. n_plane/2) then
+                      ELM(index_k,  index_m, 1) = ELM(index_k,  index_m, 1)   - real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k+1,index_m, 1) = ELM(index_k+1,index_m, 1)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k,  index_m+1, 1) = ELM(index_k,  index_m+1, 1) + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k+1,index_m+1, 1) = ELM(index_k+1,index_m+1, 1) + real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                  endif
+  
+                  l = (k-1) - (m-1)
+  
+                  if (abs(l) .le. n_plane/2) then
+                      ELM(index_k,  index_m, 1) = ELM(index_k,  index_m, 1)   - real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k+1,index_m, 1) = ELM(index_k+1,index_m, 1)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k,  index_m+1, 1) = ELM(index_k,  index_m+1, 1) - dsign(1.d0, l) * imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                      ELM(index_k+1,index_m+1, 1) = ELM(index_k+1,index_m+1, 1) - real(out_fft(abs(l)+1)) * float(mode(im)**2)
                   endif
           
                 enddo
