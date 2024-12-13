@@ -16,10 +16,10 @@ F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\
 C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|pgcc\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed -e 's/pgcc/nvidia/' -e 's/gcc/gnu/'))
 CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]\|nvidia' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
 ifneq ($(F_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
-  $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
+#  $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
 ifneq ($(CXX_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
-  $(error "C++ compiler ($(CXX_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
+#  $(error "C++ compiler ($(CXX_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
 ifeq ($(COMPILER_FAMILY),)
   COMPILER_FAMILY = $(F_COMPILER_FAMILY)
@@ -178,6 +178,19 @@ ifeq (model750, $(MODEL))
   DEFINES  := $(DEFINES) -Dfullmhd
 endif
 
+CGDEP= generate_code                         # Pre-compute analytic expressions from mod_equations for performance
+USE_DOMM ?= 1
+ifeq ($(USE_DOMM), 1)
+  DEFINES := $(DEFINES) -DUSE_DOMM              # Use Dommaschk potentials, without FE correction of n.B on boundary 
+endif
+ifeq (model180, $(MODEL))
+  DEFINES := $(DEFINES) -DSEMIANALYTICAL -DSTELLARATOR_MODEL
+  FFLAGS  := $(FFLAGS) -heap-arrays
+endif
+ifeq (model183, $(MODEL))
+  DEFINES := $(DEFINES) -DSEMIANALYTICAL -DSTELLARATOR_MODEL
+  FFLAGS  := $(FFLAGS) -heap-arrays
+endif
 ifeq (.true., $(shell ./util/config.sh -p with_vpar))
   DEFINES  := $(DEFINES) -DWITH_Vpar
 endif
@@ -258,7 +271,7 @@ ifeq (1, $(USE_PASTIX6))
   DEFINES  := $(DEFINES) -DUSE_PASTIX6
   LIBS     := $(LIBS) $(LIB_PASTIX)
   INCLUDES := $(INCLUDES) $(INC_PASTIX)
-  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++14
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ #-std=c++14
 endif
 
 ifeq (1, $(USE_WSMP))
@@ -290,6 +303,14 @@ ifeq (1, $(USE_BLOCK))
   DEFINES := $(DEFINES) -DUSE_BLOCK
 endif
 
+ifeq (1, $(USE_NO_TREE))
+  DEFINES := $(DEFINES) -DUSE_NO_TREE
+endif
+
+ifeq (1, $(USE_QUADTREE))
+  DEFINES := $(DEFINES) -DUSE_QUADTREE
+endif
+
 ifeq (1, $(USE_DIRECT_CONSTRUCTION))
   DEFINES  := $(DEFINES) -DDIRECT_CONSTRUCTION
 endif
@@ -306,7 +327,21 @@ ifeq (1, $(USE_STRUMPACK))
   DEFINES  := $(DEFINES) -DUSE_STRUMPACK
   LIBS     := $(LIBS) $(STRUMPACKLIB)
   INCLUDES := $(INCLUDES) $(STRUMPACKINC)
-  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++14
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ #-std=c++14
+endif
+
+ifeq (1, $(USE_STD_BESSELK))
+  DEFINES := $(DEFINES) -DUSE_STD_BESSELK
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++17
+  USE_BOOST = 0
+endif
+
+ifeq (1, $(USE_BOOST))
+  DEFINES := $(DEFINES) -DUSE_BOOST
+  LIBS    := $(LIBS) $(LIB_BOOST)
+  INCLUDES := $(INCLUDES) $(INC_BOOST)
+  EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ -std=c++17
+  USE_STD_BESSELK = 0
 endif
 
 ifeq (1, $(USE_BICGSTAB))
@@ -327,6 +362,9 @@ ifeq (1, $(USE_CATALYST))
   DEFINES  := $(DEFINES) -DUSE_CATALYST
 endif
 
+ifeq (1, $(USE_TASKLOOP))
+  DEFINES  := $(DEFINES) -DUSE_TASKLOOP
+endif
 # Some custom stuff to make things work
 # =============================
 #INCLUDES := $(INCLUDES) -I$(MKLINC)

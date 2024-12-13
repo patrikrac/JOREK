@@ -468,9 +468,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   a_mat%jcn(1:a_mat%nnz) = 0
   a_mat%val(1:a_mat%nnz) = 0.0d0
 
-  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
-  call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX)
-  rhs_vec%val(:) = 0.0d0 
+  rhs_vec%n  = a_mat%ng
+  if (.not.associated(rhs_vec%val)) call tr_allocatep(rhs_vec%val, Int1, rhs_vec%n, "rhs", CAT_DMATRIX)
+  rhs_vec%val(1:rhs_vec%n) = 0.0d0 
 
   call tr_allocate(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX)
   rhs_local  = 0.d0

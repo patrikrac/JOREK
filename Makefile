@@ -31,6 +31,12 @@ clean:
 	-@rm -r $(MODDIR)
 	-@find . -name '*.mod' -delete -or -name '*.o' -delete
 	-@rm mpiversion.mk
+	@echo ">> Deleting Dynamically Generated Header Files <<"
+	-@rm -f models/$(MODEL)/rhs_automatic.h
+	-@rm -f models/$(MODEL)/amat_automatic.h
+	-@rm -f models/$(MODEL)/aux_automatic.h
+	-@rm -f algexpr2fort
+	-@rm -f generate_code
 cleandep:
 	@echo ">> Deleting Dependency Files <<"
 	-@rm -r $(DEPDIR)
@@ -43,44 +49,54 @@ doc docs:
 
 
 # Directories containing sources, ordered by number of files
-DIRS := diagnostics			\
-	diagnostics/tests		\
-	models				\
-	communication			\
-	communication/IMAS              \
-	communication/tests             \
-	grids/grid_utils		\
-	grids/tests			\
-	solvers				\
-	models/$(MODEL)			\
-	refinement			\
-	matrix				\
-	particles 			\
-	particles/pushers 		\
-	particles/examples 		\
-	particles/diagnostics 		\
-	particles/tests 		\
-	particles/projection_functions  \
-	particles/benchmarks/pusher_cartesian \
-	particles/benchmarks/pusher	\
-	particles/benchmarks/projection \
-	elements			\
-	elements/tests			\
-	grids				\
-	plots				\
-	diagnostics/new_diag		\
-	diagnostics/postproc		\
-	tools				\
-	tools/rng                       \
-	tools/fruit                     \
-	tools/tests                     \
-	non_regression_tests/unit_tests \
-	datatypes			\
-	benchmarks                      \
-	core                            \
-	core/tests                      \
-	.				\
-	vacuum				
+DIRS := diagnostics				\
+        diagnostics/tests			\
+	models					\
+	communication				\
+	communication/IMAS			\
+	communication/tests             	\
+	grids/grid_utils			\
+	grids/tests   				\
+	solvers					\
+	models/$(MODEL)				\
+	refinement				\
+	matrix					\
+	particles				\
+	particles/pushers			\
+	particles/examples			\
+	particles/diagnostics			\
+	particles/tests				\
+	particles/postprocessors		\
+	particles/postprocessors/spectra	\
+	particles/postprocessors/lights		\
+	particles/postprocessors/lens		\
+	particles/postprocessors/filters	\
+	particles/postprocessors/camera		\
+	particles/postprocessors/examples	\
+	particles/postprocessors/tests		\
+	particles/postprocessors/utils		\
+	particles/projection_functions		\
+	particles/benchmarks/pusher_cartesian	\
+	particles/benchmarks/pusher		\
+	particles/benchmarks/projection		\
+	elements				\
+	elements/tests				\
+	grids					\
+	plots					\
+	diagnostics/new_diag			\
+	diagnostics/postproc			\
+	tools					\
+	tools/rng				\
+	tools/fruit				\
+	tools/tests				\
+	non_regression_tests/unit_tests		\
+	datatypes				\
+	benchmarks				\
+	core					\
+	core/tests                      	\
+	.					\
+	vacuum
+
 DIRS+=$(EXTRA_DIRS) # Specified in Makefile.inc or commandline
 
 # All .f90 files we should generate .d dependency files for
@@ -106,6 +122,9 @@ printsettings:
 	@echo "DEFINES   = $(DEFINES)"
 	@echo "INCLUDES  = $(INCLUDES)"
 	@echo "LIBS      = $(LIBS)"
+
+$(OBJDIR)/mod_elt_matrix.o $(MODDIR)/mod_elt_matrix.mod: $(CGDEP)
+$(OBJDIR)/mod_elt_matrix_fft.o $(MODDIR)/mod_elt_matrix_fft.mod: $(CGDEP)
 
 # For each source dir add an explicit rule with the template
 $(foreach dir,$(DIRS),$(eval $(call O_TEMPLATE,$(dir)/)))
@@ -140,6 +159,7 @@ most: jorek2_connection2 \
       jorek2vtk_3d \
       jorek2vtk \
       jorek2vtk_GaussVortTerms \
+      test_gvec2jorek_import \
       jorek_to_helena \
       new_diag_demo \
       jorek2_postproc \
@@ -149,6 +169,11 @@ most: jorek2_connection2 \
 # Make all object files we know of
 find_files = $(wildcard $(dir)/*.f90) $(wildcard $(dir)/*.c) $(wildcard $(dir)/*.f) $(wildcard $(dir)/*.cpp)
 objs: $(foreach file,$(foreach dir,$(DIRS), $(find_files)), $(OBJDIR)/$(notdir $(basename $(file))).o)
+
+generate_code: algexpr2fort
+	@echo ">> Generating evaluation statements for mod_elt_matrix <<"
+	@./algexpr2fort
+	@touch generate_code
 
 # Special cases
 # Add here: Global includes (as the line below)

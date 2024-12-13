@@ -42,7 +42,13 @@ program JOREK2
   use mod_global_matrix_structure
   use mod_import_restart
   use mod_export_restart
+#ifdef USE_NO_TREE
+  use mod_no_tree
+#elif USE_QUADTREE
+  use mod_quadtree
+#else
   use mod_element_rtree, only: populate_element_rtree
+#endif
   use mod_interp
   use basis_at_gaussian, only: initialise_basis
   use mod_expression, only: exprs_all_int, init_expr
@@ -53,6 +59,11 @@ program JOREK2
   use mod_startup_teardown
   use mod_initial_grid
   use mod_flux_grid
+
+  use mod_chi
+#ifdef SEMIANALYTICAL
+  use mod_equations
+#endif
 
 ! these write additional live data (global data) used when an ECCD current is applied)
 #ifdef JECCD
@@ -324,6 +335,9 @@ mpi_required = 0
   ! --- Define the basis functions at the Gaussian points
   call initialise_basis()
   
+  ! --- Initialize basis functions for the Dommaschk potentials
+  if (domm) call init_chi_basis()
+
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
   ! --- Read ADAS data and generate coronal equilibrium if needed
   call init_imp_adas(my_id)
@@ -413,12 +427,21 @@ mpi_required = 0
     call broadcast_phys(my_id)  
     if(freeboundary) call broadcast_vacuum(my_id, resistive_wall)
   end if
+
+#ifdef USE_NO_TREE
+  call no_tree_init(node_list,element_list)
+#elif USE_QUADTREE
+  call quadtree_init(node_list, element_list)
+#else
   call populate_element_rtree(node_list, element_list)
-  
+#endif
+
   !***********************************************************************
   !*                  define grid / equilibrium                          *
   !***********************************************************************
-  
+#if JOREK_MODEL == 180
+  call initialise_equilibrium(my_id,node_list,element_list,bnd_node_list, bnd_elm_list)
+#else
   if_not_restart: if (.not. restart) then
     call tr_resetfile()
 
@@ -490,6 +513,11 @@ mpi_required = 0
       ! --- Compute the plasma equilibrium
       call equilibrium(my_id, node_list, element_list, bnd_node_list, bnd_elm_list, xpoint,xcase, .false.)
 
+    else
+      if (my_id == 0 .and. export_polar_boundary) then
+        call boundary_from_grid(node_list, element_list, bnd_node_list, bnd_elm_list, .false.)
+        call export_boundary(node_list, bnd_elm_list, bnd_node_list)
+      endif
     end if ! if (n_flux > 1) then
  
     if (my_id == 0) then
@@ -507,11 +535,23 @@ mpi_required = 0
       write(*,'(A,12e16.8)') ' initial energies : ', W_mag, W_kin
 
     end if ! (my_id == 0)
-    
   end if if_not_restart
+#endif
   
   ! --- Print some grid information
   if ( my_id == 0 ) call log_grid_info(.false., node_list, element_list)
+  
+#if STELLARATOR_MODEL
+  if (my_id .eq. 0 .and. init_current_prof .and. .not. current_prof_initialized) then
+    do inode=1,node_list%n_nodes
+      node_list%node(inode)%j_source = node_list%node(inode)%values(:,:,var_zj)
+    end do
+    current_prof_initialized = .true.
+  else if (my_id .eq. 0 .and. init_current_prof .and. current_prof_initialized) then
+    write(*,*) "WARNING: init_current_prof was set to true, but this parameter will be ignored,"
+    write(*,*) "  as the current source has already been initialized"
+  end if
+#endif
   
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
   
@@ -546,7 +586,13 @@ mpi_required = 0
   call broadcast_nodes(my_id, node_list)                      ! nodes
 
   ! Let every mpi proc calculate this
+#ifdef USE_NO_TREE
+  call no_tree_init(node_list, element_list)
+#elif USE_QUADTREE
+  call quadtree_init(node_list, element_list)
+#else
   call populate_element_rtree(node_list, element_list)
+#endif
 
   call broadcast_phys(my_id)                                  ! physics parameters
 
@@ -686,6 +732,11 @@ mpi_required = 0
     call MPI_Barrier(a_mat%comm,ierr)
 
   endif ! (nstep >0)
+  
+#if STELLARATOR_MODEL
+  ! Add chi representation to element data structure using imported node representation
+  call compute_chi_on_gauss_points(my_id, element_list,node_list, mhd_sim%local_elms, mhd_sim%n_local_elms)
+#endif
 
   ! --- Do Catalyst insitu pipelines before the first timestep
 #ifdef USE_CATALYST
@@ -750,10 +801,14 @@ mpi_required = 0
 
   call tr_print_memsize("BeforeTimeStepping")
   call r3_info_print (-2, -2, 'INITIALIZATION')    ! timing
-  
+
   if (.not. associated(aux_node_list)) allocate(aux_node_list) ! information of particle moments is stored in aux_list
 
   index_now = index_start  ! index_now: Index of current timestep
+
+#if defined(SEMIANALYTICAL)
+  call init_eq_struct()
+#endif
 
   jstep_loop: do jstep = 1, 10 ! Go through the different values of the tstep_n and nstep_n arrays
   istep_loop: do istep = 1, nstep_n(jstep)
@@ -793,8 +848,8 @@ mpi_required = 0
     minRad = 0.0
     
     if (bootstrap) then
-      call bootstrap_find_minRad(mhd_sim%node_list, mhd_sim%element_list, ES%R_axis, ES%Z_axis, ES%psi_axis, ES%psi_bnd)
-      call bootstrap_get_q_and_ft_splines(mhd_sim%node_list, mhd_sim%element_list, ES%psi_axis, ES%psi_xpoint, ES%R_xpoint, ES%Z_xpoint)
+      call bootstrap_find_minRad(my_id,mhd_sim%node_list, mhd_sim%element_list, ES%R_axis, ES%Z_axis, ES%psi_axis, ES%psi_bnd)
+      call bootstrap_get_q_and_ft_splines(my_id,mhd_sim%node_list, mhd_sim%element_list, ES%psi_axis, ES%psi_xpoint, ES%R_xpoint, ES%Z_xpoint)
     endif
   
 #ifdef USE_GPU
@@ -1047,7 +1102,9 @@ mpi_required = 0
        write(*,*)
     endif   !--- my_id=0
 
+#ifndef USE_DOMM
     call int3d_new(my_id, mhd_sim%node_list, mhd_sim%element_list, bnd_node_list, bnd_elm_list, exprs_all_int, res, 1)
+#endif
 
     if (my_id .eq. 0 ) then
       ! --- Output energies and growth_rates to text files during the code run

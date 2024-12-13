@@ -28,9 +28,12 @@ module mod_sparse
 #ifdef USE_BICGSTAB
     use mod_bicgstab, only: bicgstab_driver
 #else
-    use mod_gmres, only: gmres_driver
+    !use mod_gmres, only: gmres_driver
+    use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
+    use sorting_module, only : convert_sorting, set_csr_permutations
+    use mpi_mod
 
     implicit none
 
@@ -46,6 +49,19 @@ module mod_sparse
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
     character(len=10)        :: fname
+    
+    integer :: ib, k
+    integer(kind=c_int), dimension(:), pointer   :: idum => Null()
+
+    integer :: nr, n_block
+    integer(kind=int_all) nnz
+    integer(kind=c_int), dimension(:), pointer   :: iptr => Null()
+    integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
+    real(kind=c_double), dimension(:), pointer   :: val => Null()
+    integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
+
+    integer                  :: cc, cr
+    real                     :: tt1,tt0
 
 
     external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
@@ -58,10 +74,9 @@ module mod_sparse
     verbose = solver%verbose.and.(my_id.eq.0)
 #ifdef SAVEMATRIX
     write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
-    call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-                           a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
-                           ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
-                           block_size=a_mat%block_size)
+    call save_mat_h5(fname=fname, ng=a_mat%ng, nl=a_mat%ng, nnz=a_mat%nnz, &
+                     irn=a_mat%irn, jcn=a_mat%jcn, val=a_mat%val, rhs=rhs_vec%val, &
+                     block_size=a_mat%block_size)
 #endif
 
     if (.not.solver%iterative) then
@@ -142,7 +157,7 @@ module mod_sparse
         write(fname,'(A3,I2.2,A3)') "pc_",my_id,".h5"
         call save_mat_h5(fname, a_mat%ng, solver%pc%mat%ng,solver%pc%mat%nnz, &
                                        solver%pc%mat%irn, solver%pc%mat%jcn,solver%pc%mat%val, &
-                                       l2g=solver%pc%row_index,rhs=solver%pc%rhs%val, block_size=solver%pc%mat%block_size)
+                                       solver%pc%row_index,solver%pc%rhs%val, solver%pc%mat%block_size)
       endif
 #endif
       if (solver%library.eq.mumps) then
@@ -170,7 +185,38 @@ module mod_sparse
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
-      call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
+      if (.not.a_mat%csr_mapped) then
+        call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
+      endif
+
+#ifdef USE_GPU
+      nnz = a_mat%nnz
+      nr = a_mat%nr
+      n_block = nnz/a_mat%block_size
+      val => a_mat%val(1:nnz)
+      iptr => a_mat%iptr(1:nr+1)
+      jcn => a_mat%jcn(1:nnz)
+      csr_map => a_mat%coo_to_csr_map(1:n_block)
+
+      call system_clock(count=cc, count_rate=cr)
+      tt0 =  real(cc)/cr
+
+      if(.not.a_mat%device_mapped) then
+        call check_omp_default_device
+!$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
+        a_mat%device_mapped = .true.
+        call system_clock(count=cc, count_rate=cr)
+        tt1 =  real(cc)/cr
+        write(*,*) "Time to offload (s)", tt1 - tt0
+      else
+!$omp target update to(val(1:nnz))
+        call system_clock(count=cc, count_rate=cr)
+        tt1 =  real(cc)/cr
+        write(*,*) "Time to update (s)", tt1 - tt0
+      endif
+#endif
+
+      call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 #endif
 
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres
