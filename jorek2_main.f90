@@ -932,18 +932,6 @@ mpi_required = 0
                         block_size=a_mat%block_size)
 # endif
 #endif
-  ! call MPI_Barrier(a_mat%comm,ierr)
-  ! ! Construct the matrix again for testing purposes
-
-  ! ! Build the matrix 
-  ! call clck_time_barrier(t0)
-
-  ! !--------- Constructing Global Matrix
-  ! mhd_sim%es => es ! assign pointer to the equilibrium state
-  ! call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, rhs_vec, harmonic_matrix=.false.)
-
-  ! call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
-  ! if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in 2nd construct global matrix :',tsecond
 
     call MPI_Barrier(a_mat%comm,ierr)
     call MPI_FINALIZE(IERR)
