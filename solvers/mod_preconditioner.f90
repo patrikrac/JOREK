@@ -252,11 +252,20 @@ module mod_preconditioner
     type(type_RHS)     :: rhs_vec
     type(type_PRECOND) :: pc
 
-    integer(kind=int_all) :: i
+    integer(kind=int_all) :: i, i1
 
-    do i=1, pc%rhs%n
+    i1 = pc%rhs%n
+#ifdef USE_GPU
+    !$omp target data map(to: i1, pc, pc%row_index) map(from: pc%rhs%val) use_device_addr(rhs_vec%val)
+    !$omp target teams distribute parallel do 
+#endif
+    do i=1, i1
       pc%rhs%val(i) = rhs_vec%val(pc%row_index(i))
     enddo
+#ifdef USE_GPU
+    !$omp end target teams distribute parallel do
+    !$omp end target data
+#endif
 
   end subroutine update_pc_rhs
   
