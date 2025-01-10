@@ -309,11 +309,21 @@ subroutine set_csr_permutations(a_mat, irn)
     use, intrinsic :: iso_c_binding
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX
+#ifdef USE_GPU
+    use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device
+#endif
 
     type(type_SP_MATRIX) :: a_mat
     integer(kind=int_all) :: nnz
     integer :: block_size
     integer(kind=int_all), dimension(:), pointer :: irn
+
+    integer,  dimension(:),   pointer   :: h_irn
+#ifdef USE_GPU
+    INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
+    INTEGER(KIND=C_INT)    :: err
+    integer :: DUMMY_INT (1:1)
+#endif
 
     integer(kind=int_all), dimension(:), allocatable :: indmin, indmax, iblock, iptr
     integer(kind=int_all), dimension(:), allocatable :: map_tmp
@@ -329,16 +339,33 @@ subroutine set_csr_permutations(a_mat, irn)
     call system_clock(count=cc, count_rate=cr)
     t0 = real(cc)/cr
 
+#ifdef USE_GPU
+    !Transfer the irn array from the device to the host
+    allocate(h_irn(a_mat%nnz))
+
+    dst_offset = 0; src_offset = 0
+
+    !$omp target data use_device_addr(irn)
+    ! Transfer the row index field
+    err = omp_target_memcpy(C_LOC(h_irn), C_LOC(irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+    if (err  /= 0) then
+      write(*,*) "Memory transfer to host unsuccesfull. irn."
+    endif
+    !$omp end target data
+#else
+    h_irn => irn
+#endif
+
     block_size = a_mat%block_size
     nnz = a_mat%nnz
     
-    irn0 = minval(irn(1:nnz))
-    nloc = maxval(irn(1:nnz)) - irn0 + 1
+    irn0 = minval(h_irn(1:nnz))
+    nloc = maxval(h_irn(1:nnz)) - irn0 + 1
     if (a_mat%nr.ne.nloc) then
       write(*,*) "ERROR in matrix strucutre"
       call exit(1)
     endif
-    irn(1:nnz) = irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
+    h_irn(1:nnz) = h_irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
     n_block = nnz/block_size
 
     write(*,'(A,I10,X,A,I10,X,A,I10,X,A,I10,X,A,I10)')  "nloc", nloc, "nnz", nnz, "block_size", block_size, &
@@ -356,9 +383,9 @@ subroutine set_csr_permutations(a_mat, irn)
     
     ! Fill in iptr, indmin, and indmax arrays
     do i = 1, nnz, block_size
-        a_mat%iptr(irn(i) + 1) = a_mat%iptr(irn(i) + 1) + block_size
-        indmin(irn(i)) = min(indmin(irn(i)), i)
-        indmax(irn(i)) = max(indmax(irn(i)), i + block_size - 1)
+        a_mat%iptr(h_irn(i) + 1) = a_mat%iptr(h_irn(i) + 1) + block_size
+        indmin(h_irn(i)) = min(indmin(h_irn(i)), i)
+        indmax(h_irn(i)) = max(indmax(h_irn(i)), i + block_size - 1)
     enddo
     
     do i = 2, nloc + 1
@@ -403,7 +430,7 @@ subroutine set_csr_permutations(a_mat, irn)
 
     allocate(map_tmp(max(1,ni/block_size)))
 
-!$omp parallel do private(map_tmp, cnt, n1, n2, ni, idum, i, ib) shared(irn, iblock, indmin, indmax, a_mat, block_size)
+!$omp parallel do private(map_tmp, cnt, n1, n2, ni, idum, i, ib) shared(h_irn, iblock, indmin, indmax, a_mat, block_size)
     do ib = 1, n_irn_block
         cnt = 1
         n1 = indmin(iblock(ib))
@@ -411,7 +438,7 @@ subroutine set_csr_permutations(a_mat, irn)
         ni = n2 - n1 + 1
         do idum = iblock(ib), iblock(ib + 1) - 1
             do i = indmin(idum), indmax(idum), block_size
-                if (irn(i) == idum) then
+                if (h_irn(i) == idum) then
                     map_tmp((cnt-1)/block_size + 1) = a_mat%coo_to_csr_map((i-1)/block_size + 1)  ! Update the map
                     cnt = cnt + block_size
                 endif
