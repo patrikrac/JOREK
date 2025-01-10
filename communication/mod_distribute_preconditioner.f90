@@ -37,7 +37,7 @@ contains
 
     integer                            :: my_id, n_cpu, j, k, l, n, ierr
     integer                            :: nm, ji, nr, lmode, kmode, n_i, n_j, isplit, icpu, ie
-    integer(kind=int_all)              :: i, i0, i1, nz_split, ibufsize, block_size
+    integer(kind=int_all)              :: i, i0, i1, nz_split, ibufsize, block_size, i_loc
     integer(kind=int_all)              :: n_tor_int
 
     real*8,  allocatable               :: Asnd_buffer(:)
@@ -45,6 +45,9 @@ contains
     real*8,  allocatable               :: Arcv_buffer(:)
     integer(kind=int_all), allocatable :: ircv_buffer(:), jrcv_buffer(:)
     integer(kind=int_all), allocatable :: indx(:)
+
+    real*8,  allocatable               :: host_val(:)
+    integer(kind=int_all), allocatable :: host_irn(:), host_jcn(:)
 
     logical                            :: distribute_row, distribute_col
 
@@ -80,6 +83,29 @@ contains
 ! --- Loop over communication splits
     do isplit = 1, pc%nsplit
 
+      i0 = pc%istart(isplit); i1 = pc%ifinish(isplit)
+      !TODO: Unessecary extra allocation on the CPU (Working with pointers and omp_memcpy should fix this)
+      allocate(host_val(i1-i0+1))
+      allocate(host_irn(i1-i0+1))
+      allocate(host_jcn(i1-i0+1))
+
+#ifdef USE_GPU
+      !$omp target data map(from: host_val, host_irn, host_jcn) &
+      !$omp             use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn)
+      !$omp target teams distribute parallel do
+      do i = i0,i1
+        host_val(i-i0+1) = a_mat%val(i)
+        host_irn(i-i0+1) = a_mat%irn(i)
+        host_jcn(i-i0+1) = a_mat%jcn(i)
+      enddo
+      !$omp end target teams distribute parallel do
+      !$omp end target data
+#else
+      host_val = a_mat%val(i0:i1)
+      host_irn = a_mat%irn(i0:i1)
+      host_jcn = a_mat%jcn(i0:i1)
+#endif
+
       ibufsize = sum(pc%send_counts(isplit,1:n_cpu))
 
       allocate(Asnd_buffer(ibufsize))
@@ -96,32 +122,34 @@ contains
 
       if (pc%autodistribute_modes) then
 
-        do i = pc%istart(isplit), pc%ifinish(isplit)
-          n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1)/2
-          n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1)/2
+        do i = i0, i1
+          i_loc = i - i0 + 1
+          n_i = (mod(host_irn(i_loc)-Int1,n_tor_int) + 1)/2
+          n_j = (mod(host_jcn(i_loc)-Int1,n_tor_int) + 1)/2
           if (n_i .eq. n_j) then
             j = n_i + 1
             ji = pc%rank_range(j)
             if (distribute_row) then
               nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+              ji =  ji + min((host_irn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
             elseif (distribute_col) then
               nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
+              ji =  ji + min((host_jcn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
             endif
             indx(ji) = indx(ji) + 1
-            Asnd_buffer(indx(ji)) = a_mat%val(i)
-            isnd_buffer(indx(ji)) = a_mat%irn(i)
-            jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+            Asnd_buffer(indx(ji)) = host_val(i_loc)
+            isnd_buffer(indx(ji)) = host_irn(i_loc)
+            jsnd_buffer(indx(ji)) = host_jcn(i_loc)
           endif
         enddo
 
       else
 
   !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
-        do i = pc%istart(isplit), pc%ifinish(isplit)
-          n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
-          n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+        do i = i0,i1
+          i_loc = i - i0 + 1
+          n_i = mod(host_irn(i_loc)-Int1,n_tor_int) + 1
+          n_j = mod(host_jcn(i_loc)-Int1,n_tor_int) + 1
 
           do j = 1, pc%n_mode_families
             nm = pc%modes_per_family(j) ! number of modes per j-th family
@@ -133,15 +161,15 @@ contains
                   ji = pc%rank_range(j)
                   if (distribute_row) then
                     nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%irn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    ji =  ji + min((host_irn(i_loc)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
                   elseif (distribute_col) then
                     nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    ji =  ji + min((host_jcn(i_loc)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
                   endif
                   indx(ji) = indx(ji) + 1
-                  Asnd_buffer(indx(ji)) = a_mat%val(i)
-                  isnd_buffer(indx(ji)) = a_mat%irn(i)
-                  jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+                  Asnd_buffer(indx(ji)) = host_val(i-i0+1)
+                  isnd_buffer(indx(ji)) = host_irn(i-i0+1)
+                  jsnd_buffer(indx(ji)) = host_jcn(i-i0+1)
                 endif
               enddo
             enddo
@@ -149,6 +177,8 @@ contains
         enddo
 
       endif
+
+      deallocate(host_val, host_irn, host_jcn)
 
       allocate(Arcv_buffer(sum(pc%recv_counts(isplit,1:n_cpu))))
       call mpi_alltoallv(Asnd_buffer, pc%send_counts(isplit,1:n_cpu), pc%send_disp(isplit,1:n_cpu), MPI_DOUBLE_PRECISION, &
@@ -185,7 +215,7 @@ contains
       deallocate(jsnd_buffer)
 
     enddo
-    
+
     deallocate(indx)
 
 ! --- Change indices of the local matrices to local indices
@@ -374,9 +404,30 @@ contains
     integer(kind=int_all), intent(in)                 :: i0, i1
     integer(kind=int_all), allocatable, intent(inout) :: long_recv_counts(:), long_send_counts(:)
     integer(kind=int_all), allocatable                :: sendrecv(:)
-    integer(kind=int_all)                             :: i, n_tor_int
+
+    integer(kind=int_all), allocatable                :: host_irn(:), host_jcn(:)
+
+    integer(kind=int_all)                             :: i, n_tor_int, i_loc
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
+
+    allocate(host_irn(i1-i0+1))
+    allocate(host_jcn(i1-i0+1))
+
+#ifdef USE_GPU
+      !$omp target data map(from: host_irn, host_jcn) &
+      !$omp             use_device_addr(a_mat%irn, a_mat%jcn)
+      !$omp target teams distribute parallel do
+      do i = i0,i1
+        host_irn(i-i0+1) = a_mat%irn(i)
+        host_jcn(i-i0+1) = a_mat%jcn(i)
+      enddo
+      !$omp end target teams distribute parallel do
+      !$omp end target data
+#else
+      host_irn = a_mat%irn(i0:i1)
+      host_jcn = a_mat%jcn(i0:i1)
+#endif
 
 
     distribute_row = pc%mat%row_distributed.and.(.not.pc%mat%col_distributed)
@@ -390,17 +441,18 @@ contains
     if (pc%autodistribute_modes) then
 
       do i = i0, i1
-        n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1) / 2
-        n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1) / 2
+        i_loc = i - i0 + 1
+        n_i = (mod(host_irn(i_loc)-Int1,n_tor_int) + 1) / 2
+        n_j = (mod(host_jcn(i_loc)-Int1,n_tor_int) + 1) / 2
         if (n_i .eq. n_j) then
           j = n_i + 1
           ji = pc%rank_range(j)
           if (distribute_row) then
             nr = pc%ranks_per_family(j)
-            ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+            ji =  ji + min((host_irn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
           elseif (distribute_col) then
             nr = pc%ranks_per_family(j)
-            ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
+            ji =  ji + min((host_jcn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
           endif
           long_send_counts(ji) = long_send_counts(ji) + 1
         endif
@@ -410,8 +462,9 @@ contains
 
 !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
       do i=i0, i1
-        n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
-        n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+        i_loc = i - i0 + 1
+        n_i = mod(host_irn(i_loc)-Int1,n_tor_int) + 1
+        n_j = mod(host_jcn(i_loc)-Int1,n_tor_int) + 1
 
         do j = 1, pc%n_mode_families
           nm = pc%modes_per_family(j) ! number of modes per j-th family
@@ -423,10 +476,10 @@ contains
                 ji = pc%rank_range(j)
                 if (distribute_row) then
                   nr = pc%ranks_per_family(j)
-                  ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                  ji =  ji + min((host_irn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
                 elseif (distribute_col) then
                   nr = pc%ranks_per_family(j)
-                  ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
+                  ji =  ji + min((host_jcn(i_loc)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
                 endif
                 long_send_counts(ji) = long_send_counts(ji) + 1
               endif
@@ -436,6 +489,8 @@ contains
       enddo
 
     endif
+
+    deallocate(host_irn, host_jcn)
 
     allocate(sendrecv(pc%n_cpu*pc%n_cpu))
     sendrecv(1:pc%n_cpu*pc%n_cpu) = 0
