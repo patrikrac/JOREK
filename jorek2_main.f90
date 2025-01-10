@@ -933,9 +933,6 @@ mpi_required = 0
 # endif
 #endif
 
-    call MPI_Barrier(a_mat%comm,ierr)
-    call MPI_FINALIZE(IERR)
-    call exit(0)
     
       
     solver%tstep = tstep
@@ -998,6 +995,10 @@ mpi_required = 0
     
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
     if (my_id .eq. 0) write(*,FMT_TIMING)  my_id, '#  Elapsed time Final Update:',tsecond
+
+    call MPI_Barrier(a_mat%comm,ierr)
+    call MPI_FINALIZE(IERR)
+    call exit(0)
 
 
     !-------------------------------------------------------- adapt time step (in progress...)
