@@ -34,6 +34,9 @@ module mod_sparse
     use matio_module, only: save_mat_h5
     use sorting_module, only : convert_sorting, set_csr_permutations
     use mpi_mod
+#ifdef USE_GPU
+    use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device
+#endif
 
     implicit none
 
@@ -59,6 +62,14 @@ module mod_sparse
     integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
     real(kind=c_double), dimension(:), pointer   :: val => Null()
     integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
+
+    real(kind=8), dimension(:), pointer :: rhs_val => Null()
+
+#ifdef USE_GPU
+    INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
+    INTEGER(KIND=C_INT)    :: err
+    real(kind=8) :: DUMMY_REAL (1:1)
+#endif
 
     integer                  :: cc, cr
     real                     :: tt1,tt0
@@ -189,34 +200,71 @@ module mod_sparse
         call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
       endif
 
-#ifdef USE_GPU
+! # ifdef USE_GPU
+!       nnz = a_mat%nnz
+!       nr = a_mat%nr
+!       n_block = nnz/a_mat%block_size
+!       val => a_mat%val(1:nnz)
+!       iptr => a_mat%iptr(1:nr+1)
+!       jcn => a_mat%jcn(1:nnz)
+!       csr_map => a_mat%coo_to_csr_map(1:n_block)
+
+!       call system_clock(count=cc, count_rate=cr)
+!       tt0 =  real(cc)/cr
+
+!       if(.not.a_mat%device_mapped) then
+!         call check_omp_default_device
+! !$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
+!         a_mat%device_mapped = .true.
+!         call system_clock(count=cc, count_rate=cr)
+!         tt1 =  real(cc)/cr
+!         write(*,*) "Time to offload (s)", tt1 - tt0
+!       else
+! !$omp target update to(val(1:nnz))
+!         call system_clock(count=cc, count_rate=cr)
+!         tt1 =  real(cc)/cr
+!         write(*,*) "Time to update (s)", tt1 - tt0
+!       endif
+! # endif
+
+# ifdef USE_GPU
       nnz = a_mat%nnz
       nr = a_mat%nr
       n_block = nnz/a_mat%block_size
-      val => a_mat%val(1:nnz)
       iptr => a_mat%iptr(1:nr+1)
-      jcn => a_mat%jcn(1:nnz)
       csr_map => a_mat%coo_to_csr_map(1:n_block)
 
       call system_clock(count=cc, count_rate=cr)
       tt0 =  real(cc)/cr
 
-      if(.not.a_mat%device_mapped) then
-        call check_omp_default_device
-!$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
-        a_mat%device_mapped = .true.
-        call system_clock(count=cc, count_rate=cr)
-        tt1 =  real(cc)/cr
-        write(*,*) "Time to offload (s)", tt1 - tt0
-      else
-!$omp target update to(val(1:nnz))
-        call system_clock(count=cc, count_rate=cr)
-        tt1 =  real(cc)/cr
-        write(*,*) "Time to update (s)", tt1 - tt0
-      endif
-#endif
+      !$omp target enter data map(to: iptr(1:nr+1), csr_map(1:n_block))
 
-      call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
+      !Transfer the rhs_vec%val array from the device to the host
+      allocate(rhs_val(rhs_vec%n))
+
+      dst_offset = 0; src_offset = 0
+
+      !$omp target data use_device_addr(rhs_vec%val)
+      ! Transfer the row index field
+      err = omp_target_memcpy(C_LOC(rhs_val), C_LOC(rhs_vec%val), rhs_vec%n*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+      if (err  /= 0) then
+            write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
+      endif
+      !$omp end target data
+
+      tt1 =  real(cc)/cr
+      write(*,*) "Time to offload (s)", tt1 - tt0
+# else
+      rhs_val => rhs_vec%val
+# endif
+
+# ifdef USE_GPU
+      !$omp target data use_device_addr(a_mat%jcn, a_mat%val, a_mat%iptr,a_mat%coo_to_csr_map)
+# endif
+      call gmres2_driver(a_mat=a_mat,b=rhs_val,x=sol_vec%val,n=sol_vec%n, solver=solver)
+# ifdef USE_GPU
+      !$omp end target data
+# endif
 #endif
 
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres
