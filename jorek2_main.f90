@@ -613,6 +613,10 @@ mpi_required = 0
   mhd_sim%bnd_node_list => bnd_node_list
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
+#ifdef USE_GPU
+  !$omp target enter data map(always, to: element_list, node_list)
+#endif
+
   ! --- Load deuterium ADAS data if required
   if (deuterium_adas) ad_deuterium = read_adf11(my_id,'96_h') 
 
@@ -703,8 +707,11 @@ mpi_required = 0
     call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
                           mhd_sim%element_list, use_coloring)
 
-    
-    call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+    !$omp target enter data map(always, to: a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn, &
+    !$omp                                 mhd_sim, local_elms, local_elms_grouped, group_start_idx, group_size, mhd_sim%n_batch, mhd_sim%n_local_elms, mhd_sim%max_batch_size)
+
+    ! Reduce might be needed to avoid some GPU related errors
+    !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
  
     ! Print various metrics about the setup (for debugging and user information) 
     if (my_id >= 0) then
@@ -785,9 +792,6 @@ mpi_required = 0
 # endif
 #endif
 
-  !$omp target enter data map(always, to: mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, &
-  !$omp                            mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size)
-  
   
   !***********************************************************************
   !***********************************************************************
@@ -802,7 +806,12 @@ mpi_required = 0
   call tr_print_memsize("BeforeTimeStepping")
   call r3_info_print (-2, -2, 'INITIALIZATION')    ! timing
 
-  if (.not. associated(aux_node_list)) allocate(aux_node_list) ! information of particle moments is stored in aux_list
+  if (.not. associated(aux_node_list)) then
+    allocate(aux_node_list) ! information of particle moments is stored in aux_list
+#ifdef USE_GPU
+    !$omp target enter data map(always, to: aux_node_list)
+#endif
+  endif
 
   index_now = index_start  ! index_now: Index of current timestep
 
@@ -853,8 +862,8 @@ mpi_required = 0
     endif
   
 #ifdef USE_GPU
-    ! Push the value of minRad to the GPU
     !$omp target update to(minRad)
+    !$omp target update to(node_list, element_list, aux_node_list)
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
@@ -888,6 +897,8 @@ mpi_required = 0
   allocate(h_r_val(a_mat%ng))
 
   dst_offset = 0; src_offset = 0
+
+  write(*,*) "Copying A and rhs to CPU and saving them in .h5"
 
   !$omp target data use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn, rhs_vec%val)
   ! Transfer the row index field
@@ -933,7 +944,9 @@ mpi_required = 0
 # endif
 #endif
 
-    
+! call MPI_Barrier(a_mat%comm,ierr)
+! call MPI_FINALIZE(IERR)
+! call exit(0)
       
     solver%tstep = tstep
     solver%istep = istep
@@ -996,9 +1009,6 @@ mpi_required = 0
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
     if (my_id .eq. 0) write(*,FMT_TIMING)  my_id, '#  Elapsed time Final Update:',tsecond
 
-    call MPI_Barrier(a_mat%comm,ierr)
-    call MPI_FINALIZE(IERR)
-    call exit(0)
 
 
     !-------------------------------------------------------- adapt time step (in progress...)

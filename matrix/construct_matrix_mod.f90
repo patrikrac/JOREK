@@ -450,7 +450,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call tr_allocatep_device(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.true.)
   call tr_allocatep_device(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.true.)
 
-  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
+  a_mat%device_mapped = .true.
+
+  if (associated(rhs_vec%val)) call tr_deallocatep_device(rhs_vec%val,"rhs",CAT_DMATRIX)
   call tr_allocatep_device(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true.)
 
   call tr_allocatep_device(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.true.)
@@ -464,6 +466,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
   call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
 
+  a_mat%device_mapped = .false.
+  
   a_mat%irn(1:a_mat%nnz) = 0
   a_mat%jcn(1:a_mat%nnz) = 0
   a_mat%val(1:a_mat%nnz) = 0.0d0
@@ -523,12 +527,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Memory operations on the GPU
 !===============================================================
 #ifdef USE_GPU
-  !$omp target data map(to: element_list, element_list%element(:), node_list, node_list%node(:), aux_node_list, aux_node_list%node(:), &
-  !$omp                 element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
-  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, &
-  !$omp                 node_out(:n_vertex_max), node_out_batch, a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn) &
-  !$omp use_device_addr(n_local_elms, n_batch, n_batch_elms_max, local_elms, local_elms_grouped, group_start_idx, group_size, &
-  !$omp                 a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
+  !$omp target data map(to: element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
+  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out(:n_vertex_max), node_out_batch) &
+  !$omp use_device_addr(a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
   !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
   !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
   !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
@@ -820,9 +821,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
   counts = a_mat%ng
-  !$omp target data use_device_addr(rhs_local, rhs_vec%val) 
+#ifdef USE_GPU
+  !$omp target data use_device_addr(rhs_local, rhs_vec%val)
+#endif 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
+#ifdef USE_GPU
   !$omp end target data
+#endif
 
   rhs_vec%n  = a_mat%ng
 
