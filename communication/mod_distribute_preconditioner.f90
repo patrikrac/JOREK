@@ -178,7 +178,9 @@ contains
 
       endif
 
-      deallocate(host_val, host_irn, host_jcn)
+      deallocate(host_val)
+      deallocate(host_irn)
+      deallocate(host_jcn)
 
       allocate(Arcv_buffer(sum(pc%recv_counts(isplit,1:n_cpu))))
       call mpi_alltoallv(Asnd_buffer, pc%send_counts(isplit,1:n_cpu), pc%send_disp(isplit,1:n_cpu), MPI_DOUBLE_PRECISION, &
@@ -490,7 +492,8 @@ contains
 
     endif
 
-    deallocate(host_irn, host_jcn)
+    deallocate(host_irn)
+    deallocate(host_jcn)
 
     allocate(sendrecv(pc%n_cpu*pc%n_cpu))
     sendrecv(1:pc%n_cpu*pc%n_cpu) = 0

@@ -343,8 +343,6 @@ contains
 
 #ifdef USE_GPU
   subroutine new_gpu_buffer(n_batch_elms)
-    use omp_lib
-
     integer, intent(in) :: n_batch_elms
     
     call tr_register_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
@@ -413,7 +411,6 @@ contains
 
 #ifdef USE_GPU
   subroutine del_gpu_buffer()
-    use omp_lib
     call tr_deallocatep_device(gpu_struct%ELM_p,"ELM_p",CAT_MATELEM)
     call tr_deallocatep_device(gpu_struct%ELM_n,"ELM_n",CAT_MATELEM)
     call tr_deallocatep_device(gpu_struct%ELM_k,"ELM_k",CAT_MATELEM)
