@@ -325,8 +325,11 @@ subroutine set_csr_permutations(a_mat, irn)
     integer :: DUMMY_INT (1:1)
 #endif
 
-    integer(kind=int_all), dimension(:), allocatable :: indmin, indmax, iblock, iptr
+    integer(kind=int_all), dimension(:), allocatable :: indmin, indmax, iblock
     integer(kind=int_all), dimension(:), allocatable :: map_tmp
+
+    integer(kind=c_int), dimension(:), pointer   :: iptr => Null()
+    integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
 
     integer(kind=int_all) :: i, j, nloc, n1, n2, ni, irn0, cnt, idum, n_block
     integer :: n_irn_block, ib
@@ -373,8 +376,20 @@ subroutine set_csr_permutations(a_mat, irn)
         
     allocate(indmin(nloc), indmax(nloc))
     
-    if (.not.associated(a_mat%iptr)) allocate(a_mat%iptr(nloc+1))
-    if (.not.associated(a_mat%coo_to_csr_map)) allocate(a_mat%coo_to_csr_map(n_block))
+    if (.not.associated(a_mat%iptr)) then 
+      allocate(a_mat%iptr(nloc+1))
+      iptr => a_mat%iptr(1:nloc+1)
+      !$omp target enter data map(alloc: iptr(1:nloc+1))
+    else
+      iptr => a_mat%iptr(1:nloc+1)
+    endif
+    if (.not.associated(a_mat%coo_to_csr_map)) then
+      allocate(a_mat%coo_to_csr_map(n_block))
+      csr_map => a_mat%coo_to_csr_map(1:n_block)
+      !$omp target enter data map(alloc: csr_map(1:n_block))
+    else
+      csr_map => a_mat%coo_to_csr_map(1:n_block)
+    endif
    
     a_mat%iptr(1:a_mat%nr+1) = 0
     indmin = nnz
@@ -451,6 +466,8 @@ subroutine set_csr_permutations(a_mat, irn)
     !do i=1,nloc+1
     !  a_mat%irn(i) = a_mat%iptr(i)
     !enddo
+
+    !$omp target update to(iptr, csr_map)
     
     a_mat%csr_mapped = .true.
 
