@@ -710,7 +710,7 @@ mpi_required = 0
     !$omp target enter data map(always, to: a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn, &
     !$omp                                 mhd_sim, local_elms, local_elms_grouped, group_start_idx, group_size, mhd_sim%n_batch, mhd_sim%n_local_elms, mhd_sim%max_batch_size)
 
-    ! Reduce might be needed to avoid some GPU related errors
+    ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement for archivation purposes)
     !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
  
     ! Print various metrics about the setup (for debugging and user information) 
