@@ -129,7 +129,7 @@ module mod_elt_matrix_fft_gpu
 #endif  
 
 #ifdef USE_GPU  
-      !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+      !$omp target teams distribute parallel do simd collapse(3)
 #endif
       do ife = 1,n_batch_elms
         do i = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -143,7 +143,7 @@ module mod_elt_matrix_fft_gpu
 #endif
         
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+      !$omp target teams distribute parallel do simd collapse(3)
 #endif 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
@@ -164,7 +164,7 @@ module mod_elt_matrix_fft_gpu
 #endif
     
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do simd collapse(5) defaultmap(none)  
+      !$omp target teams distribute parallel do simd collapse(5)
 #endif
       do ife = 1,n_batch_elms
         do ms=1, n_gauss
@@ -186,7 +186,7 @@ module mod_elt_matrix_fft_gpu
 #endif
 
 #ifdef USE_GPU
-      !$omp target teams defaultmap(none) private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in)
+      !$omp target teams private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in)
       !$omp distribute
 #endif
       do ife = 1, n_batch_elms
@@ -298,7 +298,7 @@ module mod_elt_matrix_fft_gpu
     
       !changes deltas for variable time steps
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) defaultmap(none) shared(tstep, tstep_prev)
+      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev)
 #endif
       do ife = 1,n_batch_elms
         do i = 1,n_plane
@@ -318,7 +318,7 @@ module mod_elt_matrix_fft_gpu
 #endif
     
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do simd collapse(4) defaultmap(none) private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+      !$omp target teams distribute parallel do simd collapse(4) private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
       !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
       !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
       !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
