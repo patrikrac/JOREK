@@ -237,7 +237,7 @@ module mod_sparse
       call system_clock(count=cc, count_rate=cr)
       tt0 =  real(cc)/cr
 
-      !$omp target enter data map(to: iptr(1:nr+1), csr_map(1:n_block))
+      !!$omp target enter data map(to: iptr(1:nr+1), csr_map(1:n_block))
 
       !Transfer the rhs_vec%val array from the device to the host
       allocate(rhs_val(rhs_vec%n))
@@ -264,6 +264,10 @@ module mod_sparse
       call gmres2_driver(a_mat=a_mat,b=rhs_val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 # ifdef USE_GPU
       !$omp end target data
+# endif
+
+# ifdef USE_GPU 
+      deallocate(rhs_val)
 # endif
 #endif
 
