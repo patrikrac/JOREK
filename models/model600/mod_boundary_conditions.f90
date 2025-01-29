@@ -68,8 +68,8 @@ real*8,                             intent(in)    :: psi_bnd
 real*8,                             intent(in)    :: R_xpoint(2)
 real*8,                             intent(in)    :: Z_xpoint(2)
 real*8,                             intent(in)    :: psi_xpoint(2)
-real*8,                             intent(inout) :: rhs_loc(*)
 type(type_SP_MATRIX)                              :: a_mat
+real*8, dimension(a_mat%ng)                       :: rhs_loc
 
 ! Internal parameters
 real*8  :: zbig, zbig_backup,  T0, Ti0, Te0, Vpar0, bigR
@@ -164,20 +164,27 @@ zbig_backup = zbig
 call calculate_node_indices(node_indices)
 
 #ifdef USE_GPU
-  !$omp target data map(to: N_rmp_har_block_size, psi_test, sigmo_fonc, zbig, zbig_backup, establish_RMP, psi_RMP_cos1, dpsi_RMP_cos_dR1, dpsi_RMP_cos_dZ1, psi_RMP_sin1, dpsi_RMP_sin_dR1, dpsi_RMP_sin_dZ1, node_indices)
+  !$omp target data map(to: N_rmp_har_block_size, psi_test, sigmo_fonc, zbig, zbig_backup, establish_RMP, psi_RMP_cos1, dpsi_RMP_cos_dR1, dpsi_RMP_cos_dZ1, psi_RMP_sin1, dpsi_RMP_sin_dR1, dpsi_RMP_sin_dZ1, node_indices) &
+  !$omp             map(alloc: grad_b, H1, H1_s, H1_ss, normal, normal_direction, grad_s, grad_t)
 #endif
 
 do ib = 1, n_batch
 
+
 #ifdef USE_GPU
   if (group_size(ib) == 0) cycle 
-
-!$omp target teams distribute parallel do private(ielm, i_bnd, inode, R_mid, Z_mid, R_center, Z_center, iv2, iv3, iv, idir, inode2, inode3, s_constant_boundary, &
-!$omp                               t_constant_boundary, iv_dir, iv_perp_dir, normal_direction, bnd_type, in, zbig, index_node, Rnode, Rnode, dRnode_ds, Znode, dZnode_ds, dRnode_dt, dZnode_dt, &
-!$omp                               delta_psi_rmp, delta_psi_rmp_dR, delta_psi_rmp_dZ, delta_psi_rmp_ds, index_large_i, index_node2, index_node3, &
-!$omp                               apply_psi_BC, apply_current_BC, apply_cs, index_tmp, kk, ll, k, &
-!$omp                               Mach1BC, Mach1BC_v, Mach1BC_T, Mach1BC_u,dMach1BC, dMach1BC_v, dMach1BC_T, dMach1BC_Ti, dMach1BC_Te, dMach1BC_Tb, dMach1BC_ubb, &
-!$omp                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb)
+!TODO: Fix private variable list
+!$omp target teams distribute parallel do private(T0, Ti0, Te0, Vpar0, bigR, R_s, R_t, Z, Z_s, Z_t, R_tt, Z_tt, ps0, ps0_s, ps0_t, ps0_tt, ps0_x, ps0_y, direction, xjac, &
+!$omp                                               ps0_b, T0_b, Ti0_b, Te0_b, u0_b, Vpar0_b, Vpar0_bb, T0_bb, Ti0_bb, Te0_bb, u0_bb, R_b, Z_b, R_bb, Z_bb, ps0_bb, grad_b, &
+!$omp                                               Btot, grad_psi, u0_s, u0_t, u0_x, u0_y, element_size_s, element_size_t, element_size_0, element_size_3, H1, H1_s, H1_ss, &
+!$omp                                               in, iv, iv2, iv3, inode, inode2, inode3, k, index_large_i, index_node, index_node2, index_node3, ielm, ijA_position,ijA_position2, &
+!$omp                                               kv, kT, kTi, kTe, ku, apply_psi_BC, apply_current_BC, s_constant_boundary, t_constant_boundary, apply_cs, apply_dirichlet_1234, apply_dirichlet_all, &
+!$omp                                               Rnode, dRnode_ds, Znode, dZnode_ds, delta_psi_rmp, delta_psi_rmp_dR, delta_psi_rmp_dZ, delta_psi_rmp_ds, &
+!$omp                                               R_mid, Z_mid, R_center, Z_center, direction2, normal, normal_direction, grad_s, grad_t, factor, factor_b, factor_bb, c_1, c_2, c_3, bn, dl, dl_b, &
+!$omp                                               cs0, cs0_T, cs0_TT, cs0_TTT, bn_b, bn_b_abs, hfact_b, hfact_bb, bn_1, bn_2, ps2_b, element_size_2, bnd_type, j, i_bnd, idir, iv_dir, iv_perp_dir, &
+!$omp                                               n_rmp_harm, N_rmp_har_block_size, &
+!$omp                                               Mach1BC, Mach1BC_v, Mach1BC_T, Mach1BC_u,dMach1BC, dMach1BC_v, dMach1BC_T, dMach1BC_Ti, dMach1BC_Te, dMach1BC_Tb, dMach1BC_ubb, &
+!$omp                                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb, index_tmp, kk, ll)
 do i=1, group_size(ib) !=== do elements
 
   ielm = local_elms(group_start_idx(ib)+i)

@@ -88,7 +88,7 @@ contains
     integer,               intent(in)    :: index_min, index_max
     integer,               intent(in)    :: i_tor_min, i_tor_max 
     real*8,                intent(in)    :: val
-    real*8,                intent(inOUT) :: rhs_loc(*) 
+    real*8                               :: rhs_loc(:) 
     integer                              :: n_tor_local 
     logical                              :: is_local
 
