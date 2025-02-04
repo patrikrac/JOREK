@@ -348,7 +348,7 @@ module mod_elt_matrix_fft_gpu
 #endif
 
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(3) defaultmap(none)
+  !$omp target teams distribute parallel do simd collapse(3) 
 #endif
   do ife = 1,n_batch_elms
     do i = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -362,7 +362,7 @@ module mod_elt_matrix_fft_gpu
 #endif
 
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(3) defaultmap(none) 
+  !$omp target teams distribute parallel do simd collapse(3)
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane
@@ -384,7 +384,7 @@ module mod_elt_matrix_fft_gpu
 #endif
 
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(5) defaultmap(none) 
+  !$omp target teams distribute parallel do simd collapse(5)
 #endif
   do ife = 1,n_batch_elms
     do ms=1, n_gauss
@@ -525,7 +525,7 @@ module mod_elt_matrix_fft_gpu
   ! h_e = dmin1(len1, len2)
 
 #ifdef USE_GPU
-  !$omp target teams distribute defaultmap(none) 
+  !$omp target teams distribute
 #endif
   do ife = 1, n_batch_elms
 
@@ -582,7 +582,7 @@ module mod_elt_matrix_fft_gpu
 #endif
   
 #ifdef USE_GPU 
-  !$omp target teams distribute parallel do simd collapse(4) defaultmap(default) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+  !$omp target teams distribute parallel do simd collapse(4) private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
   !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
   !$omp                               Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi, &

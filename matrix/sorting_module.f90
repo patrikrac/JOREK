@@ -466,8 +466,9 @@ subroutine set_csr_permutations(a_mat, irn)
     !do i=1,nloc+1
     !  a_mat%irn(i) = a_mat%iptr(i)
     !enddo
-
+#ifdef USE_GPU
     !$omp target update to(iptr, csr_map)
+#endif
     
     a_mat%csr_mapped = .true.
 
