@@ -924,7 +924,7 @@ mpi_required = 0
   !$omp end target data
 # endif
 
-    write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
+    write(fname,'(A5,I2.2,A3)') "matA_",my_id,"-",index_now,".h5"
 
 # ifdef USE_GPU
   call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
