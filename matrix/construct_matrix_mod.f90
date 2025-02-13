@@ -558,19 +558,19 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
         i_father = element_list%element(ielm)%father
 
         if (i_father .ne. 0) then
-        element_father = element_list%element(i_father)
-        do iv = 1, n_vertex_max
-          inode_father=element_father%vertex(iv)
-          nodes_father(iv) = node_list%node(inode_father)
-        enddo
-      endif
+          element_father = element_list%element(i_father)
+          do iv = 1, n_vertex_max
+            inode_father=element_father%vertex(iv)
+            nodes_father(iv) = node_list%node(inode_father)
+          enddo
+        endif
 
       else
         
         do iv = 1, n_vertex_max
-        inode   = element%vertex(iv)
-        nodes(iv) = node_list%node(inode)
-        aux_nodes(iv) = aux_node_list%node(inode)
+          inode   = element%vertex(iv)
+          nodes(iv) = node_list%node(inode)
+          aux_nodes(iv) = aux_node_list%node(inode)
         enddo
 
       endif
