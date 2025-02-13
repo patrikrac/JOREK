@@ -51,7 +51,7 @@ module mod_sparse
     integer(kind=int_all)    :: i
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
-    character(len=10)        :: fname
+    character(len=13)        :: fname
     
     integer :: ib, k
     integer(kind=c_int), dimension(:), pointer   :: idum => Null()
