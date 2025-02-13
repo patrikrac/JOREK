@@ -214,7 +214,7 @@ use matio_module, only: save_mat_h5
   type(type_RHS)              :: rhs_vec, deltas
   type(type_SP_SOLVER)        :: solver
   
-  character(len=10)        :: fname
+  character(len=13)        :: fname
 
 #ifdef SAVEMATRIX
 # ifdef USE_GPU
@@ -924,7 +924,7 @@ mpi_required = 0
   !$omp end target data
 # endif
 
-    write(fname,'(A5,I2.2,A3)') "matA_",my_id,"_",index_now,".h5"
+    write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"
 
 # ifdef USE_GPU
   call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
