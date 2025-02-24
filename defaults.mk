@@ -232,7 +232,7 @@ ifeq (1, $(USE_GPU))
     INCLUDES := $(INCLUDES) $(INC_CUFFT)
   else ifeq (1, $(USE_ROCFFT))
     #LIBS     := $(LIBS) $(LIBROCFFT)
-    #DEFINES  := $(DEFINES) -DUSE_CUFFT
+    #DEFINES  := $(DEFINES) -DUSE_ROCFFT
     #INCLUDES := $(INCLUDES) $(INC_ROCFFT)
   endif
 endif
