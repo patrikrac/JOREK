@@ -105,7 +105,8 @@ use matio_module, only: save_mat_h5
 # endif
 
 # ifdef USE_ROCFFT
-  use rocfft !< RocFFT for better FFT performance on AMD GPUs
+  use hipfort 
+  use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
 # endif
 #endif
 
@@ -647,6 +648,16 @@ mpi_required = 0
   call update_target_phys_module()
 #endif
 
+#ifdef USE_ADVANCED_TIMING
+  open(1011, file="timings.bin", status="unknown", access="stream", action="write", form="formatted")
+# ifdef USE_GPU
+  !TODO: Write running on GPU
+# else
+  !TODO: Write running on CPU
+# endif
+!TODO: Write the title of each column
+#endif
+
   !***********************************************************************
   !*                 end of initilisation/equilibrium                    *
   !***********************************************************************
@@ -710,10 +721,10 @@ mpi_required = 0
     !$omp target enter data map(always, to: a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn, &
     !$omp                                 mhd_sim, local_elms, local_elms_grouped, group_start_idx, group_size, mhd_sim%n_batch, mhd_sim%n_local_elms, mhd_sim%max_batch_size)
 
-    ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement for archivation purposes)
+    ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement archivation for a purposes)
     !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
  
-    ! Print various metrics about the setup (for debugging and user information) 
+    ! Print various metrics about the setup for each process (for debugging and user information) 
     if (my_id >= 0) then
       write(*,*) '**************************************'
       write(*,*) 'MyID: ', my_id, ' MyGPU: ', my_gpu 
@@ -886,6 +897,11 @@ mpi_required = 0
                             mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, a_mat, rhs_vec, harmonic_matrix=.false.)
   
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
+#ifdef USE_ADVANCED_TIMING
+    ! Append data to file
+    write(1011, '(I5,1F12.6)', ADVANCE='NO') index_now, tsecond
+    
+#endif
     if (my_id.eq.0) write(*,FMT_TIMING) my_id, '# Elapsed time in construct global matrix :',tsecond
     
 #ifdef SAVEMATRIX
@@ -1199,11 +1215,21 @@ mpi_required = 0
     if (my_id .eq. 0) then
        write(*,FMT_TIMING)  my_id, '# Elapsed time ITERATION :',tsecond
     end if
+
+#ifdef USE_ADVANCED_TIMING
+    ! Append data to file
+    write(1011, *)
+    
+#endif
     
 
   enddo istep_loop
   enddo jstep_loop
   
+
+#ifdef USE_ADVANCED_TIMING
+  close(1011)
+#endif
   
   !***********************************************************************
   !*                         cleanup  (solvers)                          *

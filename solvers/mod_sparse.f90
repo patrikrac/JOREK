@@ -47,6 +47,12 @@ module mod_sparse
 
     integer                  :: my_id, n_cpu, ierr
     type(clcktype)           :: t_itstart, t0, t1, t2, t3
+
+#ifdef USE_ADVANCED_TIMING
+    real*8                   ::  t_pc_extract, t_pc_factor, t_solve_tot, t_solve_it
+    type(clcktype)           ::  t_pc_extract_0, t_pc_extract_1,  t_pc_factor_0, t_pc_factor_1, t_solve_tot_0, t_solve_tot_1
+#endif
+
     real*8                   :: tsecond
     integer(kind=int_all)    :: i
     logical                  :: verbose = .false.
@@ -159,7 +165,13 @@ module mod_sparse
 #ifdef USE_STRUMPACK
         if ((solver%library.eq.strumpack).and.(solver%spss%analyzed)) call spk_delete_factors(solver%spss%sscp)
 #endif
+#ifdef USE_ADVANCED_TIMING
+        call clck_time_barrier(t_pc_extract_0)
+#endif 
         call update_pc_mat(solver%pc,a_mat,mhd_sim)
+#ifdef USE_ADVANCED_TIMING
+        call clck_time_barrier(t_pc_extract_1); call clck_ldiff(t_pc_extract_0, t_pc_extract_1, t_pc_extract)
+#endif 
       endif
 
       call update_pc_rhs(solver%pc,rhs_vec)
@@ -177,7 +189,13 @@ module mod_sparse
 #endif
       elseif (solver%library.eq.strumpack) then
 #ifdef USE_STRUMPACK
+# ifdef USE_ADVANCED_TIMING
+        call clck_time_barrier(t_pc_factor_0)
+# endif
         call solve_strumpack_all(solver%spss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
+# ifdef USE_ADVANCED_TIMING
+        call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
+# endif
 #endif
       elseif (solver%library.eq.pastix) then
 #if (defined USE_PASTIX) || (defined USE_PASTIX6)
@@ -256,6 +274,10 @@ module mod_sparse
       rhs_val => rhs_vec%val
 # endif
 
+# ifdef USE_ADVANCED_TIMING
+      call clck_time_barrier(t_solve_tot_0)
+# endif
+
 # ifdef USE_GPU
       !$omp target data use_device_addr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map)
 # endif
@@ -264,11 +286,19 @@ module mod_sparse
       !$omp end target data
 # endif
 
+# ifdef USE_ADVANCED_TIMING
+      call clck_time_barrier(t_solve_tot_1); call clck_ldiff(t_solve_tot_0, t_solve_tot_1, t_solve_tot)
+# endif
+
 # ifdef USE_GPU 
       deallocate(rhs_val)
 # endif
 #endif
 
+#ifdef USE_ADVANCED_TIMING
+      t_solve_it = t_solve_tot / solver%iter_gmres
+      write(1011, '(4F12.6)', ADVANCE='NO') t_pc_extract, t_pc_factor, t_solve_tot, t_solve_it
+#endif
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres
 
       solver%step_success = (solver%iter_gmres .lt. solver%iter_max)
