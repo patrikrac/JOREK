@@ -55,7 +55,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 #pragma omp parallel for reduction(+:ddum)
       for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
           int ib = j / block_size;
-	  int k = (csr[ib] - 1 - ib)*block_size + j;
+	        int k = (csr[ib] - 1 - ib)*block_size + j;
           ddum += a[k] * x[jcn[k]-1];
       }
       y_tmp[i] = ddum;
