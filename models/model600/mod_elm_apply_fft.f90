@@ -333,29 +333,29 @@ module mod_elm_apply_fft
                   l = (k-1) + (m-1)
 
                   if ( (l .ge. 0) .and. (l .le. n_plane/2) ) then
-                    ELM(index_k,  index_m  ) = ELM(index_k,  index_m)   - real(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m  ) = ELM(index_k+1,index_m)   + imag(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k,  index_m+1) = ELM(index_k,  index_m+1) + imag(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m+1) = ELM(index_k+1,index_m+1) + real(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m,   1) = ELM(index_k,  index_m,   1)   - real(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m,   1) = ELM(index_k+1,index_m,   1)   + imag(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m+1, 1) = ELM(index_k,  index_m+1, 1) + imag(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m+1, 1) = ELM(index_k+1,index_m+1, 1) + real(out_fft(l+1)) * float(mode(im)**2)
                   elseif ( (l .lt. 0) .and. (abs(l) .le. n_plane/2) ) then
-                    ELM(index_k,  index_m  ) = ELM(index_k,  index_m)   + real(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m  ) = ELM(index_k+1,index_m)   - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k,  index_m+1) = ELM(index_k,  index_m+1) - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m+1) = ELM(index_k+1,index_m+1) - real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m, 1) = ELM(index_k,  index_m, 1)   + real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m, 1) = ELM(index_k+1,index_m, 1)   - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m+1, 1) = ELM(index_k,  index_m+1, 1) - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m+1, 1) = ELM(index_k+1,index_m+1, 1) - real(out_fft(abs(l)+1)) * float(mode(im)**2)
                   endif
   
                   l = (k-1) - (m-1)
   
                   if ( (l .ge. 0) .and. (l .le. n_plane/2) ) then
-                    ELM(index_k,  index_m  ) = ELM(index_k,  index_m)   - real(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m  ) = ELM(index_k+1,index_m)   + imag(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k,  index_m+1) = ELM(index_k,  index_m+1) - imag(out_fft(l+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m+1) = ELM(index_k+1,index_m+1) - real(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m, 1) = ELM(index_k,  index_m, 1)   - real(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m, 1) = ELM(index_k+1,index_m, 1)   + imag(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m+1, 1) = ELM(index_k,  index_m+1,1) - imag(out_fft(l+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m+1, 1) = ELM(index_k+1,index_m+1, 1) - real(out_fft(l+1)) * float(mode(im)**2)
                   elseif ( (l .lt. 0) .and. (abs(l) .le. n_plane/2) ) then
-                    ELM(index_k,  index_m  ) = ELM(index_k,  index_m)   - real(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m  ) = ELM(index_k+1,index_m)   - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k,  index_m+1) = ELM(index_k,  index_m+1) + imag(out_fft(abs(l)+1)) * float(mode(im)**2)
-                    ELM(index_k+1,index_m+1) = ELM(index_k+1,index_m+1) - real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m,1) = ELM(index_k,  index_m, 1)   - real(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m,1) = ELM(index_k+1,index_m, 1)   - imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k,  index_m+1,1) = ELM(index_k,  index_m+1,1) + imag(out_fft(abs(l)+1)) * float(mode(im)**2)
+                    ELM(index_k+1,index_m+1,1) = ELM(index_k+1,index_m+1,1) - real(out_fft(abs(l)+1)) * float(mode(im)**2)
                   endif
           
                 enddo
