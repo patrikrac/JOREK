@@ -183,25 +183,26 @@ module mod_sparse
                                        solver%pc%row_index,solver%pc%rhs%val, solver%pc%mat%block_size)
       endif
 #endif
+
+#ifdef USE_ADVANCED_TIMING
+        call clck_time_barrier(t_pc_factor_0)
+#endif
       if (solver%library.eq.mumps) then
 #ifdef USE_MUMPS
         call solve_mumps_all(solver%mmss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
 #endif
       elseif (solver%library.eq.strumpack) then
 #ifdef USE_STRUMPACK
-# ifdef USE_ADVANCED_TIMING
-        call clck_time_barrier(t_pc_factor_0)
-# endif
         call solve_strumpack_all(solver%spss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-# ifdef USE_ADVANCED_TIMING
-        call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
-# endif
 #endif
       elseif (solver%library.eq.pastix) then
 #if (defined USE_PASTIX) || (defined USE_PASTIX6)
         call solve_pastix_all(solver%ptss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
 #endif
       endif
+#ifdef USE_ADVANCED_TIMING
+      call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
+#endif
 
       call MPI_Barrier(a_mat%comm, ierr)
 
