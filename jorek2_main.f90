@@ -718,11 +718,11 @@ mpi_required = 0
     call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
                           mhd_sim%element_list, use_coloring)
 
-    !$omp target enter data map(always, to: a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn, &
-    !$omp                                 mhd_sim, local_elms, local_elms_grouped, group_start_idx, group_size, mhd_sim%n_batch, mhd_sim%n_local_elms, mhd_sim%max_batch_size)
-
     ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement archivation for a purposes)
     !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+
+    !$omp target enter data map(always, to: a_mat, a_mat%i_tor_min, a_mat%i_tor_max, a_mat%ijA_size, a_mat%ijA_index, a_mat%irn_jcn, &
+    !$omp                                 mhd_sim, local_elms, local_elms_grouped, group_start_idx, group_size, mhd_sim%n_batch, mhd_sim%n_local_elms, mhd_sim%max_batch_size)
  
     ! Print various metrics about the setup for each process (for debugging and user information) 
     if (my_id >= 0) then
