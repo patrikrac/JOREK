@@ -226,12 +226,14 @@ use matio_module, only: save_mat_h5
   INTEGER(KIND=C_INT)     :: err
 # endif
 #endif
+
+  logical :: use_gpu = .false. !TODO: Move this variable somewhere else and 
   
  
   call init_expr()
   allocate(res(exprs_all_int%n_expr+1))
   res = 0.d0   
-  
+
   !***********************************************************************
   !*                  intialisation                                      *
   !***********************************************************************
@@ -260,6 +262,7 @@ mpi_required = 0
   my_id = rank
 
 #ifdef USE_GPU
+  use_gpu = .true.
   ! --- Determine the 'node local' ID of each MPI proc
   call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
                             MPI_INFO_NULL, node_comm,ierr)
@@ -688,6 +691,7 @@ mpi_required = 0
 
     
 #ifdef USE_GPU
+  if (use_gpu) then
     use_coloring = .true. ! Legacy setting that allowed to switch the coloring of elements off for GPU simulations.
    
     call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
@@ -736,6 +740,28 @@ mpi_required = 0
       write(*,*) 'Max start idx: ', maxval(mhd_sim%group_start_idx)
       write(*,*) '**************************************'
     endif
+
+# ifdef USE_CUFFT
+    ! --- Initialize CuFFT
+    cufft_error = cufftGetVersion(cufft_version)
+    write(*,*) '******************************************************'
+    write(*,*) "Running CuFFT version: ", cufft_version
+    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
+    write(*,*) '******************************************************'
+    cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
+    if(cufft_error .ne. CUFFT_SUCCESS) then
+      print *, "Failed to plan CuFFT. Error code: ", cufft_error
+      call exit(1)
+   endif
+   ! Plan the fft for the rhs with a smaller batchsize
+   cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
+   if(cufft_error .ne. CUFFT_SUCCESS) then
+     print *, "Failed to plan CuFFT. Error code: ", cufft_error
+     call exit(1)
+   endif  
+# endif
+
+  endif
 #else
     mhd_sim%n_batch = 1
     mhd_sim%local_elms_grouped => local_elms
@@ -779,30 +805,6 @@ mpi_required = 0
     write(*,*) '  on the resolution of your initial grid. In that case, you can run with reduced'
     write(*,*) '  values after restarting.'
   end if
-
-#ifdef USE_GPU
-# ifdef USE_CUFFT
-  ! --- Initialize CuFFT
-  cufft_error = cufftGetVersion(cufft_version)
-  write(*,*) '******************************************************'
-  write(*,*) "Running CuFFT version: ", cufft_version
-  write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-  write(*,*) '******************************************************'
-  cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
-  if(cufft_error .ne. CUFFT_SUCCESS) then
-    print *, "Failed to plan CuFFT. Error code: ", cufft_error
-    call exit(1)
- endif
- ! Plan the fft for the rhs with a smaller batchsize
- cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
- if(cufft_error .ne. CUFFT_SUCCESS) then
-   print *, "Failed to plan CuFFT. Error code: ", cufft_error
-   call exit(1)
- endif
-
-# endif
-#endif
-
   
   !***********************************************************************
   !***********************************************************************
