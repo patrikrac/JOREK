@@ -610,6 +610,309 @@ module mod_elt_matrix_fft_gpu
               RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
               RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
 
+              !RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
+              !RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
+            enddo 
+          enddo ! ms,mt
+        enddo ! j
+      enddo ! i
+    enddo ! mp
+  enddo ! ife
+#ifdef USE_GPU
+  !$omp end target teams distribute parallel do simd
+#endif
+
+#ifdef USE_GPU
+  !$omp target teams distribute parallel do simd collapse(4) private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+  !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
+  !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
+  !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
+  !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
+  !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
+  !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
+  !$omp                               index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
+  !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
+  !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
+  !$omp                               ij1, ij2, ij3, ij4, ij5, ij6)
+#endif
+  do ife = 1,n_batch_elms
+    do mp = 1, n_plane          
+      do i=1,n_vertex_max
+        do j=1,n_degrees
+ 
+#ifdef USE_GPU
+          ielm = local_elms(batch_start + ife)
+          element = element_list%element(ielm)
+         
+          ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
+          if (refinement .and. .not. harmonic_matrix) then
+      
+            i_father = element_list%element(ielm)%father
+      
+            if (i_father .ne. 0) then
+              element_father = element_list%element(i_father)
+              do iv = 1, n_vertex_max
+                inode_father=element_father%vertex(iv)
+                nodes_father(iv) = node_list%node(inode_father)
+              enddo
+            endif
+    
+          else
+           
+            do iv = 1, n_vertex_max
+            inode   = element%vertex(iv)
+            nodes(iv) = node_list%node(inode)
+            aux_nodes(iv) = aux_node_list%node(inode)
+            enddo
+    
+          endif
+#endif
+    
+          !--------------------------------------------------- sum over the Gaussian integration points
+          do ms=1, n_gauss
+      
+            do mt=1, n_gauss
+      
+              wst = Wgauss(ms)*Wgauss(mt)
+      
+              xjac    = x_s(ms,mt, ife)*y_t(ms,mt,ife)  - x_t(ms,mt,ife)*y_s(ms,mt,ife)
+      
+              xjac_x  = (x_ss(ms,mt,ife)*y_t(ms,mt,ife)**2 - y_ss(ms,mt,ife)*x_t(ms,mt,ife)*y_t(ms,mt,ife) - 2.d0*x_st(ms,mt,ife)*y_s(ms,mt,ife)*y_t(ms,mt,ife)   &
+              + y_st(ms,mt,ife)*(x_s(ms,mt,ife)*y_t(ms,mt,ife) + x_t(ms,mt,ife)*y_s(ms,mt,ife))                                               &
+              + x_tt(ms,mt,ife)*y_s(ms,mt,ife)**2 - y_tt(ms,mt,ife)*x_s(ms,mt,ife)*y_s(ms,mt,ife)) / xjac
+      
+              xjac_y  = (y_tt(ms,mt,ife)*x_s(ms,mt,ife)**2 - x_tt(ms,mt,ife)*y_s(ms,mt,ife)*x_s(ms,mt,ife) - 2.d0*y_st(ms,mt,ife)*x_t(ms,mt,ife)*x_s(ms,mt,ife)   &
+              + x_st(ms,mt,ife)*(y_t(ms,mt,ife)*x_s(ms,mt,ife) + y_s(ms,mt,ife)*x_t(ms,mt,ife))                                               &
+              + y_ss(ms,mt,ife)*x_t(ms,mt,ife)**2 - x_ss(ms,mt,ife)*y_t(ms,mt,ife)*x_t(ms,mt,ife)) / xjac
+      
+              BigR    = x_g(ms,mt, ife)
+              BigR_x  = 1.d0
+      
+              eps_cyl = 1.d0          ! for cylinder geometry : epscyl = eps
+      
+
+              ! === mp = 1,n_plane ===
+              ps0   = eq_g(mp,1,ms,mt, ife)
+              ps0_x = (   y_t(ms,mt, ife) * eq_s(mp,1,ms,mt, ife) - y_s(ms,mt, ife) * eq_t(mp,1,ms,mt,ife) ) / xjac
+              ps0_y = ( - x_t(ms,mt, ife) * eq_s(mp,1,ms,mt, ife) + x_s(ms,mt, ife) * eq_t(mp,1,ms,mt, ife) ) / xjac
+              ps0_p = eq_p(mp,1,ms,mt, ife)
+              ps0_s = eq_s(mp,1,ms,mt, ife)
+              ps0_t = eq_t(mp,1,ms,mt, ife)
+    
+              u0    = eq_g(mp,2,ms,mt, ife)
+              u0_x  = (   y_t(ms,mt, ife) * eq_s(mp,2,ms,mt, ife) - y_s(ms,mt, ife) * eq_t(mp,2,ms,mt, ife) ) / xjac
+              u0_y  = ( - x_t(ms,mt, ife) * eq_s(mp,2,ms,mt, ife) + x_s(ms,mt,ife) * eq_t(mp,2,ms,mt, ife) ) / xjac
+              u0_p  = eq_p(mp,2,ms,mt,ife)
+              u0_s  = eq_s(mp,2,ms,mt,ife)
+              u0_t  = eq_t(mp,2,ms,mt,ife)
+    
+              vv2   = BigR**2 *  ( u0_x * u0_x + u0_y *u0_y  )
+    
+              zj0   = eq_g(mp,3,ms,mt,ife)
+              zj0_x = (   y_t(ms,mt, ife) * eq_s(mp,3,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,3,ms,mt,ife) ) / xjac
+              zj0_y = ( - x_t(ms,mt,ife) * eq_s(mp,3,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,3,ms,mt,ife) ) / xjac
+              zj0_p = eq_p(mp,3,ms,mt,ife)
+              zj0_s = eq_s(mp,3,ms,mt,ife)
+              zj0_t = eq_t(mp,3,ms,mt,ife)
+    
+              w0    = eq_g(mp,4,ms,mt,ife)
+              w0_x  = (   y_t(ms,mt,ife) * eq_s(mp,4,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,4,ms,mt,ife) ) / xjac
+              w0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,4,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,4,ms,mt,ife) ) / xjac
+              w0_p  = eq_p(mp,4,ms,mt,ife)
+              w0_s  = eq_s(mp,4,ms,mt,ife)
+              w0_t  = eq_t(mp,4,ms,mt,ife)
+              w0_ss = eq_ss(mp,4,ms,mt,ife)
+              w0_tt = eq_tt(mp,4,ms,mt,ife)
+              w0_st = eq_st(mp,4,ms,mt,ife)
+    
+              w0_xx = (w0_ss * y_t(ms,mt,ife)**2 - 2.d0*w0_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + w0_tt * y_s(ms,mt,ife)**2     &
+              + w0_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                              &
+              + w0_t * (y_st(ms,mt,ife)*y_s(ms,mt,ife) - y_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )     / xjac**2              &
+              - xjac_x * (w0_s* y_t(ms,mt,ife) - w0_t * y_s(ms,mt,ife))  / xjac**2
+    
+              w0_yy = (w0_ss * x_t(ms,mt,ife)**2 - 2.d0*w0_st * x_s(ms,mt,ife)*x_t(ms,mt,ife) + w0_tt * x_s(ms,mt,ife)**2     &
+              + w0_s * (x_st(ms,mt,ife)*x_t(ms,mt,ife) - x_tt(ms,mt,ife)*x_s(ms,mt,ife) )                              &
+              + w0_t * (x_st(ms,mt,ife)*x_s(ms,mt,ife) - x_ss(ms,mt,ife)*x_t(ms,mt,ife) ) )     / xjac**2              &
+              - xjac_y * (- w0_s * x_t(ms,mt,ife) + w0_t * x_s(ms,mt,ife) )  / xjac**2
+    
+              w0_xy = (- w0_ss * y_t(ms,mt,ife)*x_t(ms,mt,ife) - w0_tt * x_s(ms,mt,ife)*y_s(ms,mt,ife)                        &
+              + w0_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt,ife)*x_s(ms,mt,ife)  )                           &
+              - w0_s  * (x_st(ms,mt,ife)*y_t(ms,mt,ife) - x_tt(ms,mt,ife)*y_s(ms,mt,ife) )                           &
+              - w0_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )  / xjac**2              &
+              - xjac_x * (- w0_s * x_t(ms,mt,ife) + w0_t * x_s(ms,mt,ife) )   / xjac**2
+    
+              r0    = abs(eq_g(mp,5,ms,mt,ife))
+              r0_x  = (   y_t(ms,mt,ife) * eq_s(mp,5,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,5,ms,mt,ife) ) / xjac
+              r0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,5,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,5,ms,mt,ife) ) / xjac
+              r0_p  = eq_p(mp,5,ms,mt,ife)
+              r0_s  = eq_s(mp,5,ms,mt,ife)
+              r0_t  = eq_t(mp,5,ms,mt,ife)
+    
+              r0_hat   = BigR**2 * r0
+              r0_x_hat = 2.d0 * BigR * BigR_x  * r0 + BigR**2 * r0_x
+              r0_y_hat = BigR**2 * r0_y
+    
+              T0    = abs(eq_g(mp,6,ms,mt,ife))
+              T0_x  = (   y_t(ms,mt,ife) * eq_s(mp,6,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,6,ms,mt,ife) ) / xjac
+              T0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,6,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,6,ms,mt,ife) ) / xjac
+              T0_p  = eq_p(mp,6,ms,mt,ife)
+              T0_s  = eq_s(mp,6,ms,mt,ife)
+              T0_t  = eq_t(mp,6,ms,mt,ife)
+    
+              P0    = r0 * T0
+              P0_x  = r0_x * T0 + r0 * T0_x
+              P0_y  = r0_y * T0 + r0 * T0_y
+              P0_s  = r0_s * T0 + r0 * T0_s
+              P0_t  = r0_t * T0 + r0 * T0_t
+    
+              delta_u_x = (   y_t(ms,mt,ife) * delta_s(mp,2,ms,mt,ife) - y_s(ms,mt,ife) * delta_t(mp,2,ms,mt,ife) ) / xjac
+              delta_u_y = ( - x_t(ms,mt,ife) * delta_s(mp,2,ms,mt,ife) + x_s(ms,mt,ife) * delta_t(mp,2,ms,m,ife) ) / xjac
+    
+              ! --- Temperature dependent resistivity
+              if ( eta_T_dependent .and. corr_neg_temp(T0) <= T_max_eta) then
+                eta_T     = eta   * (corr_neg_temp(T0)/T_0)**(-1.5d0)
+                deta_dT   = - eta   * (1.5d0)  * corr_neg_temp(T0)**(-2.5d0) * T_0**(1.5d0)
+                d2eta_d2T =   eta   * (3.75d0) * corr_neg_temp(T0)**(-3.5d0) * T_0**(1.5d0)
+              else if ( eta_T_dependent .and. corr_neg_temp(T0) > T_max_eta) then
+                eta_T     = eta   * (T_max_eta/T_0)**(-1.5d0)
+                deta_dT   = 0.d0
+                d2eta_d2T = 0.d0     
+              else
+                eta_T     = eta
+                deta_dT   = 0.d0
+                d2eta_d2T = 0.d0
+              end if
+    
+              ! --- Eta for ohmic heating
+              if ( eta_T_dependent .and. corr_neg_temp(T0) <= T_max_eta_ohm) then
+                eta_T_ohm     = eta_ohmic   * (corr_neg_temp(T0)/T_0)**(-1.5d0)
+                deta_dT_ohm   = - eta_ohmic   * (1.5d0)  * corr_neg_temp(T0)**(-2.5d0) * T_0**(1.5d0)
+              else if ( eta_T_dependent .and. corr_neg_temp(T0) > T_max_eta_ohm) then
+                eta_T_ohm     = eta_ohmic   * (T_max_eta_ohm/T_0)**(-1.5d0)
+                deta_dT_ohm   = 0.    
+              else
+                eta_T_ohm     = eta_ohmic
+                deta_dT_ohm   = 0.d0
+              end if
+    
+              ! --- Temperature dependent viscosity
+              if ( visco_T_dependent ) then
+                visco_T   = visco * (corr_neg_temp(T0)/T_0)**(-1.5d0)
+                dvisco_dT = - visco * (1.5d0)  * corr_neg_temp(T0)**(-2.5d0) * T_0**(1.5d0)
+              else
+                visco_T   = visco
+                dvisco_dT = 0.d0
+              end if
+    
+              psi_norm = get_psi_n(ps0, y_g(ms,mt, ife))
+    
+              D_prof  = get_dperp (psi_norm)
+              ZK_prof = get_zkperp(psi_norm)
+    
+              ! --- Increase diffusivity if very small density/temperature
+              if (xpoint2) then
+                if (r0 .lt. D_prof_neg_thresh)  then
+                  D_prof  = D_prof_neg
+                endif
+                if (T0 .lt. ZK_prof_neg_thresh) then
+                  ZK_prof = ZK_prof_neg
+                endif
+              endif
+      
+              ! === i=1,n_vertex_max; j=1,n_degrees ===
+      
+              index_ij = n_var*n_degrees*(i-1) + n_var * (j-1) + 1   ! index in the ELM matrix
+
+              v   =  H(i,j,ms,mt) * element%size(i,j)
+              v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac
+              v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac
+
+              v_s = h_s(i,j,ms,mt) * element%size(i,j)
+              v_t = h_t(i,j,ms,mt) * element%size(i,j)
+              v_p = H(i,j,ms,mt)   * element%size(i,j)
+
+              v_ss = h_ss(i,j,ms,mt) * element%size(i,j) 
+              v_tt = h_tt(i,j,ms,mt) * element%size(i,j) 
+              v_st = h_st(i,j,ms,mt) * element%size(i,j)
+
+              v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2  &
+              + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
+              + v_t * (y_st(ms,mt,ife)*y_s(ms,mt,ife) - y_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )  / xjac**2             &	
+              - xjac_x * (v_s * y_t(ms,mt,ife) - v_t * y_s(ms,mt,ife)) / xjac**2
+
+              v_yy = (v_ss * x_t(ms,mt,ife)**2 - 2.d0*v_st * x_s(ms,mt,ife)*x_t(ms,mt,ife) + v_tt * x_s(ms,mt,ife)**2  &
+              + v_s * (x_st(ms,mt,ife)*x_t(ms,mt,ife) - x_tt(ms,mt,ife)*x_s(ms,mt,ife) )                          &
+              + v_t * (x_st(ms,mt,ife)*x_s(ms,mt,ife) - x_ss(ms,mt,ife)*x_t(ms,mt,ife) ) )     / xjac**2          &	
+              - xjac_y * (- v_s * x_t(ms,mt,ife) + v_t * x_s(ms,mt,ife) ) / xjac**2
+
+              v_xy = (- v_ss * y_t(ms,mt,ife)*x_t(ms,mt,ife) - v_tt * x_s(ms,mt,ife)*y_s(ms,mt,ife)                    &
+              + v_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt,ife)*x_s(ms,mt,ife)  )                         &
+              - v_s  * (x_st(ms,mt,ife)*y_t(ms,mt,ife) - x_tt(ms,mt,ife)*y_s(ms,mt,ife) )                         &
+              - v_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) )  )  / xjac**2           &
+              - xjac_x * (- v_s * x_t(ms,mt,ife) + v_t * x_s(ms,mt,ife) )   / xjac**2
+
+              Bgrad_rho_star   = ( v_x  * ps0_y - v_y  * ps0_x ) / BigR                         ! only the part without    d/d(phi)
+              Bgrad_rho_k_star = ( F0 / BigR * v_p )           / BigR                           ! only the part containing d/d(phi)
+              Bgrad_rho        = ( F0 / BigR * r0_p +  r0_x * ps0_y - r0_y * ps0_x ) / BigR
+              Bgrad_T_star     = ( v_x  * ps0_y - v_y  * ps0_x ) / BigR                         ! only the part without    d/d(phi)
+              Bgrad_T_k_star   = ( F0 / BigR * v_p           ) / BigR                         ! only the part containing d/d(phi)
+              Bgrad_T          = ( F0 / BigR * T0_p +  T0_x * ps0_y - T0_y * ps0_x ) / BigR
+
+              BB2 = (F0*F0 + ps0_x * ps0_x + ps0_y * ps0_y )/BigR**2
+
+              rhs_ij_1 =   v * eta_T  * (zj0 - current_source(ms,mt,ife))/ BigR    * xjac * tstep &
+              + v * (ps0_s * u0_t - ps0_t * u0_s)                        * tstep &
+              - v * eps_cyl * F0 / BigR  * u0_p                   * xjac * tstep &          ! F0 due to absence of normalisation
+              + eta_num * (v_x * zj0_x + v_y * zj0_y)             * xjac * tstep &
+              + zeta * v * delta_g(mp,1,ms,mt,ife) / BigR             * xjac 
+
+              rhs_ij_2 = - 0.5d0 * vv2 * (v_x * r0_y_hat - v_y * r0_x_hat)     * xjac * tstep &
+              - r0_hat * BigR**2 * w0 * (v_s * u0_t - v_t * u0_s)        * tstep &
+              + v * (ps0_s * zj0_t - ps0_t * zj0_s )                     * tstep &
+              - visco_T * BigR * (v_x * w0_x + v_y * w0_y)        * xjac * tstep &
+              - v * eps_cyl * F0 / BigR * zj0_p                   * xjac * tstep &         ! F0 due to absence of normalisation
+              + BigR**2 * (v_s * p0_t - v_t * p0_s)                      * tstep &
+              - visco_num * (v_xx + v_x/Bigr + v_yy)*(w0_xx + w0_x/Bigr + w0_yy) * xjac * tstep &
+              - zeta * BigR * r0_hat * (v_x * delta_u_x + v_y * delta_u_y) * xjac  
+
+              rhs_ij_3 = - ( v_x * ps0_x  + v_y * ps0_y + v*zj0) / BigR * xjac
+              rhs_ij_4 = - ( v_x * u0_x   + v_y * u0_y  + v*w0)  * BigR * xjac 
+
+              rhs_ij_5   = v * BigR * particle_source(ms,mt,ife)                                        * xjac * tstep &
+              + v * BigR**2 * ( r0_s * u0_t - r0_t * u0_s)                                      * tstep &
+              + v * 2.d0 * BigR * r0 * u0_y                                              * xjac * tstep &
+              - (D_par-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho                 * xjac * tstep &
+              - D_prof * BigR  * (v_x*r0_x + v_y*r0_y                                  ) * xjac * tstep &
+              + zeta * v * delta_g(mp,5,ms,mt,ife) * BigR                                    * xjac 
+
+              rhs_ij_5_k =  - (D_par-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho            * xjac * tstep &
+              - D_prof * BigR  * (                  v_p*r0_p * eps_cyl**2 /BigR**2 )  * xjac * tstep
+
+              rhs_ij_6 =   v * BigR * heat_source(ms,mt,ife)                               * xjac * tstep &
+              + v * BigR**2 * ( T0_s * u0_t - T0_t * u0_s)                         * tstep &
+              + v * 2.d0* (gamma-1.d0) * BigR * T0 * u0_y                   * xjac * tstep &
+              - (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_star * Bgrad_T      * xjac * tstep &
+              - ZK_prof * BigR * (v_x*T0_x + v_y*T0_y                     ) * xjac * tstep &
+              + zeta * v * delta_g(mp,6,ms,mt, ife) * BigR                       * xjac         &
+              + v * (gamma-1.d0) * eta_T_ohm * (zj0 / BigR)**2.d0    * BigR * xjac * tstep
+
+              rhs_ij_6_k = - (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_T * xjac * tstep &
+              - ZK_prof * BigR * (                + v_p*T0_p /BigR**2 )  * xjac * tstep
+
+              ij1 = index_ij
+              ij2 = index_ij + 1
+              ij3 = index_ij + 2
+              ij4 = index_ij + 3
+              ij5 = index_ij + 4
+              ij6 = index_ij + 5
+              
+              !RHS_p(mp,ij1, ife) = RHS_p(mp,ij1, ife) + rhs_ij_1 * wst
+              !RHS_p(mp,ij2, ife) = RHS_p(mp,ij2, ife) + rhs_ij_2 * wst
+              !RHS_p(mp,ij3, ife) = RHS_p(mp,ij3, ife) + rhs_ij_3 * wst
+              !RHS_p(mp,ij4, ife) = RHS_p(mp,ij4, ife) + rhs_ij_4 * wst
+              !RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
+              !RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
+
               RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
               RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
             enddo 
