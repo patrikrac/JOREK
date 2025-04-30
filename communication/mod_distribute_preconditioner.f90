@@ -46,6 +46,9 @@ contains
     integer(kind=int_all), allocatable :: ircv_buffer(:), jrcv_buffer(:)
     integer(kind=int_all), allocatable :: indx(:)
 
+    real*8, pointer :: dev_val(:)
+    integer(kind=int_all), pointer :: dev_irn(:), dev_jcn(:)
+
     real*8,  allocatable               :: host_val(:)
     integer(kind=int_all), allocatable :: host_irn(:), host_jcn(:)
 
@@ -80,6 +83,11 @@ contains
     if (.not.associated(pc%mat%irn)) allocate(pc%mat%irn(pc%mat%nnz))
     if (.not.associated(pc%mat%jcn)) allocate(pc%mat%jcn(pc%mat%nnz))
 
+! --- Associate Device pointers
+    dev_val => a_mat%val
+    dev_irn => a_mat%irn
+    dev_jcn => a_mat%jcn
+
 ! --- Loop over communication splits
     do isplit = 1, pc%nsplit
 
@@ -90,13 +98,12 @@ contains
       allocate(host_jcn(i1-i0+1))
 
 #ifdef USE_GPU
-      !$omp target data map(from: host_val, host_irn, host_jcn) &
-      !$omp             use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn)
+      !$omp target data map(from: host_val, host_irn, host_jcn) 
       !$omp target teams distribute parallel do
       do i = i0,i1
-        host_val(i-i0+1) = a_mat%val(i)
-        host_irn(i-i0+1) = a_mat%irn(i)
-        host_jcn(i-i0+1) = a_mat%jcn(i)
+        host_val(i-i0+1) = dev_val(i)
+        host_irn(i-i0+1) = dev_irn(i)
+        host_jcn(i-i0+1) = dev_jcn(i)
       enddo
       !$omp end target teams distribute parallel do
       !$omp end target data
@@ -413,16 +420,21 @@ contains
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
 
+
+    integer(kind=int_all), pointer :: dev_irn(:), dev_jcn(:)
+
     allocate(host_irn(i1-i0+1))
     allocate(host_jcn(i1-i0+1))
 
+    dev_irn => a_mat%irn
+    dev_jcn => a_mat%jcn
+
 #ifdef USE_GPU
-      !$omp target data map(from: host_irn, host_jcn) &
-      !$omp             use_device_addr(a_mat%irn, a_mat%jcn)
+      !$omp target data map(from: host_irn, host_jcn)
       !$omp target teams distribute parallel do
       do i = i0,i1
-        host_irn(i-i0+1) = a_mat%irn(i)
-        host_jcn(i-i0+1) = a_mat%jcn(i)
+        host_irn(i-i0+1) = dev_irn(i)
+        host_jcn(i-i0+1) = dev_jcn(i)
       enddo
       !$omp end target teams distribute parallel do
       !$omp end target data

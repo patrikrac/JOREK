@@ -362,6 +362,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   type(c_ptr)                       :: a_irn, a_jcn, a_val, rhs_val, rhs_local_C !-- Temporary solution, memory operations on device should be capsuled
   real*8                            :: r8
 
+  ! Direct pointers to amat
+  integer, dimension(:), pointer :: irn, jcn
+  real*8, dimension(:), pointer :: val
+
+  !Direct pointers to ELM and RHS
+  real*8, dimension(:,:,:), pointer :: ELM
+  real*8, dimension(:,:), pointer :: RHS
+
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
   
@@ -395,6 +403,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- n_plane, n_var have to remain the same until the end of the program.
 #ifdef USE_GPU
   call new_gpu_buffer(n_batch_elms_max)
+  ELM => gpu_struct%ELM
+  RHS => gpu_struct%RHS
 #else
   call new_thread_buffers()
 #endif
@@ -442,20 +452,24 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
 #ifdef USE_GPU
-  if (associated(a_mat%irn)) call tr_deallocatep_device(a_mat%irn, "irn", CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep_device(a_mat%jcn, "jcn", CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep_device(a_mat%val, "val", CAT_DMATRIX)
+  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX, pgpu=.true.)
+  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX, pgpu=.true.)
+  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX, pgpu=.true.)
 
-  call tr_allocatep_device(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.true.)
-  call tr_allocatep_device(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.true.)
-  call tr_allocatep_device(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.true.)
+  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
+  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
+  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
+
+  irn => a_mat%irn
+  jcn => a_mat%jcn
+  val => a_mat%val
 
   a_mat%device_mapped = .true.
 
-  if (associated(rhs_vec%val)) call tr_deallocatep_device(rhs_vec%val,"rhs",CAT_DMATRIX)
-  call tr_allocatep_device(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true.)
+  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX, pgpu=.true.)
+  call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true., pgpu = .true.)
 
-  call tr_allocatep_device(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.true.)
+  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.true., pgpu =.true.)
 #else
   ! --- Memory allocation on CPU 
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
@@ -527,12 +541,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Memory operations on the GPU
 !===============================================================
 #ifdef USE_GPU
-  !$omp target data map(to: element, element_father, nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
-  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out(:n_vertex_max), node_out_batch) &
-  !$omp use_device_addr(a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
-  !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
-  !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
-  !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
+  !$omp target data map(to: xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
+  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out_batch) 
+
+  ! !$omp use_device_addr(a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
+  ! !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
+  ! !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
+  ! !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 #endif
 
 !===============================================================
@@ -665,7 +680,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                 index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
 #ifdef USE_GPU
-                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
+                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + RHS(index_ij, ife) 
 #else
                 !$omp atomic 
                 rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
@@ -703,11 +718,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
                       ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
             
-                      a_mat%irn(ilarge2) = index_large_i	+ j
-                      a_mat%jcn(ilarge2) = index_large_k	+ l
+                      irn(ilarge2) = index_large_i	+ j
+                      jcn(ilarge2) = index_large_k	+ l
                       
 #ifdef USE_GPU
-                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
+                      val(ilarge2) = val(ilarge2) + ELM(index_ij,index_kl, ife)
 #else
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
                         thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
@@ -748,11 +763,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end parallel
 #endif
 
+  write(*,*) "Finished assembly w.o. BC"   
+
   ! --- Memory tracking
 #ifdef USE_GPU
-  call tr_vnorms_device("cm_A_bef_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms_device("cm_A_bef_bc", a_mat%val, a_mat%nnz)
 #else
-  call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms("cm_A_bef_bc", a_mat%val, a_mat%nnz)
 #endif
 
   ! --- Apply boundary conditions.
@@ -768,9 +785,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   ! --- Memory tracking
 #ifdef USE_GPU
-  call tr_vnorms_device("cm_A_aft_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms_device("cm_A_aft_bc", a_mat%val, a_mat%nnz)
 #else
-  call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
+  !call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
 #endif
 
   ! --- Add vacuum response (boundary integral) for free boundary computations
@@ -836,7 +853,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
 #ifdef USE_GPU
-  call tr_deallocatep_device(RHS_local,"RHS_local",CAT_DMATRIX)
+  call tr_deallocatep(RHS_local,"RHS_local",CAT_DMATRIX, pgpu=.true.)
 #else
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
 #endif

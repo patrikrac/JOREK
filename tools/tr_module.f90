@@ -53,7 +53,8 @@ module tr_module
           tr_allocatep2d_d, tr_allocatep2d_i, &
           tr_allocatep2d_ll,                  &
           tr_allocatep3d_d, tr_allocatep3d_i, &
-          tr_allocatep4d_d, tr_allocatep4d_i
+          tr_allocatep4d_d, tr_allocatep4d_i, &
+          tr_allocatep5d_d
   end interface
 
   !*** surdefinition for deallocation ***
@@ -63,7 +64,7 @@ module tr_module
           tr_deallocatep2d_l,                     &
           tr_deallocatep3d_d, tr_deallocatep2d_d, &
           tr_deallocatep3d_i, tr_deallocatep4d_d, &
-          tr_deallocatep4d_i
+          tr_deallocatep4d_i, tr_deallocatep5d_d
   end interface
 
 #ifdef USE_GPU
@@ -556,47 +557,16 @@ contains
   !---------------------------------------- 
   ! memory allocation for a 1D array
   !----------------------------------------
-  subroutine tr_allocatep1d_i(array1d,begin_dim1,end_dim1,var_name,ocategory)
+  subroutine tr_allocatep1d_i(array1d,begin_dim1,end_dim1,var_name,ocategory,pzeroing,pgpu)
     integer, dimension(:)    , pointer    :: array1d
     integer                  , intent(in) :: begin_dim1
     integer                  , intent(in) :: end_dim1
     character*(*), intent(in)             :: var_name
     integer  , optional, intent(in) :: ocategory
-    integer category
-
-    integer   :: err
-    integer   :: i1
-    integer*8 :: size_array 
-
-    if (.not. present(ocategory)) then
-      category = CAT_UNKNOWN
-    else
-      category = ocategory
-    end if
-    allocate(array1d(begin_dim1:end_dim1),stat=err)
-    size_array = (end_dim1-begin_dim1+1) * sizeof(myint)
-    call tr_memwriteadd(size_array,'integer array1D',var_name,category)
-    if (err.eq.0) then
-       do i1 = begin_dim1,end_dim1
-          array1d(i1) = 0
-       end do
-    else
-       print*,'problem in allocating ',var_name
-       print*,'-> required memory (in Bytes) = ',size_array
-       stop
-    end if
-    nb_allocate(category) = nb_allocate(category) + size_array
-    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
-  end subroutine tr_allocatep1d_i
-
-  subroutine tr_allocatep1d_d(array1d,begin_dim1,end_dim1,var_name,ocategory,pzeroing)
-    real(RKIND), dimension(:), pointer    :: array1d
-    integer                  , intent(in) :: begin_dim1
-    integer                  , intent(in) :: end_dim1
-    character*(*), intent(in)             :: var_name
     logical        , optional, intent(in) :: pzeroing
-    integer        , optional, intent(in) :: ocategory
+    logical        , optional, intent(in) :: pgpu
     logical :: zeroing
+    logical :: gpu
     integer :: category
 
     integer   :: err
@@ -613,7 +583,86 @@ contains
     else
       zeroing = pzeroing
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    end if
+
     allocate(array1d(begin_dim1:end_dim1),stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+       !$omp target enter data map(alloc: array1d(begin_dim1:end_dim1))
+    end if
+#endif
+    size_array = (end_dim1-begin_dim1+1) * sizeof(myint)
+    call tr_memwriteadd(size_array,'integer array1D',var_name,category)
+    if (err.eq.0) then
+      if (zeroing) then
+       do i1 = begin_dim1,end_dim1
+          array1d(i1) = 0
+       end do
+#ifdef USE_GPU
+        if (gpu) then
+            !$omp target update to(array1d(begin_dim1:end_dim1))
+        end if
+#endif
+      end if
+    else
+      print*,'problem in allocating ',var_name
+      print*,'-> required memory (in Bytes) = ',size_array
+      stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep1d_i
+
+  subroutine tr_allocatep1d_d(array1d,begin_dim1,end_dim1,var_name,ocategory,pzeroing,pgpu)
+    real(RKIND), dimension(:), pointer    :: array1d
+    integer                  , intent(in) :: begin_dim1
+    integer                  , intent(in) :: end_dim1
+    character*(*), intent(in)             :: var_name
+    logical        , optional, intent(in) :: pzeroing
+    logical        , optional, intent(in) :: pgpu
+    integer        , optional, intent(in) :: ocategory
+    logical :: zeroing
+    logical :: gpu
+    integer :: category
+
+    integer   :: err
+    integer   :: i1
+    integer*8 :: size_array 
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    end if
+
+    allocate(array1d(begin_dim1:end_dim1),stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+       !$omp target enter data map(alloc: array1d(begin_dim1:end_dim1))
+    end if
+#endif
     size_array = (end_dim1-begin_dim1+1) * sizeof(myreal)
     call tr_memwriteadd(size_array,'double array1D',var_name,category)
     if (err.eq.0) then
@@ -621,6 +670,11 @@ contains
           do i1 = begin_dim1,end_dim1
              array1d(i1) = 0._RKIND
           end do
+#ifdef USE_GPU
+          if (gpu) then
+             !$omp target update to(array1d(begin_dim1:end_dim1))
+          end if
+#endif
        end if
     else
        print*,'problem in allocating ',var_name
@@ -818,7 +872,7 @@ contains
   end subroutine tr_allocatep2d_i
 
   subroutine tr_allocatep2d_d(array2d,begin_dim1,end_dim1, &
-       begin_dim2,end_dim2,var_name,ocategory,pzeroing)
+       begin_dim2,end_dim2,var_name,ocategory,pzeroing,pgpu)
     real(RKIND)  , dimension(:,:), pointer    :: array2d
     integer                      , intent(in) :: begin_dim1
     integer                      , intent(in) :: end_dim1  
@@ -827,7 +881,9 @@ contains
     character*(*)    , intent(in)             :: var_name
     integer            , optional, intent(in) :: ocategory
     logical            , optional, intent(in) :: pzeroing
+    logical        , optional, intent(in) :: pgpu
     logical :: zeroing
+    logical :: gpu
     integer :: category
 
     integer   :: err
@@ -844,8 +900,23 @@ contains
     else
       zeroing = pzeroing
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    endif
+
     allocate(array2d(begin_dim1:end_dim1,begin_dim2:end_dim2), &
          stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+       !$omp target enter data map(alloc: array2d(begin_dim1:end_dim1,begin_dim2:end_dim2))
+    end if
+#endif
     size_array = (end_dim1-begin_dim1+1) * &
          (end_dim2-begin_dim2+1) * sizeof(myreal)
     call tr_memwriteadd(size_array,'double array2D',var_name,category)
@@ -856,6 +927,11 @@ contains
                 array2d(i1,i2) = 0._RKIND
              end do
           end do
+#ifdef USE_GPU
+          if (gpu) then
+             !$omp target update to(array2d(begin_dim1:end_dim1,begin_dim2:end_dim2))
+          end if
+#endif
        end if
     else
        print*,'problem in allocating ',var_name
@@ -910,7 +986,7 @@ contains
   ! memory allocation for a 3D array
   !----------------------------------------
   subroutine tr_allocatep3d_d(array3d,begin_dim1,end_dim1, &
-       begin_dim2,end_dim2,begin_dim3,end_dim3,var_name,ocategory,pzeroing)
+       begin_dim2,end_dim2,begin_dim3,end_dim3,var_name,ocategory,pzeroing,pgpu)
     real(RKIND), dimension(:,:,:), pointer    :: array3d
     integer                      , intent(in) :: begin_dim1
     integer                      , intent(in) :: end_dim1
@@ -921,7 +997,9 @@ contains
     character*(*)    , intent(in)             :: var_name
     integer            , optional, intent(in) :: ocategory
     logical            , optional, intent(in) :: pzeroing
+    logical        , optional, intent(in) :: pgpu
     logical :: zeroing
+    logical :: gpu
     integer category
     integer   :: err
     integer   :: i1, i2, i3
@@ -937,9 +1015,23 @@ contains
     else
       zeroing = pzeroing
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    end if
 
     allocate(array3d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
          begin_dim3:end_dim3),stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+       !$omp target enter data map(alloc: array3d(begin_dim1:end_dim1,begin_dim2:end_dim2,begin_dim3:end_dim3))
+    end if
+#endif
     size_array = (end_dim1-begin_dim1+1) * &
          (end_dim2-begin_dim2+1)* &
          (end_dim3-begin_dim3+1)* sizeof(myreal)
@@ -953,6 +1045,11 @@ contains
                 end do
              end do
           end do
+#ifdef USE_GPU
+          if (gpu) then
+             !$omp target update to(array3d(begin_dim1:end_dim1,begin_dim2:end_dim2,begin_dim3:end_dim3))
+          end if
+#endif
        end if
     else
        print*,'problem in allocating ',var_name
@@ -968,7 +1065,7 @@ contains
   !----------------------------------------
   subroutine tr_allocatep4d_d(array4d,begin_dim1,end_dim1, &
        begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4,&
-       var_name,ocategory,pzeroing)
+       var_name,ocategory,pzeroing,pgpu)
     real(RKIND), dimension(:,:,:,:), pointer    :: array4d
     integer                        , intent(in) :: begin_dim1
     integer                        , intent(in) :: end_dim1
@@ -981,7 +1078,9 @@ contains
     character*(*)                  , intent(in) :: var_name
     integer              , optional, intent(in) :: ocategory
     logical              , optional, intent(in) :: pzeroing
+    logical              , optional, intent(in) :: pgpu
     logical   :: zeroing
+    logical   :: gpu
     integer   :: category
     integer   :: err
     integer   :: i1, i2, i3, i4
@@ -997,9 +1096,24 @@ contains
     else
       zeroing = pzeroing
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    end if
 
     allocate(array4d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
          begin_dim3:end_dim3,begin_dim4:end_dim4),stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+      !$omp target enter data map(alloc: array4d(begin_dim1:end_dim1,begin_dim2:end_dim2, &  
+      !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4))
+    end if
+#endif
     size_array = (end_dim1-begin_dim1+1) * &
          (end_dim2-begin_dim2+1)* &
          (end_dim3-begin_dim3+1)*(end_dim4-begin_dim4+1)* sizeof(myreal)
@@ -1015,6 +1129,12 @@ contains
                 end do
              end do
           end do
+#ifdef USE_GPU
+          if (gpu) then
+             !$omp target update to(array4d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+             !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4))
+          end if
+#endif
        end if
     else
        print *,'problem in allocating ',var_name
@@ -1024,6 +1144,95 @@ contains
     nb_allocate(category) = nb_allocate(category) + size_array
     max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
   end subroutine tr_allocatep4d_d
+
+  !---------------------------------------- 
+  ! memory allocation for a 5D array
+  !----------------------------------------
+  subroutine tr_allocatep5d_d(array5d,begin_dim1,end_dim1, &
+    begin_dim2,end_dim2,begin_dim3,end_dim3,begin_dim4,end_dim4,&
+    begin_dim5,end_dim5, var_name,ocategory,pzeroing,pgpu)
+    real(RKIND), dimension(:,:,:,:,:), pointer    :: array5d
+    integer                        , intent(in) :: begin_dim1
+    integer                        , intent(in) :: end_dim1
+    integer                        , intent(in) :: begin_dim2
+    integer                        , intent(in) :: end_dim2
+    integer                        , intent(in) :: begin_dim3
+    integer                        , intent(in) :: end_dim3
+    integer                        , intent(in) :: begin_dim4
+    integer                        , intent(in) :: end_dim4
+    integer                        , intent(in) :: begin_dim5
+    integer                        , intent(in) :: end_dim5
+    character*(*)                  , intent(in) :: var_name
+    integer              , optional, intent(in) :: ocategory
+    logical              , optional, intent(in) :: pzeroing
+    logical              , optional, intent(in) :: pgpu
+    logical   :: zeroing
+    logical   :: gpu
+    integer   :: category
+    integer   :: err
+    integer   :: i1, i2, i3, i4, i5
+    integer*8 :: size_array 
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pzeroing)) then
+      zeroing = .true.
+    else
+      zeroing = pzeroing
+    end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+#ifdef USE_GPU
+      gpu = pgpu
+#else
+      gpu = .false.
+#endif
+    end if
+
+    allocate(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+          begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5),stat=err)
+#ifdef USE_GPU
+    if (gpu) then
+      !$omp target enter data map(alloc: array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &  
+      !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5))
+    end if
+#endif
+    size_array = (end_dim1-begin_dim1+1) * &
+          (end_dim2-begin_dim2+1)* &
+          (end_dim3-begin_dim3+1)*(end_dim4-begin_dim4+1)*(end_dim5-begin_dim5+1)* sizeof(myreal)
+    call tr_memwriteadd(size_array,'double array5D',var_name,category)
+    if (err.eq.0) then
+        if (zeroing) then
+          do i5 = begin_dim5,end_dim5
+            do i4 = begin_dim4,end_dim4
+                do i3 = begin_dim3,end_dim3
+                  do i2 = begin_dim2,end_dim2
+                      do i1 = begin_dim1,end_dim1
+                        array5d(i1,i2,i3,i4,i5) = 0._RKIND
+                      end do
+                  end do
+                end do
+            end do
+          end do
+#ifdef USE_GPU
+          if (gpu) then
+              !$omp target update to(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+              !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4, begin_dim5:end_dim5))
+          end if
+#endif
+        end if
+    else
+        print *,'problem in allocating ',var_name
+        print *,'-> required memory (in Bytes) = ',size_array
+        stop
+    end if
+    nb_allocate(category) = nb_allocate(category) + size_array
+    max_allocate = max(max_allocate,SUM(nb_allocate(MIN_CAT:MAX_CAT)))
+  end subroutine tr_allocatep5d_d
 
   subroutine tr_allocatep3d_i(array3d,begin_dim1,end_dim1, &
        begin_dim2,end_dim2,begin_dim3,end_dim3,var_name,ocategory)
@@ -1856,10 +2065,12 @@ contains
   !---------------------------------------- 
   ! memory deallocation of array 1D
   !----------------------------------------
-  subroutine tr_deallocatep1d_i(array1d,var_name,ocategory)
+  subroutine tr_deallocatep1d_i(array1d,var_name,ocategory, pgpu)
     integer, dimension(:), pointer     :: array1d
     character*(*)        , intent(in)  :: var_name
     integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
     integer category
 
     if (.not. present(ocategory)) then
@@ -1867,18 +2078,31 @@ contains
     else
       category = ocategory
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
+
     if (associated(array1d)) then
-       nb_allocate(category) = nb_allocate(category) - sizeof(array1d)
-       call tr_memwritedel(var_name,category)
-       deallocate(array1d)
-       array1d => NULL()
+      nb_allocate(category) = nb_allocate(category) - sizeof(array1d)
+      call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+      if (gpu) then
+        !$omp target exit data map(delete:array1d) 
+      end if
+#endif
+      deallocate(array1d)
+      array1d => NULL()
     end if
   end subroutine tr_deallocatep1d_i
 
-  subroutine tr_deallocatep1d_d(array1d,var_name,ocategory)
+  subroutine tr_deallocatep1d_d(array1d,var_name,ocategory,pgpu)
     real(RKIND), dimension(:), pointer :: array1d
     character*(*)        , intent(in)  :: var_name
     integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
     integer category
 
     if (.not. present(ocategory)) then
@@ -1886,10 +2110,20 @@ contains
     else
       category = ocategory
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
 
     if (associated(array1d)) then
        nb_allocate(category) = nb_allocate(category) - sizeof(array1d)
        call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+        if (gpu) then
+          !$omp target exit data map(delete:array1d) 
+        end if
+#endif
        deallocate(array1d)
        array1d => NULL()
     end if
@@ -1937,21 +2171,33 @@ contains
     end if
   end subroutine tr_deallocatep2d_i
 
-  subroutine tr_deallocatep2d_d(array2d,var_name,ocategory)
+  subroutine tr_deallocatep2d_d(array2d,var_name,ocategory,pgpu)
     real(RKIND), dimension(:,:), pointer :: array2d
     character*(*)              , intent(in) :: var_name
     integer  , optional, intent(in) :: ocategory
-    integer category
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
+    integer                         :: category
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
     else
       category = ocategory
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
 
     if (associated(array2d)) then
        nb_allocate(category) = nb_allocate(category) - sizeof(array2d)
        call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+        if (gpu) then
+          !$omp target exit data map(delete:array2d) 
+        end if
+#endif
        deallocate(array2d)
        array2d => null()
     end if
@@ -1980,10 +2226,12 @@ contains
   !---------------------------------------- 
   ! memory deallocation of array 3D
   !----------------------------------------
-  subroutine tr_deallocatep3d_d(array3d,var_name,ocategory)
+  subroutine tr_deallocatep3d_d(array3d,var_name,ocategory,pgpu)
     real(RKIND), dimension(:,:,:) , pointer :: array3d
     character*(*)                 , intent(in) :: var_name
     integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
     integer category
 
     if (.not. present(ocategory)) then
@@ -1991,10 +2239,20 @@ contains
     else
       category = ocategory
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
 
     if (associated(array3d)) then
        nb_allocate(category) = nb_allocate(category) - sizeof(array3d)
        call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+        if (gpu) then
+          !$omp target exit data map(delete:array3d) 
+        end if
+#endif
        deallocate(array3d)
        array3d => null()
     end if
@@ -2023,10 +2281,12 @@ contains
   !---------------------------------------- 
   ! memory deallocation of array 4D
   !----------------------------------------
-  subroutine tr_deallocatep4d_d(array4d,var_name,ocategory)
+  subroutine tr_deallocatep4d_d(array4d,var_name,ocategory,pgpu)
     real(RKIND), dimension(:,:,:,:) , pointer :: array4d
     character*(*)                   , intent(in) :: var_name
     integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
     integer category
 
     if (.not. present(ocategory)) then
@@ -2034,10 +2294,20 @@ contains
     else
       category = ocategory
     end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
 
     if (associated(array4d)) then
        nb_allocate(category) = nb_allocate(category) - sizeof(array4d)
        call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+        if (gpu) then
+          !$omp target exit data map(delete:array4d) 
+        end if
+#endif
        deallocate(array4d)
        array4d => null()
     end if
@@ -2062,6 +2332,41 @@ contains
        array4d => null()
     end if
   end subroutine tr_deallocatep4d_i
+
+    !---------------------------------------- 
+  ! memory deallocation of array 5D
+  !----------------------------------------
+  subroutine tr_deallocatep5d_d(array5d,var_name,ocategory,pgpu)
+    real(RKIND), dimension(:,:,:,:,:) , pointer :: array5d
+    character*(*)                   , intent(in) :: var_name
+    integer  , optional, intent(in) :: ocategory
+    logical  , optional, intent(in) :: pgpu
+    logical                         :: gpu
+    integer category
+
+    if (.not. present(ocategory)) then
+      category = CAT_UNKNOWN
+    else
+      category = ocategory
+    end if
+    if (.not. present(pgpu)) then
+      gpu = .false.
+    else
+      gpu = pgpu
+    end if
+
+    if (associated(array5d)) then
+       nb_allocate(category) = nb_allocate(category) - sizeof(array5d)
+       call tr_memwritedel(var_name,category)
+#ifdef USE_GPU
+        if (gpu) then
+          !$omp target exit data map(delete:array5d) 
+        end if
+#endif
+       deallocate(array5d)
+       array5d => null()
+    end if
+  end subroutine tr_deallocatep5d_d
 
 
   !---------------------------------------- 

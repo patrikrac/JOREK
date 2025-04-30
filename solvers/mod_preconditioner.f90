@@ -254,13 +254,17 @@ module mod_preconditioner
 
     integer(kind=int_all) :: i, i1
 
+    real*8, pointer :: val(:)
+
     i1 = pc%rhs%n
+
+    val => rhs_vec%val
 #ifdef USE_GPU
-    !$omp target data map(to: i1, pc, pc%row_index) map(from: pc%rhs%val) use_device_addr(rhs_vec%val)
+    !$omp target data map(to: i1, pc, pc%row_index) map(from: pc%rhs%val)
     !$omp target teams distribute parallel do 
 #endif
     do i=1, i1
-      pc%rhs%val(i) = rhs_vec%val(pc%row_index(i))
+      pc%rhs%val(i) = val(pc%row_index(i))
     enddo
 #ifdef USE_GPU
     !$omp end target teams distribute parallel do
