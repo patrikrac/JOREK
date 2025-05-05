@@ -608,6 +608,7 @@ contains
        end do
 #ifdef USE_GPU
         if (gpu) then
+          write(*,*)'tr_allocatep1d_i: ', var_name
             !$omp target update to(array1d(begin_dim1:end_dim1))
         end if
 #endif
@@ -2071,8 +2072,10 @@ contains
     integer  , optional, intent(in) :: ocategory
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
-    integer category
+    integer                         :: category
+    integer                         :: size_array
 
+    write(*,*) 'entering deallocate ', var_name
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
     else
@@ -2089,7 +2092,9 @@ contains
       call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
       if (gpu) then
-        !$omp target exit data map(delete:array1d) 
+        write(*,*) 'gpu deallocate ', var_name
+        size_array = size(array1d)
+        !$omp target exit data map(release:array1d(:size_array)) 
       end if
 #endif
       deallocate(array1d)
@@ -2103,7 +2108,8 @@ contains
     integer  , optional, intent(in) :: ocategory
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
-    integer category
+    integer                         :: category
+    integer                         :: size_array
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
@@ -2121,7 +2127,8 @@ contains
        call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target exit data map(delete:array1d) 
+          size_array = size(array1d)
+          !$omp target exit data map(release:array1d(:size_array)) 
         end if
 #endif
        deallocate(array1d)
@@ -2178,6 +2185,8 @@ contains
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
     integer                         :: category
+    integer                         :: size_array_1
+    integer                         :: size_array_2
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
@@ -2195,7 +2204,9 @@ contains
        call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target exit data map(delete:array2d) 
+          size_array_1 = size(array2d,1)
+          size_array_2 = size(array2d,2)
+          !$omp target exit data map(release:array2d(:size_array_1,:size_array_2))
         end if
 #endif
        deallocate(array2d)
@@ -2232,7 +2243,10 @@ contains
     integer  , optional, intent(in) :: ocategory
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
-    integer category
+    integer                         :: category
+    integer                         :: size_array_1
+    integer                         :: size_array_2
+    integer                         :: size_array_3
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
@@ -2250,7 +2264,10 @@ contains
        call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target exit data map(delete:array3d) 
+          size_array_1 = size(array3d,1)
+          size_array_2 = size(array3d,2)
+          size_array_3 = size(array3d,3)
+          !$omp target exit data map(release:array3d(:size_array_1,:size_array_2,:size_array_3))
         end if
 #endif
        deallocate(array3d)
@@ -2287,7 +2304,11 @@ contains
     integer  , optional, intent(in) :: ocategory
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
-    integer category
+    integer                         :: category
+    integer                         :: size_array_1
+    integer                         :: size_array_2
+    integer                         :: size_array_3
+    integer                         :: size_array_4
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
@@ -2305,7 +2326,11 @@ contains
        call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target exit data map(delete:array4d) 
+          size_array_1 = size(array4d,1)
+          size_array_2 = size(array4d,2)
+          size_array_3 = size(array4d,3)
+          size_array_4 = size(array4d,4)
+          !$omp target exit data map(release:array4d(:size_array_1,:size_array_2,:size_array_3,:size_array_4))
         end if
 #endif
        deallocate(array4d)
@@ -2342,7 +2367,12 @@ contains
     integer  , optional, intent(in) :: ocategory
     logical  , optional, intent(in) :: pgpu
     logical                         :: gpu
-    integer category
+    integer                         :: category
+    integer                         :: size_array_1
+    integer                         :: size_array_2
+    integer                         :: size_array_3
+    integer                         :: size_array_4
+    integer                         :: size_array_5
 
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
@@ -2360,7 +2390,12 @@ contains
        call tr_memwritedel(var_name,category)
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target exit data map(delete:array5d) 
+          size_array_1 = size(array5d,1)
+          size_array_2 = size(array5d,2)
+          size_array_3 = size(array5d,3)
+          size_array_4 = size(array5d,4)
+          size_array_5 = size(array5d,5)
+          !$omp target exit data map(release:array5d(:size_array_1,:size_array_2,:size_array_3,:size_array_4,:size_array_5))
         end if
 #endif
        deallocate(array5d)
@@ -2396,7 +2431,7 @@ contains
     character*(*)        , intent(in)  :: var_name
     integer  , optional, intent(in) :: ocategory
     integer category
-
+    write(*,*) "Entering wrong deallocate1d_i: ", var_name
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
     else

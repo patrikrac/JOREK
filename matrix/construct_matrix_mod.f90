@@ -584,7 +584,7 @@ write(*,* ) 'Constructing the matrix...'
 ! On the CPU we have n_btach = 1
 !===============================================================
   do ib = 1, n_batch
-
+    write(*,*) 'Batch ', ib, ' / ', n_batch
     !Only process batch if it contains elements
     if (group_size(ib) == 0) cycle 
   
@@ -791,6 +791,8 @@ write(*,* ) 'Constructing the matrix...'
 #ifndef USE_GPU
   !$omp end parallel
 #endif
+
+write(*,*) "Matrix construction done"
 
 !TODO: Reintroduce memory tracking
   ! --- Memory tracking

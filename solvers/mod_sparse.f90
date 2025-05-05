@@ -98,6 +98,12 @@ module mod_sparse
 
     if (.not.solver%iterative) then
 
+#ifdef USE_GPU
+      ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
+      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+      !$omp target update from(rhs_vec%val(1:rhs_vec%n))
+#endif
+
       if (verbose) tag = 0
 
       if (solver%equilibrium) then
