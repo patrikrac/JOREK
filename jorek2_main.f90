@@ -908,52 +908,59 @@ mpi_required = 0
     
 #ifdef SAVEMATRIX
 # ifdef USE_GPU
-  ! Allocate memory on the host and copy the GPU buffer using omp_target_memcpy
-  allocate(h_a_irn(a_mat%nnz))
-  allocate(h_a_jcn(a_mat%nnz))
-  allocate(h_a_val(a_mat%nnz))
-  allocate(h_r_val(a_mat%ng))
+  ! ! Allocate memory on the host and copy the GPU buffer using omp_target_memcpy
+  ! allocate(h_a_irn(a_mat%nnz))
+  ! allocate(h_a_jcn(a_mat%nnz))
+  ! allocate(h_a_val(a_mat%nnz))
+  ! allocate(h_r_val(a_mat%ng))
 
-  dst_offset = 0; src_offset = 0
+  ! dst_offset = 0; src_offset = 0
 
-  write(*,*) "Copying A and rhs to CPU and saving them in .h5"
+  ! write(*,*) "Copying A and rhs to CPU and saving them in .h5"
 
-  !$omp target data use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn, rhs_vec%val)
-  ! Transfer the row index field
-  err = omp_target_memcpy(C_LOC(h_a_irn), C_LOC(a_mat%irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  if (err  /= 0) then
-    write(*,*) "Memory transfer to host unsuccesfull. a_mat%irn."
-  endif
-  ! Transfer the column index field
-  err = omp_target_memcpy(C_LOC(h_a_jcn), C_LOC(a_mat%jcn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  if (err /= 0) then
-    write(*,*) "Memory transfer to host unsuccesfull. a_mat%jcn."
-  endif
-  ! Transfer the value field 
-  err = omp_target_memcpy(C_LOC(h_a_val), C_LOC(a_mat%val), a_mat%nnz*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  if (err /= 0) then
-      write(*,*) "Memory transfer to host unsuccesfull. a_mat%val."
-  endif
-  ! Transfer the rhs value field
-  err = omp_target_memcpy(C_LOC(h_r_val), C_LOC(rhs_vec%val), a_mat%ng*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  if (err /= 0) then
-     write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
-  endif
-  !$omp end target data
+  ! !$omp target data use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn, rhs_vec%val)
+  ! ! Transfer the row index field
+  ! err = omp_target_memcpy(C_LOC(h_a_irn), C_LOC(a_mat%irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  ! if (err  /= 0) then
+  !   write(*,*) "Memory transfer to host unsuccesfull. a_mat%irn."
+  ! endif
+  ! ! Transfer the column index field
+  ! err = omp_target_memcpy(C_LOC(h_a_jcn), C_LOC(a_mat%jcn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  ! if (err /= 0) then
+  !   write(*,*) "Memory transfer to host unsuccesfull. a_mat%jcn."
+  ! endif
+  ! ! Transfer the value field 
+  ! err = omp_target_memcpy(C_LOC(h_a_val), C_LOC(a_mat%val), a_mat%nnz*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  ! if (err /= 0) then
+  !     write(*,*) "Memory transfer to host unsuccesfull. a_mat%val."
+  ! endif
+  ! ! Transfer the rhs value field
+  ! err = omp_target_memcpy(C_LOC(h_r_val), C_LOC(rhs_vec%val), a_mat%ng*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
+  ! if (err /= 0) then
+  !    write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
+  ! endif
+  ! !$omp end target data
+
+  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val)
 # endif
 
     write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"
 
 # ifdef USE_GPU
-  call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-                      h_a_irn, h_a_jcn, h_a_val, rhs=h_r_val, &
-                      ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
-                      block_size=a_mat%block_size)
+  ! call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+  !                     h_a_irn, h_a_jcn, h_a_val, rhs=h_r_val, &
+  !                     ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
+  !                     block_size=a_mat%block_size)
                     
-  deallocate(h_a_irn)
-  deallocate(h_a_jcn)
-  deallocate(h_a_val)
-  deallocate(h_r_val)
+  ! deallocate(h_a_irn)
+  ! deallocate(h_a_jcn)
+  ! deallocate(h_a_val)
+  ! deallocate(h_r_val)
+
+  call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
+                    a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
+                    ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
+                    block_size=a_mat%block_size)
 # else
   call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
                         a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
@@ -962,10 +969,6 @@ mpi_required = 0
 # endif
 #endif
 
-! call MPI_Barrier(a_mat%comm,ierr)
-! call MPI_FINALIZE(IERR)
-! call exit(0)
-      
     solver%tstep = tstep
     solver%istep = istep
     solver%index_now = index_now

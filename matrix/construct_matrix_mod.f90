@@ -456,20 +456,48 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX, pgpu=.true.)
   if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX, pgpu=.true.)
 
-  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
-  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.true., pgpu=.true.)
+  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pgpu=.true.)
+  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pgpu=.true.)
+  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pgpu=.true.)
+
+  !--- Set the a_mat values to zero
+  ! !$omp target teams loop
+  ! do i = 1, a_mat%nnz
+  !   a_mat%irn(i) = 0
+  !   a_mat%jcn(i) = 0
+  !   a_mat%val(i) = 0.0d0
+  ! enddo
+  ! !$omp end target teams loop
 
   irn => a_mat%irn
   jcn => a_mat%jcn
   val => a_mat%val
+
+  !$omp target teams loop
+  do i = 1, a_mat%nnz
+    irn(i) = 0
+    jcn(i) = 0
+    val(i) = 0.0d0
+  enddo
+  !$omp end target teams loop
 
   a_mat%device_mapped = .true.
 
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX, pgpu=.true.)
   call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true., pgpu = .true.)
 
-  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.true., pgpu =.true.)
+  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pgpu =.true.)
+
+  !--- Set the rhs_vec and rhs_local values to zero
+  !$omp target teams loop
+  do i = 1, a_mat%ng
+    !rhs_vec%val(i) = 0.0d0
+    rhs_local(i)   = 0.0d0
+  enddo
+  !$omp end target teams loop
+
+  write(*,*) "Allocated GPU matrix and rhs vector"
+
 #else
   ! --- Memory allocation on CPU 
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
@@ -550,6 +578,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
 #endif
 
+write(*,* ) 'Constructing the matrix...'
 !===============================================================
 ! Start of the matrix construction routine
 ! On the CPU we have n_btach = 1
@@ -763,8 +792,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end parallel
 #endif
 
-  write(*,*) "Finished assembly w.o. BC"   
-
+!TODO: Reintroduce memory tracking
   ! --- Memory tracking
 #ifdef USE_GPU
   !call tr_vnorms_device("cm_A_bef_bc", a_mat%val, a_mat%nnz)
@@ -839,7 +867,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   counts = a_mat%ng
 #ifdef USE_GPU
-  !$omp target data use_device_addr(rhs_local, rhs_vec%val)
+  !$omp target data use_device_ptr(rhs_local, rhs_vec%val)
 #endif 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
 #ifdef USE_GPU
@@ -847,6 +875,28 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
   rhs_vec%n  = a_mat%ng
+
+  ! !For debugging write L2 norm of local rhs
+  ! !$omp target update from(rhs_local)
+  ! r8 = 0.d0
+  ! ! --- Compute the L2 norm of the RHS
+  ! do i = 1, a_mat%ng
+  !   r8 = r8 + rhs_local(i)**2
+  ! enddo
+  ! r8 = sqrt(r8)
+  ! write(*,'(i3,1x,"RHS L2 norm local: ",es16.8)') my_id, r8
+
+  ! ! For debugging, write the RHS L2 norm for all processes
+  ! !$omp target update from(rhs_vec%val)
+  ! r8 = 0.d0
+  ! do i = 1, a_mat%ng
+  !   r8 = r8 + rhs_vec%val(i)**2
+  ! enddo
+  ! r8 = sqrt(r8)
+  ! write(*,'(i3,1x,"RHS L2 norm: ",es16.8)') my_id, r8
+
+
+
 
 #ifdef USE_GPU
   !$omp end target data
@@ -862,9 +912,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
    
   ! --- Memory tracking
 #ifdef USE_GPU
-  call tr_locvnorms_device("cm_BCRhs",rhs_vec%val,a_mat%ng)
+  !call tr_locvnorms_device("cm_BCRhs",rhs_vec%val,a_mat%ng)
 #else
-  call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
+  !call tr_locvnorms("cm_BCRhs",rhs_vec%val,a_mat%ng)
 #endif
 
   call tr_debug_write("ndof",a_mat%ng)

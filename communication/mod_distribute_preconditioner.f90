@@ -99,13 +99,13 @@ contains
 
 #ifdef USE_GPU
       !$omp target data map(from: host_val, host_irn, host_jcn) 
-      !$omp target teams distribute parallel do
+      !$omp target teams loop
       do i = i0,i1
         host_val(i-i0+1) = dev_val(i)
         host_irn(i-i0+1) = dev_irn(i)
         host_jcn(i-i0+1) = dev_jcn(i)
       enddo
-      !$omp end target teams distribute parallel do
+      !$omp end target teams loop
       !$omp end target data
 #else
       host_val = a_mat%val(i0:i1)
@@ -389,7 +389,11 @@ contains
         pc%row_index(i + ind*pc%mode_set_n) =  pc%mode_set(i) + ind*n_tor
       enddo
     enddo
-    
+
+#ifdef USE_GPU
+    !$omp target enter data map(alloc: pc%rhs%val(1:pc%rhs%n)) map(to: pc%row_index(1:pc%rhs%n))
+#endif
+
     write(*,*) pc%my_id, "PC matrix: ng, nnz", pc%mat%ng, pc%mat%nnz
     pc%structured = .true.
 

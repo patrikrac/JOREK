@@ -255,22 +255,27 @@ module mod_preconditioner
     integer(kind=int_all) :: i, i1
 
     real*8, pointer :: val(:)
+    real*8, pointer :: pc_val(:)
+    integer, pointer :: pc_row_index(:)
 
     i1 = pc%rhs%n
 
     val => rhs_vec%val
+    pc_row_index => pc%row_index
+    pc_val => pc%rhs%val
 #ifdef USE_GPU
-    !$omp target data map(to: i1, pc, pc%row_index) map(from: pc%rhs%val)
-    !$omp target teams distribute parallel do 
+    !$omp target teams loop
 #endif
     do i=1, i1
-      pc%rhs%val(i) = val(pc%row_index(i))
+      pc_val(i) = val(pc_row_index(i))
     enddo
 #ifdef USE_GPU
-    !$omp end target teams distribute parallel do
-    !$omp end target data
+    !$omp end target teams loop
+
+!$omp target update from(pc_val(1:pc%rhs%n))
 #endif
 
+    write(*,*) "Done updating RHS vector, rank: ", pc%my_id
   end subroutine update_pc_rhs
   
   !> Collect the solution vector from the individual mode groups
