@@ -84,7 +84,8 @@ contains
 
       if (group_size(ib) == 0) cycle 
 
-    !$omp target teams distribute parallel do private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
+    !$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+    !$omp                       private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
     do i=1,  group_size(ib)
 
        ielm = local_elms(group_start_idx(ib)+i)

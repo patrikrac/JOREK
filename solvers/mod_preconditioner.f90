@@ -260,20 +260,17 @@ module mod_preconditioner
 
     i1 = pc%rhs%n
 
-    val => rhs_vec%val
-    pc_row_index => pc%row_index
-    pc_val => pc%rhs%val
-#ifdef USE_GPU
-    !$omp target teams loop
-#endif
-    do i=1, i1
-      pc_val(i) = val(pc_row_index(i))
-    enddo
-#ifdef USE_GPU
-    !$omp end target teams loop
+    ! val => rhs_vec%val
+    ! pc_row_index => pc%row_index
+    ! pc_val => pc%rhs%val
 
-!$omp target update from(pc_val(1:pc%rhs%n))
+#ifdef USE_GPU
+    !$omp target update from(rhs_vec%val)
 #endif
+
+    do i=1, i1
+      pc%rhs%val(i) = rhs_vec%val(pc%row_index(i))
+    enddo
 
     write(*,*) "Done updating RHS vector, rank: ", pc%my_id
   end subroutine update_pc_rhs

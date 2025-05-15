@@ -2094,7 +2094,8 @@ contains
       if (gpu) then
         write(*,*) 'gpu deallocate ', var_name
         size_array = size(array1d)
-        !$omp target exit data map(release:array1d(:size_array)) 
+        !$omp target exit data map(delete:array1d(:size_array)) 
+        write(*,*) 'gpu deallocate ', var_name
       end if
 #endif
       deallocate(array1d)
@@ -2128,7 +2129,8 @@ contains
 #ifdef USE_GPU
         if (gpu) then
           size_array = size(array1d)
-          !$omp target exit data map(release:array1d(:size_array)) 
+          !$omp target exit data map(delete:array1d(:size_array)) 
+          write(*,*) 'gpu deallocate ', var_name
         end if
 #endif
        deallocate(array1d)
@@ -2206,7 +2208,8 @@ contains
         if (gpu) then
           size_array_1 = size(array2d,1)
           size_array_2 = size(array2d,2)
-          !$omp target exit data map(release:array2d(:size_array_1,:size_array_2))
+          !$omp target exit data map(delete:array2d(:size_array_1,:size_array_2))
+          write(*,*) 'gpu deallocate ', var_name
         end if
 #endif
        deallocate(array2d)
@@ -2267,7 +2270,8 @@ contains
           size_array_1 = size(array3d,1)
           size_array_2 = size(array3d,2)
           size_array_3 = size(array3d,3)
-          !$omp target exit data map(release:array3d(:size_array_1,:size_array_2,:size_array_3))
+          !$omp target exit data map(delete:array3d(:size_array_1,:size_array_2,:size_array_3))
+          write(*,*) 'gpu deallocate ', var_name
         end if
 #endif
        deallocate(array3d)
@@ -2330,7 +2334,8 @@ contains
           size_array_2 = size(array4d,2)
           size_array_3 = size(array4d,3)
           size_array_4 = size(array4d,4)
-          !$omp target exit data map(release:array4d(:size_array_1,:size_array_2,:size_array_3,:size_array_4))
+          !$omp target exit data map(delete:array4d(:size_array_1,:size_array_2,:size_array_3,:size_array_4))
+          write(*,*) 'gpu deallocate ', var_name
         end if
 #endif
        deallocate(array4d)
@@ -2395,7 +2400,8 @@ contains
           size_array_3 = size(array5d,3)
           size_array_4 = size(array5d,4)
           size_array_5 = size(array5d,5)
-          !$omp target exit data map(release:array5d(:size_array_1,:size_array_2,:size_array_3,:size_array_4,:size_array_5))
+          !$omp target exit data map(delete:array5d(:size_array_1,:size_array_2,:size_array_3,:size_array_4,:size_array_5))
+          write(*,*) 'gpu deallocate ', var_name
         end if
 #endif
        deallocate(array5d)
