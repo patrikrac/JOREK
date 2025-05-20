@@ -117,6 +117,9 @@ module mod_sparse
       ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
       !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
       !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+
+      ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
 #endif
        print *, "After memcpy a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), device_id)
 

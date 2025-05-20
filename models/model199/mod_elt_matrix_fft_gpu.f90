@@ -204,7 +204,8 @@ module mod_elt_matrix_fft_gpu
       !$omp                               y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:), &
       !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-      !$omp                               current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:)) device(device_num)
+      !$omp                               current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:), &
+      !$omp                               local_elms, element_list, node_list, aux_node_list) device(device_num)
       !$omp distribute
 #endif
       do ife = 1, n_batch_elms
@@ -342,7 +343,8 @@ module mod_elt_matrix_fft_gpu
   !$omp                               y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:), &
   !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:), &
-  !$omp                               current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:))
+  !$omp                               current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:),  &
+  !$omp                               local_elms, element_list, node_list, aux_node_list) &
   !$omp                               private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
   !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &

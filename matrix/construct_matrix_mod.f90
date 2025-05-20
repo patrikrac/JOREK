@@ -464,7 +464,6 @@ write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
 
   !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
 !wait for one second
-  call sleep(1)
   print *, "After delete: ", omp_target_is_present(c_loc(a_mat%val), device_num)
 
   ! --- Memory allocation on GPU
