@@ -98,7 +98,7 @@ use matio_module, only: save_mat_h5
   use mod_newton_solver, only: solve_newton
 
 #ifdef USE_GPU
-  use omp_lib, only: omp_set_default_device, omp_get_num_devices, omp_target_memcpy, omp_get_initial_device, omp_get_default_device
+  use omp_lib, only: omp_set_default_device, omp_get_num_devices, omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
 
 # ifdef USE_CUFFT
   use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
@@ -857,7 +857,7 @@ mpi_required = 0
       write(*,'(A17,3i7,2f14.5,A)') ' *   time step : ',jstep,istep,index_now,tstep,tstep_prev,'  *'
       write(*,*) '******************************************************'
     end if
-    
+    print *, "Iteration start a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
     if (freeboundary) call update_response(my_id,tstep, resistive_wall)
 
     ! ---- For now running the jorek2_main should not include aux inputs
@@ -903,6 +903,8 @@ mpi_required = 0
                             mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, a_mat, rhs_vec, harmonic_matrix=.false.)
   
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
+
+    print *, "After construct_matrix a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
 #ifdef USE_ADVANCED_TIMING
     ! Append data to file
     write(1011, '(I5,1F12.6)', ADVANCE='NO') index_now, tsecond
@@ -982,6 +984,8 @@ mpi_required = 0
     else
       call solve_sparse_system(a_mat, rhs_vec, deltas, solver, mhd_sim)
     endif
+
+    print *, "After solve a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
 
     call clck_time(t0)
     if (solver%step_success) then
