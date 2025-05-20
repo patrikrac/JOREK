@@ -370,6 +370,12 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   real*8, dimension(:,:,:), pointer :: ELM
   real*8, dimension(:,:), pointer :: RHS
 
+  !Device number
+  integer :: device_num
+
+  real*8, pointer :: xx
+  type(c_ptr) :: addr
+
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
   
@@ -398,6 +404,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       write(*,*) '****************************************'
     endif
   endif
+
+  device_num = omp_get_default_device()
 
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
   ! --- n_plane, n_var have to remain the same until the end of the program.
@@ -450,20 +458,36 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
 #ifdef USE_GPU
+write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
+
+  print *, "Before delete: ", omp_target_is_present(c_loc(a_mat%val), device_num)
+
+  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+!wait for one second
+  call sleep(1)
+  print *, "After delete: ", omp_target_is_present(c_loc(a_mat%val), device_num)
 
   ! --- Memory allocation on GPU
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
   if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
   if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
 
-  !$omp target exit data map(delete: a_mat%irn, a_mat%jcn, a_mat%val)
+  write(*,*) "Pointer before allocation val = ", transfer(c_loc(a_mat%val), 0_C_INTPTR_T)
+
+  
   call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
   call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
   call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
-  !$omp target enter data map(alloc: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
+  !Print the host pointer 
+  write(*,*) "Pointer after allocation val = ",  transfer(c_loc(a_mat%val), 0_C_INTPTR_T)
 
+  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+
+  print *, "After allocate: ", omp_target_is_present(c_loc(a_mat%val), device_num)
+
+  write(*,*) "Done Allocated GPU matrix, my_id = ", my_id
   !--- Set the a_mat values to zero
-  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
+  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:)) device(device_num)
   do i = 1, a_mat%nnz
     a_mat%irn(i) = 0
     a_mat%jcn(i) = 0
@@ -473,15 +497,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   a_mat%device_mapped = .true.
 
+  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng)) device(device_num)
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
-  !$omp target exit data map(delete: rhs_vec%val)
   call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.true.)
-  !$omp target enter data map(alloc: rhs_vec%val(:))
+  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng)) device(device_num)
 
   call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pgpu =.true.)
 
   !--- Set the rhs_vec and rhs_local values to zero
-  !$omp target teams distribute parallel do map(to: rhs_vec%val, rhs_local)
+  !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:)) device(device_num)
   do i = 1, a_mat%ng
     rhs_vec%val(i) = 0.0d0
     rhs_local(i)   = 0.0d0
@@ -867,11 +891,13 @@ write(*,*) "Matrix construction done"
   write(*,* ) 'Starting communicaiton of the rhs vector...'
 
 #ifdef USE_GPU
-  !$omp target data use_device_ptr(rhs_local, rhs_vec%val)
+  !!$omp target data use_device_ptr(rhs_local, rhs_vec%val)
+  !$omp target update from(rhs_local)
 #endif 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
 #ifdef USE_GPU
-  !$omp end target data
+  !!$omp end target data
+  !$omp target update to(rhs_vec%val)
 #endif
 
   rhs_vec%n  = a_mat%ng

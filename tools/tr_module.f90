@@ -2437,7 +2437,7 @@ contains
     character*(*)        , intent(in)  :: var_name
     integer  , optional, intent(in) :: ocategory
     integer category
-    write(*,*) "Entering wrong deallocate1d_i: ", var_name
+    
     if (.not. present(ocategory)) then
       category = CAT_UNKNOWN
     else

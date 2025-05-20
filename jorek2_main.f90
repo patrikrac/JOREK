@@ -618,7 +618,7 @@ mpi_required = 0
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
 #ifdef USE_GPU
-  !$omp target enter data map(to: element_list, node_list)
+  !$omp target enter data map(to: element_list, node_list) device(my_gpu)
 #endif
 
   ! --- Load deuterium ADAS data if required
@@ -725,11 +725,11 @@ mpi_required = 0
     ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement archivation for a purposes)
     !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
-    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max)
-    !$omp target enter data map(to: a_mat)
-    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:))
-    !$omp target enter data map(to: mhd_sim)
-    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
+    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max) device(my_gpu)
+    !$omp target enter data map(to: a_mat) device(my_gpu)
+    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) device(my_gpu)
+    !$omp target enter data map(to: mhd_sim) device(my_gpu)
+    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:)) device(my_gpu)
 
  
     ! Print various metrics about the setup for each process (for debugging and user information) 
@@ -826,7 +826,7 @@ mpi_required = 0
   if (.not. associated(aux_node_list)) then
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
 #ifdef USE_GPU
-    !$omp target enter data map(always, to: aux_node_list)
+    !$omp target enter data map(always, to: aux_node_list) device(my_gpu)
 #endif
   endif
 
@@ -879,8 +879,8 @@ mpi_required = 0
     endif
   
 #ifdef USE_GPU
-    !$omp target update to(minRad)
-    !$omp target update to(node_list, element_list, aux_node_list)
+    !$omp target update to(minRad) device(my_gpu)
+    !$omp target update to(node_list, element_list, aux_node_list) device(my_gpu)
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
@@ -945,7 +945,7 @@ mpi_required = 0
   ! endif
   ! !$omp end target data
 
-  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val)
+  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) device(my_gpu)
 # endif
 
     write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"
