@@ -205,7 +205,9 @@ module mod_elt_matrix_fft_gpu
       !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
       !$omp                               current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:), &
-      !$omp                               local_elms, element_list, node_list, aux_node_list) device(device_num)
+      !$omp                               local_elms, element_list, node_list, aux_node_list, &
+      !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
+      !$omp                               HZ(:,:), HZ_p(:,:)) device(device_num)
       !$omp distribute
 #endif
       do ife = 1, n_batch_elms
