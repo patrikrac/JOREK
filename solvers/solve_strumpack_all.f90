@@ -9,6 +9,9 @@ subroutine solve_strumpack_all(spss, ad_mat, rhs_vec, solve_only, tag)
   use mod_clock
   use mod_integer_types
   use data_structure, only: type_SP_MATRIX, type_RHS
+#ifdef USE_GPU
+  use omp_lib, only: omp_get_default_device
+#endif
 
   implicit none
 
@@ -26,6 +29,7 @@ subroutine solve_strumpack_all(spss, ad_mat, rhs_vec, solve_only, tag)
   integer                     :: my_id, n_cpu, comm, ierr
   logical                     :: centralize = .true.
   logical                     :: verbose = .false.
+  integer                     :: device_num
 
   external matrix_split_reduce
 
@@ -64,6 +68,10 @@ subroutine solve_strumpack_all(spss, ad_mat, rhs_vec, solve_only, tag)
     if (associated(ac_mat%irn)) call tr_deallocatep(ac_mat%irn,"irn",CAT_DMATRIX)
     if (associated(ac_mat%jcn)) call tr_deallocatep(ac_mat%jcn,"jcn",CAT_DMATRIX)
     if (associated(ac_mat%val)) call tr_deallocatep(ac_mat%val,"val",CAT_DMATRIX)
+#ifdef USE_GPU
+    device_num = omp_get_default_device()
+    !$omp target exit data map(delete: ad_mat%irn(1:ad_mat%nnz), ad_mat%jcn(1:ad_mat%nnz), ad_mat%val(1:ad_mat%nnz)) device(device_num)
+#endif
     if (associated(ad_mat%irn)) call tr_deallocatep(ad_mat%irn,"irn",CAT_DMATRIX)
     if (associated(ad_mat%jcn)) call tr_deallocatep(ad_mat%jcn,"jcn",CAT_DMATRIX)
     if (associated(ad_mat%val)) call tr_deallocatep(ad_mat%val,"val",CAT_DMATRIX)

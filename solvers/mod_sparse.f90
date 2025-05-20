@@ -35,7 +35,7 @@ module mod_sparse
     use sorting_module, only : convert_sorting, set_csr_permutations
     use mpi_mod
 #ifdef USE_GPU
-    use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device
+    use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
 #endif
 
     implicit none
@@ -75,6 +75,7 @@ module mod_sparse
     INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
     INTEGER(KIND=C_INT)    :: err
     real(kind=8) :: DUMMY_REAL (1:1)
+    integer :: device_id
 #endif
 
     integer                  :: cc, cr
@@ -96,13 +97,12 @@ module mod_sparse
                      block_size=a_mat%block_size)
 #endif
 
+#ifdef USE_GPU
+      device_id = omp_get_default_device()
+#endif
+
     if (.not.solver%iterative) then
 
-#ifdef USE_GPU
-      ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
-      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
-      !$omp target update from(rhs_vec%val(1:rhs_vec%n))
-#endif
 
       if (verbose) tag = 0
 
@@ -111,6 +111,14 @@ module mod_sparse
       else
         if (verbose) write(*,*) "Solving MHD system using direct solver"
       endif
+
+#ifdef USE_GPU
+      if (verbose) write(*,*) "WARNING Solving the system directly on leads to large memory transfers."
+      ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
+      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+      !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+#endif
+       print *, "After memcpy a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), device_id)
 
       if (solver%library.eq.mumps) then
 #ifdef USE_MUMPS
