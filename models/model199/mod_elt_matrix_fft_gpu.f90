@@ -386,6 +386,10 @@ module mod_elt_matrix_fft_gpu
   ! !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
   ! !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
   ! !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) device(device_num)
+!$omp target update from(eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t)
+!$omp target update from(delta_g, delta_s, delta_t)
+!$omp target update from(x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt)
+!$omp target update from(current_source, particle_source, heat_source)
 
 !$omp target update from(ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k) 
 #endif
