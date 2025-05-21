@@ -135,6 +135,7 @@ module mod_elt_matrix_fft_gpu
       heat_source     = 0.d0
 
       wgauss_copy = Wgauss
+      local_elms_slice = local_elms(batch_start+1:batch_start+n_batch_elms)
 
       print *, "local_elms present: ", omp_target_is_present(c_loc(local_elms), device_num)
       print *, "element_list present: ", omp_target_is_present(c_loc(element_list), device_num)
@@ -156,7 +157,7 @@ module mod_elt_matrix_fft_gpu
       print *, "H present:", omp_target_is_present(c_loc(H), device_num)
 
 #ifdef USE_GPU
-    !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
+    !$omp target data map(to: wgauss_copy(:n_gauss), local_elms_slice(:n_batch_elms), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
@@ -224,7 +225,7 @@ module mod_elt_matrix_fft_gpu
 
 #ifdef USE_GPU
       !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in) &
-      !$omp                               map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
+      !$omp                               map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
       !$omp                               local_elms(:), &
       !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
@@ -234,7 +235,7 @@ module mod_elt_matrix_fft_gpu
 
 #ifdef USE_GPU
         ! --- Get element
-        ielm = local_elms(batch_start+ife)
+        ielm = local_elms_slice(ife)
         element = element_list%element(ielm)
         
         ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
@@ -357,10 +358,12 @@ module mod_elt_matrix_fft_gpu
 #ifdef USE_GPU
       !$omp end target teams distribute parallel do
 #endif
-
+  
+      write(*,*) "Starting big loop"
     
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(4) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
+  !$omp target teams distribute parallel do collapse(4) map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
+  !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
   !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:), &
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:)) &
@@ -388,7 +391,7 @@ module mod_elt_matrix_fft_gpu
         do j=1,n_degrees
  
 #ifdef USE_GPU
-          ielm = local_elms(batch_start+ife)
+          ielm = local_elms_slice(ife)
           element = element_list%element(ielm)
          
           ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
