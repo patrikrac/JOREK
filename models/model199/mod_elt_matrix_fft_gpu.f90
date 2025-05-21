@@ -110,9 +110,12 @@ module mod_elt_matrix_fft_gpu
 
       ! Querry the device number
       integer :: device_num
+      integer :: i_device_num
 
+      i_device_num = omp_get_initial_device()
       device_num = omp_get_default_device()
 
+      write(*,*) "Initial device number ", i_device_num
       write(*,*) "Using device number ", device_num
 
       if (present(element_opt)) element = element_opt
@@ -135,10 +138,19 @@ module mod_elt_matrix_fft_gpu
 
       print *, "local_elms present: ", omp_target_is_present(c_loc(local_elms), device_num)
       print *, "element_list present: ", omp_target_is_present(c_loc(element_list), device_num)
+      print *, "element_list%element present: ", omp_target_is_present(c_loc(element_list%element), device_num)
       print *, "node_list present: ", omp_target_is_present(c_loc(node_list), device_num)
 
-      !Check if RHS is present on the device
+      !Check if ELM, RHS and ELM_*, RHS_* is present on the device
+      print *, "ELM present: ", omp_target_is_present(c_loc(ELM), device_num)
       print *, "RHS present: ", omp_target_is_present(c_loc(RHS), device_num)
+      print *, "ELM_p present: ", omp_target_is_present(c_loc(ELM_p), device_num)   
+      print *, "ELM_n present: ", omp_target_is_present(c_loc(ELM_n), device_num)
+      print *, "ELM_k present: ", omp_target_is_present(c_loc(ELM_k), device_num)
+      print *, "ELM_kn present: ", omp_target_is_present(c_loc(ELM_kn), device_num)
+      print *, "RHS_p present: ", omp_target_is_present(c_loc(RHS_p), device_num)
+      print *, "RHS_k present: ", omp_target_is_present(c_loc(RHS_k), device_num)
+      
 
 #ifdef USE_GPU
     !$omp target data map(to: current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
