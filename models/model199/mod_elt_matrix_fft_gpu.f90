@@ -141,6 +141,8 @@ module mod_elt_matrix_fft_gpu
       print *, "element_list%element present: ", omp_target_is_present(c_loc(element_list%element), device_num)
       print *, "node_list present: ", omp_target_is_present(c_loc(node_list), device_num)
 
+      print *, "Z_xpoint present: ", omp_target_is_present(c_loc(Z_xpoint), device_num)
+
       !Check if ELM, RHS and ELM_*, RHS_* is present on the device
       print *, "ELM present: ", omp_target_is_present(c_loc(ELM), device_num)
       print *, "RHS present: ", omp_target_is_present(c_loc(RHS), device_num)
@@ -150,7 +152,8 @@ module mod_elt_matrix_fft_gpu
       print *, "ELM_kn present: ", omp_target_is_present(c_loc(ELM_kn), device_num)
       print *, "RHS_p present: ", omp_target_is_present(c_loc(RHS_p), device_num)
       print *, "RHS_k present: ", omp_target_is_present(c_loc(RHS_k), device_num)
-      
+
+      print *, "H present:", omp_target_is_present(c_loc(H), device_num)
 
 #ifdef USE_GPU
     !$omp target data map(to: current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
@@ -197,9 +200,7 @@ module mod_elt_matrix_fft_gpu
 #endif
     
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) map(to: x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-      !$omp                               y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:), &
-      !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
+      !$omp target teams distribute parallel do collapse(5) map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num) 
 #endif
       do ife = 1,n_batch_elms
