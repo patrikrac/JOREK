@@ -682,11 +682,10 @@ write(*,* ) 'Constructing the matrix..., my_id = ', my_id
   ! Second stage ===============================================
   ! Assembly into the global matrix
 #ifdef USE_GPU
-    !$omp target teams map(to: a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
+    !$omp target teams distribute map(to: element_list%element, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
     !$omp private(ife, ielm, element, i_father, element_father, inode_father, nodes_father, inode, nodes, aux_nodes, &
     !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
     !$omp         i, j, k, l, a_i)
-    !$omp distribute
     do ife = 1, group_size(ib)
 
       ielm = local_elms_grouped(group_start_idx(ib)+ife)
@@ -799,7 +798,7 @@ write(*,* ) 'Constructing the matrix..., my_id = ', my_id
 
     end do ! Element Loop for the entire assembly process (CPU) or for the addition to the globale matrix (GPU)
 #ifdef USE_GPU
-    !$omp end target teams
+    !$omp end target teams distribute
 #else
     !$omp end do
 #endif

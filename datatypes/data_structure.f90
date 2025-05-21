@@ -347,6 +347,8 @@ contains
     
     call tr_register_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
 
+    !$omp target enter data map(to: gpu_struct)
+
     call tr_allocatep(gpu_struct%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1, n_batch_elms, "ELM_p",CAT_MATELEM, pzeroing=.true., pgpu=.true.)
     call tr_allocatep(gpu_struct%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_n",CAT_MATELEM, pzeroing=.true., pgpu=.true.)
     call tr_allocatep(gpu_struct%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_k",CAT_MATELEM, pzeroing=.true., pgpu=.true.)
@@ -433,6 +435,7 @@ contains
     call tr_deallocatep(gpu_struct%delta_s,"delta_s",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%delta_t,"delta_t",CAT_MATELEM, pgpu=.true.)
 
+    !$omp target exit data map(delete: gpu_struct)
     call tr_unregister_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
   end subroutine del_gpu_buffer
 #endif
