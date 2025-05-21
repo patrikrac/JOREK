@@ -141,6 +141,9 @@ module mod_elt_matrix_fft_gpu
       print *, "element_list present: ", omp_target_is_present(c_loc(element_list), device_num)
       print *, "element_list%element present: ", omp_target_is_present(c_loc(element_list%element), device_num)
       print *, "node_list present: ", omp_target_is_present(c_loc(node_list), device_num)
+      print *, "node_list%node present: ", omp_target_is_present(c_loc(node_list%node), device_num)
+      print *, "aux_node_list present: ", omp_target_is_present(c_loc(aux_node_list), device_num)
+      print *, "aux_node_list%node present: ", omp_target_is_present(c_loc(aux_node_list%node), device_num)
 
       print *, "Z_xpoint present: ", omp_target_is_present(c_loc(Z_xpoint), device_num)
 
@@ -227,7 +230,6 @@ module mod_elt_matrix_fft_gpu
       !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in) &
       !$omp                               map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-      !$omp                               local_elms(:), &
       !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
       !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:)) device(device_num)
 #endif
@@ -359,14 +361,14 @@ module mod_elt_matrix_fft_gpu
       !$omp end target teams distribute parallel do
 #endif
   
-      write(*,*) "Starting big loop"
+      write(*,*) "Starting Gaussian integration loop"
     
 #ifdef USE_GPU
   !$omp target teams distribute parallel do collapse(4) map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
   !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
   !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:), &
-  !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:)) &
+  !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
   !$omp                               private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
   !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
