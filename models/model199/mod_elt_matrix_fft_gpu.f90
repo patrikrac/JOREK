@@ -400,7 +400,6 @@ module mod_elt_matrix_fft_gpu
     do mp = 1, n_plane          
       do i=1,n_vertex_max
         do j=1,n_degrees
- 
 #ifdef USE_GPU
           ielm = local_elms_slice(ife)
           element = element_list%element(ielm)
@@ -527,7 +526,7 @@ module mod_elt_matrix_fft_gpu
               P0_t  = r0_t * T0 + r0 * T0_t
     
               delta_u_x = (   y_t(ms,mt,ife) * delta_s(mp,2,ms,mt,ife) - y_s(ms,mt,ife) * delta_t(mp,2,ms,mt,ife) ) / xjac
-              delta_u_y = ( - x_t(ms,mt,ife) * delta_s(mp,2,ms,mt,ife) + x_s(ms,mt,ife) * delta_t(mp,2,ms,m,ife) ) / xjac
+              delta_u_y = ( - x_t(ms,mt,ife) * delta_s(mp,2,ms,mt,ife) + x_s(ms,mt,ife) * delta_t(mp,2,ms,mt,ife) ) / xjac
     
               ! --- Temperature dependent resistivity
               if ( eta_T_dependent .and. corr_neg_temp(T0) <= T_max_eta) then

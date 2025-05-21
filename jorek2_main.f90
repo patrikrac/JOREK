@@ -826,7 +826,7 @@ mpi_required = 0
   if (.not. associated(aux_node_list)) then
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
 #ifdef USE_GPU
-    !$omp target enter data map(always, to: aux_node_list) device(my_gpu)
+    !$omp target enter data map(to: aux_node_list) device(my_gpu)
 #endif
   endif
 
@@ -880,7 +880,7 @@ mpi_required = 0
   
 #ifdef USE_GPU
     !$omp target update to(minRad) device(my_gpu)
-    !$omp target update to(node_list, element_list, aux_node_list) device(my_gpu)
+    !$omp target update to(node_list, aux_node_list, element_list) device(my_gpu)
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
