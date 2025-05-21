@@ -618,7 +618,7 @@ mpi_required = 0
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
 #ifdef USE_GPU
-  !$omp target enter data map(to: element_list, node_list) device(my_gpu)
+  !$omp target enter data map(to: element_list, node_list, bnd_node_list, bnd_elm_list) device(my_gpu)
 #endif
 
   ! --- Load deuterium ADAS data if required
