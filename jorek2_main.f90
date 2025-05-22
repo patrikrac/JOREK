@@ -272,13 +272,13 @@ mpi_required = 0
 
   if (my_id .eq. 0) then
     if (node_size .gt. omp_get_num_devices()) then 
-      write(*,*) "Warning: More tasks than GPUs."
-      write(*,*) "Tasks per node: ", node_size
+      write(*,*)  "Warning: More tasks than GPUs."
+      write(*,*)  "Tasks per node: ", node_size
       write(*,*)  "GPUs per node: ", omp_get_num_devices()
       write(*,*)  "Oversubscribing GPUs"
     elseif(node_size .lt. omp_get_num_devices()) then
       write(*,*)  "Warning: More GPUs than tasks."
-      write(*,*) "Tasks per node: ", node_size
+      write(*,*)  "Tasks per node: ", node_size
       write(*,*)  "GPUs per node: ", omp_get_num_devices()
       write(*,*)  "Not all GPUs will be used"
     endif
@@ -654,11 +654,12 @@ mpi_required = 0
 #ifdef USE_ADVANCED_TIMING
   open(1011, file="timings.bin", status="unknown", access="stream", action="write", form="formatted")
 # ifdef USE_GPU
-  !TODO: Write running on GPU
+  write(1011,*) "Running on GPU"
 # else
-  !TODO: Write running on CPU
+  write(1011,*) "Running on CPU"
 # endif
-!TODO: Write the title of each column
+  ! Write the title of each column: Time step, Time for matrix construction, Time for PC extraction, Time for PC solve, total iterative solver time, time per iteration
+  write(1011, '(2X,A,2X,A,2X,A,2X,A,2X,A,2X,A)') "step", "construction", "PC_extraction", "PC_factor", "solve", "iteration" 
 #endif
 
   !***********************************************************************
@@ -857,7 +858,7 @@ mpi_required = 0
       write(*,'(A17,3i7,2f14.5,A)') ' *   time step : ',jstep,istep,index_now,tstep,tstep_prev,'  *'
       write(*,*) '******************************************************'
     end if
-    print *, "Iteration start a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
+
     if (freeboundary) call update_response(my_id,tstep, resistive_wall)
 
     ! ---- For now running the jorek2_main should not include aux inputs
@@ -904,7 +905,6 @@ mpi_required = 0
   
     call clck_time_barrier(t1); call clck_ldiff(t0,t1,tsecond)
 
-    print *, "After construct_matrix a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
 #ifdef USE_ADVANCED_TIMING
     ! Append data to file
     write(1011, '(I5,1F12.6)', ADVANCE='NO') index_now, tsecond
@@ -914,55 +914,14 @@ mpi_required = 0
     
 #ifdef SAVEMATRIX
 # ifdef USE_GPU
-  ! ! Allocate memory on the host and copy the GPU buffer using omp_target_memcpy
-  ! allocate(h_a_irn(a_mat%nnz))
-  ! allocate(h_a_jcn(a_mat%nnz))
-  ! allocate(h_a_val(a_mat%nnz))
-  ! allocate(h_r_val(a_mat%ng))
-
-  ! dst_offset = 0; src_offset = 0
-
-  ! write(*,*) "Copying A and rhs to CPU and saving them in .h5"
-
-  ! !$omp target data use_device_addr(a_mat%val, a_mat%irn, a_mat%jcn, rhs_vec%val)
-  ! ! Transfer the row index field
-  ! err = omp_target_memcpy(C_LOC(h_a_irn), C_LOC(a_mat%irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  ! if (err  /= 0) then
-  !   write(*,*) "Memory transfer to host unsuccesfull. a_mat%irn."
-  ! endif
-  ! ! Transfer the column index field
-  ! err = omp_target_memcpy(C_LOC(h_a_jcn), C_LOC(a_mat%jcn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  ! if (err /= 0) then
-  !   write(*,*) "Memory transfer to host unsuccesfull. a_mat%jcn."
-  ! endif
-  ! ! Transfer the value field 
-  ! err = omp_target_memcpy(C_LOC(h_a_val), C_LOC(a_mat%val), a_mat%nnz*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  ! if (err /= 0) then
-  !     write(*,*) "Memory transfer to host unsuccesfull. a_mat%val."
-  ! endif
-  ! ! Transfer the rhs value field
-  ! err = omp_target_memcpy(C_LOC(h_r_val), C_LOC(rhs_vec%val), a_mat%ng*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-  ! if (err /= 0) then
-  !    write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
-  ! endif
-  ! !$omp end target data
-
+    write(*,*) "Saving matrix to file"
+    write(*,*) "WARNING: Matrix is moved from GPU to CPU before saving"
   !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) device(my_gpu)
 # endif
 
     write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"
 
 # ifdef USE_GPU
-  ! call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
-  !                     h_a_irn, h_a_jcn, h_a_val, rhs=h_r_val, &
-  !                     ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
-  !                     block_size=a_mat%block_size)
-                    
-  ! deallocate(h_a_irn)
-  ! deallocate(h_a_jcn)
-  ! deallocate(h_a_val)
-  ! deallocate(h_r_val)
-
   call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
                     a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
                     ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &
@@ -985,7 +944,6 @@ mpi_required = 0
       call solve_sparse_system(a_mat, rhs_vec, deltas, solver, mhd_sim)
     endif
 
-    print *, "After solve a_mat%val: ", omp_target_is_present(c_loc(a_mat%val), my_gpu)
 
     call clck_time(t0)
     if (solver%step_success) then

@@ -52,8 +52,6 @@ module data_structure
     type (type_node)   :: node(n_nodes_max)       !< an allocatable list of nodes
     
   end type type_node_list
-  ! !$omp declare mapper(type_node_list :: v) &
-  ! !$omp& map(v, v%node(:n_nodes_max))
 
   !===
   ! Datatype used for the element coloring routine
@@ -62,15 +60,6 @@ module data_structure
     integer                            :: n_colors = 0
     integer, dimension(:), pointer :: colors => Null()
   end type type_index_colors
-
-  !===
-  ! Datatype used for the element batches/groups for GPU batching
-  !===
-  ! type type_element_group
-  !   integer                     :: size = 0 !< Number of elements assigned to this element group
-  !   integer, dimension(:), pointer :: group_elms => null() !< Local indices of the elements
-  ! end type type_element_group
-
    
   type type_element                               !< type definition for one elements
     integer :: vertex(n_vertex_max)               !< nodes of the corners

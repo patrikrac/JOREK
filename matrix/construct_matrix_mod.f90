@@ -458,33 +458,20 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
 #ifdef USE_GPU
-write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
-
-  print *, "Before delete: ", omp_target_is_present(c_loc(a_mat%val), device_num)
 
   !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
-!wait for one second
-  print *, "After delete: ", omp_target_is_present(c_loc(a_mat%val), device_num)
 
   ! --- Memory allocation on GPU
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
   if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
   if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
-
-  write(*,*) "Pointer before allocation val = ", transfer(c_loc(a_mat%val), 0_C_INTPTR_T)
-
   
   call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
   call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
-  !Print the host pointer 
-  write(*,*) "Pointer after allocation val = ",  transfer(c_loc(a_mat%val), 0_C_INTPTR_T)
+  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX) 
 
   !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
 
-  print *, "After allocate: ", omp_target_is_present(c_loc(a_mat%val), device_num)
-
-  write(*,*) "Done Allocated GPU matrix, my_id = ", my_id
   !--- Set the a_mat values to zero
   !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:)) device(device_num)
   do i = 1, a_mat%nnz
@@ -494,7 +481,7 @@ write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
   enddo
   !$omp end target teams distribute parallel do
 
-  a_mat%device_mapped = .true.
+  a_mat%device_mapped = .true. !TODO: Do somthing usefull with this flag or remove it 
 
   !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng)) device(device_num)
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
@@ -510,8 +497,6 @@ write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
     rhs_local(i)   = 0.0d0
   enddo
   !$omp end target teams distribute parallel do
-
-  write(*,*) "Allocated GPU matrix and rhs vector, my_id = ", my_id
 
 #else
   ! --- Memory allocation on CPU 
@@ -584,22 +569,14 @@ write(*,*) "Allocating GPU matrix, my_id = ", my_id, "Device_num = ", device_num
 ! Memory operations on the GPU
 !===============================================================
 #ifdef USE_GPU
-  !$omp target data map(to: xpoint2, xcase2, R_axis, Z_axis, psi_axis, & 
-  !$omp                 psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out_batch) 
-
-  ! !$omp use_device_addr(a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, rhs_vec%val, gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st, &
-  ! !$omp                 gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, gpu_struct%RHS, gpu_struct%RHS_p, &
-  ! !$omp                 gpu_struct%RHS_k, gpu_struct%ELM, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, &
-  ! !$omp                 gpu_struct%ELM_pnn, gpu_struct%synch_buff)
+  !$omp target data map(to: xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out_batch) 
 #endif
 
-write(*,* ) 'Constructing the matrix..., my_id = ', my_id
 !===============================================================
 ! Start of the matrix construction routine
 ! On the CPU we have n_btach = 1
 !===============================================================
   do ib = 1, n_batch
-    write(*,*) 'Batch ', ib, ' / ', n_batch, ' my_id = ', my_id
     !Only process batch if it contains elements
     if (group_size(ib) == 0) cycle 
   
@@ -638,13 +615,11 @@ write(*,* ) 'Constructing the matrix..., my_id = ', my_id
   ! First stage ========================================================
   ! Compute the element matrices
 #ifdef USE_GPU
-      write(*,*) 'GPU element matrix build, my_id = ', my_id
     call element_matrix_fft_kern(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
       gpu_struct%ELM, gpu_struct%RHS, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, gpu_struct%RHS_p, gpu_struct%RHS_k, &
       gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st,   &
       gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, a_mat%i_tor_min, a_mat%i_tor_max, &
       harmonic_matrix, gpu_struct%ELM_pnn)
-      write(*,*) 'GPU element matrix build done, my_id = ', my_id
 #else
     call elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis,        &
       psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes, harmonic_matrix)
@@ -809,8 +784,6 @@ write(*,* ) 'Constructing the matrix..., my_id = ', my_id
   !$omp end parallel
 #endif
 
-write(*,*) "Matrix construction done"
-
 !TODO: Reintroduce memory tracking
   ! --- Memory tracking
 #ifdef USE_GPU
@@ -886,10 +859,9 @@ write(*,*) "Matrix construction done"
 
   counts = a_mat%ng
 
-  write(*,* ) 'Starting communicaiton of the rhs vector...'
 
 #ifdef USE_GPU
-  !!$omp target data use_device_ptr(rhs_local, rhs_vec%val)
+  !!$omp target data use_device_addr(rhs_local, rhs_vec%val)
   !$omp target update from(rhs_local)
 #endif 
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
@@ -900,8 +872,7 @@ write(*,*) "Matrix construction done"
 
   rhs_vec%n  = a_mat%ng
 
-  write(*,* ) 'Finished communicaiton of the rhs vector...'
-
+#ifdef GPU_DEBUG
   !For debugging write L2 norm of local rhs
   !$omp target update from(rhs_local)
   r8 = 0.d0
@@ -920,9 +891,7 @@ write(*,*) "Matrix construction done"
   enddo
   r8 = sqrt(r8)
   write(*,'(i3,1x,"RHS L2 norm: ",es16.8)') my_id, r8
-
-
-
+#endif
 
 #ifdef USE_GPU
   !$omp end target data

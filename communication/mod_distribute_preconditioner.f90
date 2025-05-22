@@ -92,27 +92,9 @@ contains
     do isplit = 1, pc%nsplit
 
       i0 = pc%istart(isplit); i1 = pc%ifinish(isplit)
-      !TODO: Unessecary extra allocation on the CPU (Working with pointers and omp_memcpy should fix this)
-      ! allocate(host_val(i1-i0+1))
-      ! allocate(host_irn(i1-i0+1))
-      ! allocate(host_jcn(i1-i0+1))
 
 #ifdef USE_GPU
-      ! !$omp target data map(from: host_val, host_irn, host_jcn) 
-      ! !$omp target teams distribute parallel do
-      ! do i = i0,i1
-      !   host_val(i-i0+1) = dev_val(i)
-      !   host_irn(i-i0+1) = dev_irn(i)
-      !   host_jcn(i-i0+1) = dev_jcn(i)
-      ! enddo
-      ! !$omp end target teams distribute parallel do
-      ! !$omp end target data
-
       !$omp target update from(a_mat%val(i0:i1), a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
-#else
-      ! host_val = a_mat%val(i0:i1)
-      ! host_irn = a_mat%irn(i0:i1)
-      ! host_jcn = a_mat%jcn(i0:i1)
 #endif
 
       ibufsize = sum(pc%send_counts(isplit,1:n_cpu))
@@ -176,9 +158,9 @@ contains
                     ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
                   endif
                   indx(ji) = indx(ji) + 1
-                  Asnd_buffer(indx(ji)) = host_val(i-i0+1)
-                  isnd_buffer(indx(ji)) = host_irn(i-i0+1)
-                  jsnd_buffer(indx(ji)) = host_jcn(i-i0+1)
+                  Asnd_buffer(indx(ji)) = a_mat%val(i)
+                  isnd_buffer(indx(ji)) = a_mat%irn(i)
+                  jsnd_buffer(indx(ji)) = a_mat%jcn(i)
                 endif
               enddo
             enddo
@@ -187,9 +169,6 @@ contains
 
       endif
 
-      deallocate(host_val)
-      deallocate(host_irn)
-      deallocate(host_jcn)
 
       allocate(Arcv_buffer(sum(pc%recv_counts(isplit,1:n_cpu))))
       call mpi_alltoallv(Asnd_buffer, pc%send_counts(isplit,1:n_cpu), pc%send_disp(isplit,1:n_cpu), MPI_DOUBLE_PRECISION, &
@@ -392,10 +371,6 @@ contains
       enddo
     enddo
 
-#ifdef USE_GPU
-    !$omp target enter data map(alloc: pc%rhs%val(1:pc%rhs%n)) map(to: pc%row_index(1:pc%rhs%n))
-#endif
-
     write(*,*) pc%my_id, "PC matrix: ng, nnz", pc%mat%ng, pc%mat%nnz
     pc%structured = .true.
 
@@ -512,8 +487,6 @@ contains
 
     endif
 
-    deallocate(host_irn)
-    deallocate(host_jcn)
 
     allocate(sendrecv(pc%n_cpu*pc%n_cpu))
     sendrecv(1:pc%n_cpu*pc%n_cpu) = 0

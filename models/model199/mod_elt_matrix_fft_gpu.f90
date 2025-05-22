@@ -112,11 +112,15 @@ module mod_elt_matrix_fft_gpu
       integer :: device_num
       integer :: i_device_num
 
+#ifdef USE_GPU
       i_device_num = omp_get_initial_device()
       device_num = omp_get_default_device()
+#endif
 
+#ifdef GPU_DEBUG
       write(*,*) "Initial device number ", i_device_num
       write(*,*) "Using device number ", device_num
+#endif
 
       if (present(element_opt)) element = element_opt
       if (present(nodes_opt)) nodes = nodes_opt
@@ -137,6 +141,7 @@ module mod_elt_matrix_fft_gpu
       wgauss_copy = Wgauss
       local_elms_slice = local_elms(batch_start+1:batch_start+n_batch_elms)
 
+#ifdef GPU_DEBUG
       print *, "local_elms present: ", omp_target_is_present(c_loc(local_elms), device_num)
       print *, "element_list present: ", omp_target_is_present(c_loc(element_list), device_num)
       print *, "element_list%element present: ", omp_target_is_present(c_loc(element_list%element), device_num)
@@ -158,6 +163,7 @@ module mod_elt_matrix_fft_gpu
       print *, "RHS_k present: ", omp_target_is_present(c_loc(RHS_k), device_num)
 
       print *, "H present:", omp_target_is_present(c_loc(H), device_num)
+#endif
 
 #ifdef USE_GPU
     !$omp target data map(to: wgauss_copy(:n_gauss), local_elms_slice(:n_batch_elms), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
@@ -361,7 +367,6 @@ module mod_elt_matrix_fft_gpu
       !$omp end target teams distribute parallel do
 #endif
   
-      write(*,*) "Starting Gaussian integration loop"
     
 #ifdef USE_GPU
   !$omp target teams distribute parallel do collapse(4) map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
