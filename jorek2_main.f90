@@ -881,7 +881,7 @@ mpi_required = 0
   
 #ifdef USE_GPU
     !$omp target update to(minRad) device(my_gpu)
-    !$omp target update to(node_list, aux_node_list, element_list) device(my_gpu)
+    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements)) device(my_gpu)
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
