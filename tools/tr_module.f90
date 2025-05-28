@@ -608,7 +608,11 @@ contains
        end do
 #ifdef USE_GPU
         if (gpu) then
-          !$omp target update to(array1d(begin_dim1:end_dim1))
+          !$omp target teams loop map(to: array1d(begin_dim1:end_dim1))
+          do i1 = begin_dim1,end_dim1
+            array1d(i1) = 0
+          end do
+          !$omp end target teams loop
         end if
 #endif
       end if
@@ -672,7 +676,11 @@ contains
           end do
 #ifdef USE_GPU
           if (gpu) then
-             !$omp target update to(array1d(begin_dim1:end_dim1))
+            !$omp target teams loop map(to: array1d(begin_dim1:end_dim1))
+            do i1 = begin_dim1,end_dim1
+              array1d(i1) = 0._RKIND
+            end do
+            !$omp end target teams loop
           end if
 #endif
        end if
@@ -929,7 +937,13 @@ contains
           end do
 #ifdef USE_GPU
           if (gpu) then
-             !$omp target update to(array2d(begin_dim1:end_dim1,begin_dim2:end_dim2))
+            !$omp target teams loop map(to: array2d(begin_dim1:end_dim1,begin_dim2:end_dim2))
+            do i2 = begin_dim2,end_dim2
+              do i1 = begin_dim1,end_dim1
+                array2d(i1,i2) = 0._RKIND
+              end do
+            end do
+            !$omp end target teams loop
           end if
 #endif
        end if
@@ -1047,7 +1061,15 @@ contains
           end do
 #ifdef USE_GPU
           if (gpu) then
-             !$omp target update to(array3d(begin_dim1:end_dim1,begin_dim2:end_dim2,begin_dim3:end_dim3))
+             !$omp target teams loop map(to: array3d(begin_dim1:end_dim1,begin_dim2:end_dim2,begin_dim3:end_dim3))
+             do i3 = begin_dim3,end_dim3
+                do i2 = begin_dim2,end_dim2
+                   do i1 = begin_dim1,end_dim1
+                      array3d(i1,i2,i3) = 0._RKIND
+                   end do
+                end do
+             end do
+             !$omp end target teams loop
           end if
 #endif
        end if
@@ -1131,8 +1153,19 @@ contains
           end do
 #ifdef USE_GPU
           if (gpu) then
-             !$omp target update to(array4d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
-             !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4))
+            !$omp target teams loop collapse(4) &
+            !$omp      map(to: array4d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+            !$omp                      begin_dim3:end_dim3,begin_dim4:end_dim4))
+            do i4 = begin_dim4,end_dim4
+                do i3 = begin_dim3,end_dim3
+                  do i2 = begin_dim2,end_dim2
+                      do i1 = begin_dim1,end_dim1
+                        array4d(i1,i2,i3,i4) = 0._RKIND
+                      end do
+                  end do
+                end do
+            end do
+            !$omp end target teams loop
           end if
 #endif
        end if
@@ -1220,8 +1253,21 @@ contains
           end do
 #ifdef USE_GPU
           if (gpu) then
-              !$omp target update to(array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
-              !$omp                                         begin_dim3:end_dim3,begin_dim4:end_dim4, begin_dim5:end_dim5))
+            !$omp target teams loop collapse(5) &
+            !$omp      map(to: array5d(begin_dim1:end_dim1,begin_dim2:end_dim2, &
+            !$omp                      begin_dim3:end_dim3,begin_dim4:end_dim4,begin_dim5:end_dim5))
+            do i5 = begin_dim5,end_dim5
+              do i4 = begin_dim4,end_dim4
+                  do i3 = begin_dim3,end_dim3
+                    do i2 = begin_dim2,end_dim2
+                        do i1 = begin_dim1,end_dim1
+                          array5d(i1,i2,i3,i4,i5) = 0._RKIND
+                        end do
+                    end do
+                  end do
+              end do
+            end do
+            !$omp end target teams loop
           end if
 #endif
         end if
