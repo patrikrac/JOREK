@@ -35,7 +35,9 @@ integer :: left, right, mid
 real*8  :: aux1, aux2
 real*8  :: Z_star, Z_star_u
 
+#ifdef USE_GPU
 !$omp declare target 
+#endif
 
 psi_n = (psi_node - psi_axis) / (psi_bnd - psi_axis)
 psi_n = max( min(psi_n, 2.), 0. )

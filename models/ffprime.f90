@@ -32,7 +32,9 @@ real*8  :: aux1, aux2, Z_star, Z_star_u
 real*8  :: F_prof, dF_dpsi, dF_dz, dF_dpsi2, dF_dz2, dF_dpsi_dz
 real*8  :: no_delta_psi, ffprime_out, FFprime_profile2, F_prof2
 
+#ifdef USE_GPU
 !$omp declare target
+#endif
 
 ! --- the F-profile and FFprime need to be coherent. Always!!!
 #ifdef fullmhd

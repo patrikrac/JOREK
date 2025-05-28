@@ -45,10 +45,13 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
-!$omp declare target 
     implicit none
     
     real*8, intent(in),value :: psin
+
+#ifdef USE_GPU  
+    !$omp declare target 
+#endif
     
     if ( num_d_perp ) then
       
@@ -75,11 +78,14 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
-!$omp declare target 
     implicit none
     
     real*8, intent(in)                     :: psin
     real*8, intent(in)                     :: D_perp_sp(10)
+
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     get_dperp3 = D_perp_sp(1) * ( (1.d0-D_perp_sp(2)) +  &
       D_perp_sp(2)*(0.5d0 - 0.5d0*tanh((psin-D_perp_sp(5))/D_perp_sp(4))) )
@@ -98,13 +104,16 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
-!$omp declare target 
     implicit none
     
     real*8, intent(in)                     :: psin
     real*8, intent(in), allocatable        :: num_d_prof_x(:) !<Given numerical profile
     real*8, intent(in), allocatable        :: num_d_prof_y(:) !<Given numerical profile
     integer, intent(in)                    :: num_d_prof_len  !<Length of given numerical profile
+
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     get_dperp4 = interpolProf(num_d_prof_x, num_d_prof_y, num_d_prof_len, psin)
     
@@ -115,10 +124,14 @@ module diffusivities
 #if _OPENMP >= 201511
     !$omp declare simd
 #endif
-    !$omp declare target 
+   
     implicit none
     
     real*8, intent(in), value  :: psin 
+
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_perp ) then

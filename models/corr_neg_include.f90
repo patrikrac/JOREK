@@ -33,7 +33,9 @@ real*8 function corr_neg_temp1(val)
   real*8, intent(in), value           :: val       !< Temperature value to be "corrected".
   
   real*8 :: L1, L2
+#ifdef USE_GPU
   !$omp declare target
+#endif
 
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1)  
@@ -62,7 +64,9 @@ real*8 function corr_neg_temp2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
-!$omp declare target
+#ifdef USE_GPU
+  !$omp declare target
+#endif
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
@@ -92,7 +96,10 @@ real*8 function corr_neg_temp3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
-!$omp declare target
+#ifdef USE_GPU
+  !$omp declare target
+#endif
+
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
 
@@ -112,8 +119,10 @@ real*8 function dcorr_neg_temp_dT1(val)
   
   real*8 :: L1, L2
 
+#ifdef USE_GPU
   !$omp declare target
-  
+#endif
+
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1) 
 	L2 = T_min_neg * corr_neg_temp_coef(2) 
@@ -140,9 +149,11 @@ real*8 function dcorr_neg_temp_dT2(val, coef)
 
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
-#endif 
+#endif
+#ifdef USE_GPU
   !$omp declare target 
- 
+#endif
+
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
 	L2 = T_min_neg * coef(2)
@@ -171,8 +182,10 @@ real*8 function dcorr_neg_temp_dT3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+#ifdef USE_GPU
   !$omp declare target
-  
+#endif
+
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
 
@@ -192,8 +205,10 @@ real*8 function d2corr_neg_temp_dT21(val)
   
   real*8 :: L1, L2
 
+#ifdef USE_GPU
   !$omp declare target 
-  
+#endif
+
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * corr_neg_temp_coef(1) 
 	L2 = T_min_neg * corr_neg_temp_coef(2) 
@@ -223,8 +238,9 @@ real*8 function d2corr_neg_temp_dT22(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
- !$omp declare target 
-  
+#ifdef USE_GPU
+  !$omp declare target
+#endif
   
   if (T_min_neg .ge. 0.d0) then
 	L1 = T_min_neg * coef(1)
@@ -255,9 +271,10 @@ real*8 function d2corr_neg_temp_dT23(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
-
+#ifdef USE_GPU
   !$omp declare target 
-  
+#endif
+
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
 
@@ -279,7 +296,9 @@ real*8 function corr_neg_dens1(val)
   
   real*8 :: L1, L2
 
+#ifdef USE_GPU
   !$omp declare target
+#endif
 
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * corr_neg_dens_coef(1)
@@ -310,8 +329,10 @@ real*8 function corr_neg_dens2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+#ifdef USE_GPU
   !$omp declare target
-  
+#endif
+
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * coef(1)
 	L2 = rho_min_neg * coef(2)
@@ -341,8 +362,10 @@ real*8 function corr_neg_dens3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif 
+#ifdef USE_GPU
   !$omp declare target
-  
+#endif
+
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)
 
@@ -363,7 +386,9 @@ real*8 function dcorr_neg_dens_drho1(val)
   
   real*8 :: L1, L2
 
-  !$omp declare target 
+#ifdef USE_GPU
+  !$omp declare target
+#endif 
   
   if (rho_min_neg .ge. 0.d0) then
 	L1 = rho_min_neg * corr_neg_dens_coef(1)
@@ -393,7 +418,9 @@ real*8 function dcorr_neg_dens_drho2(val, coef)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+#ifdef USE_GPU  
  !$omp declare target 
+#endif
   
   
   if (rho_min_neg .ge. 0.d0) then
@@ -425,8 +452,9 @@ real*8 function dcorr_neg_dens_drho3(val, coef, val_1)
 #if _OPENMP >= 201511
   !$omp declare simd uniform(coef)
 #endif
+#ifdef USE_GPU
  !$omp declare target 
-  
+#endif
 
   L1 = val_1 * coef(1)
   L2 = val_1 * coef(2)

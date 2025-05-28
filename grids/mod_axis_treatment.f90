@@ -137,7 +137,9 @@ integer :: iv, io, jv, jo, index_iv_io, index_jv_jo
 integer :: ivar, jvar, im, in, n_tor_local
 real*8  :: Ptrans(1:4, 1:4), Pmat(1:4, 1:4), rhs_i(1:4), elm_ij(1:4, 1:4)
 
+#ifdef USE_GPU
 !$omp declare target 
+#endif
 
 axis_vertex1 = 1 ; axis_vertex4 = 4
 dof1 = 1 ; dof2 = 2 ; dof3 = 3 ; dof4 = 4
@@ -281,8 +283,9 @@ subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_ba
   type (type_element)               :: element_father
   type (type_node)                  :: nodes_father(n_vertex_max)
 
-
+#ifdef USE_GPU
   !$omp target teams distribute parallel do map(to:element, element_father, nodes, aux_nodes, nodes_father) defaultmap(none)
+#endif
   do ife = 1, n_batch_elms
     
     ! --- Get element
@@ -311,7 +314,9 @@ subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_ba
       call transform_basis_for_axis_element(nodes, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
     endif
   enddo ! loop over ife
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do
+#endif
   
 end subroutine transform_basis_for_axis_element_gpu
 #endif
@@ -384,8 +389,10 @@ subroutine penalize_dof_on_axis(node_list, dof, element_list, local_elms, n_loca
 
   zbig = 1.d12
 
+#ifdef USE_GPU
   !$omp target teams distribute parallel do collapse(2) map(to: zbig, n_tor_local) &
   !$omp                   private(ielm, inode, in, k, index_node, index_large_i, ilarge2)
+#endif
   do i=1, n_local_elms
 
     do iv=1, n_vertex_max
@@ -417,7 +424,9 @@ subroutine penalize_dof_on_axis(node_list, dof, element_list, local_elms, n_loca
 
     enddo  ! n_vertex
   enddo ! n_elements
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do 
+#endif
   
   return
 

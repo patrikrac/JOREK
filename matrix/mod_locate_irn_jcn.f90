@@ -16,7 +16,9 @@ integer(kind=int_all) :: ijA_position, i
 logical               :: found_index
 type(type_SP_MATRIX)  :: a_mat
 
+#ifdef USE_GPU
 !$omp declare target
+#endif
 
 found_index = .false.
 

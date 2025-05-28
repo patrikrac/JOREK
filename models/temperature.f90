@@ -28,7 +28,9 @@ real*8  :: tanh1, tanh2, tanh2_u
 integer :: left, right, mid
 real*8  :: aux1, aux2, Z_star, Z_star_u
 
+#ifdef USE_GPU
 !$omp declare target
+#endif
 
 delta_psi = psi_bnd - psi_axis
 psi_n     = (psi - psi_axis) / delta_psi

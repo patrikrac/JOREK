@@ -8,9 +8,10 @@ module mod_bootstrap_functions
   integer, parameter :: n_spline_vtk = 100
   real*8             :: psi_knots_vtk(n_spline_vtk), j_knots_vtk(n_spline_vtk), j_spline_vtk(n_spline_vtk)
 
+#ifdef USE_GPU
   !$omp declare target (q_spline, ft_spline, B_spline)
   !$omp declare target (psi_knots, q_knots, ft_knots, B_knots)
-
+#endif
 contains
 
 
@@ -73,7 +74,9 @@ subroutine bootstrap_current(R, Z,                           &
   real*8              :: distance_xpoint
   real*8              :: distance_xpoint_axis
 
+#ifdef USE_GPU
   !$omp declare target
+#endif
 
   ! --- Need central_density
   if (central_density .lt. 1.d-6) then
@@ -1097,8 +1100,9 @@ subroutine bootstrap_spline3_eval_all(psi_n, q, ft, B)
   real*8                   :: h, temp
   integer                  :: n
   integer                  :: i
-  
+#ifdef USE_GPU
   !$omp declare target 
+#endif
 
   n = n_spline-1
   do i = n-1,1,-1     

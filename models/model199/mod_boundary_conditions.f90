@@ -77,15 +77,19 @@ contains
     n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min + 1
     zbig = 1.d12
     zbig_backup = zbig
-
+#ifdef USE_GPU
     !$omp target data map(to : node_indices, n_tor_local, zbig, zbig_backup)
+#endif
 
     do ib = 1, n_batch
 
       if (group_size(ib) == 0) cycle 
 
+#ifdef USE_GPU
+    !$omp target update to(group_start_idx(ib))
     !$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
     !$omp                       private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
+#endif
     do i=1,  group_size(ib)
 
        ielm = local_elms(group_start_idx(ib)+i)
@@ -160,9 +164,13 @@ contains
           endif
        enddo
     enddo
+#ifdef USE_GPU
     !$omp end target teams distribute parallel do 
+#endif
   enddo
+#ifdef USE_GPU
   !$omp end target data
+#endif
     return
   end subroutine boundary_conditions
 end module mod_boundary_conditions

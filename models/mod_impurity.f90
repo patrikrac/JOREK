@@ -80,7 +80,9 @@ module mod_impurity
     if (allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
     if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,nstep,"xtime_E_ion_power")
 
-    !$omp target enter data map(always,to: imp_adas, imp_cor)
+#ifdef USE_GPU
+    !$omp target enter data map(always, to: imp_adas, imp_cor)
+#endif
 
   end subroutine init_imp_adas
 
@@ -151,7 +153,9 @@ module mod_impurity
     integer :: iz
     real*8                      :: coef_rad_imp ! coefficient to transform Lrad from SI to JU 
 
+#ifdef USE_GPU
     !$omp declare target 
+#endif
     
     call interpolate_coronal_2(cor,density,temperature,rad) !call cor%interp_linear(density,temperature,rad_out=rad)
     Lrad = rad / (10.0**density) ! This is to recover the radiation coefficient

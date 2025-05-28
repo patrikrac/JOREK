@@ -32,7 +32,9 @@ real*8,  intent(out)  :: heat_source
 integer :: i
 real*8  :: psi_n
 
+#ifdef USE_GPU
 !$omp declare target
+#endif
 
 psi_n = (psi - psi_axis) / (psi_bnd - psi_axis)
 
