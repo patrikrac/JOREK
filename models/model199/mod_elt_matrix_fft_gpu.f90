@@ -51,7 +51,7 @@ module mod_elt_matrix_fft_gpu
       type (type_node)                  :: nodes_father(n_vertex_max)
       integer    :: ielm, i_father, inode, inode_father
     
-      integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, m, ik, xcase2
+      integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
       integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, kl1, kl2, kl3, kl4, kl5, kl6
       real*8     :: wst, xjac, xjac_x, xjac_y, xjac_s, xjac_t, BigR, r2, phi, eps_cyl
       real*8     :: current_source(n_gauss,n_gauss, n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms)
@@ -106,7 +106,6 @@ module mod_elt_matrix_fft_gpu
       real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
 
       real*8  :: wgauss_copy(n_gauss)
-      integer :: local_elms_slice(n_batch_elms)
 
       ! Querry the device number
       integer :: device_num
@@ -139,7 +138,6 @@ module mod_elt_matrix_fft_gpu
       heat_source     = 0.d0
 
       wgauss_copy = Wgauss
-      local_elms_slice = local_elms(batch_start+1:batch_start+n_batch_elms)
 
 #ifdef GPU_DEBUG
       print *, "local_elms present: ", omp_target_is_present(c_loc(local_elms), device_num)
@@ -166,7 +164,7 @@ module mod_elt_matrix_fft_gpu
 #endif
 
 #ifdef USE_GPU
-    !$omp target data map(to: wgauss_copy(:n_gauss), local_elms_slice(:n_batch_elms), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
+    !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
@@ -243,7 +241,7 @@ module mod_elt_matrix_fft_gpu
 
 #ifdef USE_GPU
         ! --- Get element
-        ielm = local_elms_slice(ife)
+        ielm = local_elms(batch_start+ife)
         element = element_list%element(ielm)
         
         ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
@@ -391,22 +389,13 @@ module mod_elt_matrix_fft_gpu
   !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
   !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
   !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) device(device_num)
-
-! !$omp target update from(eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t)
-! !$omp target update from(delta_g, delta_s, delta_t)
-! !$omp target update from(x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt)
-! !$omp target update from(current_source, particle_source, heat_source)
-
-! !$omp target update from(ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k) 
-
-! !$omp parallel do
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane          
       do i=1,n_vertex_max
         do j=1,n_degrees
 #ifdef USE_GPU
-          ielm = local_elms_slice(ife)
+          ielm = local_elms(batch_start+ife)
           element = element_list%element(ielm)
          
           ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
@@ -899,7 +888,6 @@ module mod_elt_matrix_fft_gpu
   enddo 
 #ifdef USE_GPU
   !$omp end target teams distribute parallel do
-  !!$omp target update to(RHS_p, RHS_k,ELM_p, ELM_n, ELM_k, ELM_kn)
 #endif
       call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
 
