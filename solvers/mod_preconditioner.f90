@@ -272,7 +272,6 @@ module mod_preconditioner
       pc%rhs%val(i) = rhs_vec%val(pc%row_index(i))
     enddo
 
-    write(*,*) "Done updating RHS vector, rank: ", pc%my_id
   end subroutine update_pc_rhs
   
   !> Collect the solution vector from the individual mode groups
