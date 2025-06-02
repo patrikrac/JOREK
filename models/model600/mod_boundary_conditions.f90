@@ -170,11 +170,13 @@ call calculate_node_indices(node_indices)
 
 do ib = 1, n_batch
 
+  if (group_size(ib) == 0) cycle 
 
 #ifdef USE_GPU
-  if (group_size(ib) == 0) cycle 
 !TODO: Fix private variable list
-!$omp target teams distribute parallel do private(T0, Ti0, Te0, Vpar0, bigR, R_s, R_t, Z, Z_s, Z_t, R_tt, Z_tt, ps0, ps0_s, ps0_t, ps0_tt, ps0_x, ps0_y, direction, xjac, &
+!$omp target update to(group_start_idx(ib))
+!$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+!$omp                                     private(T0, Ti0, Te0, Vpar0, bigR, R_s, R_t, Z, Z_s, Z_t, R_tt, Z_tt, ps0, ps0_s, ps0_t, ps0_tt, ps0_x, ps0_y, direction, xjac, &
 !$omp                                               ps0_b, T0_b, Ti0_b, Te0_b, u0_b, Vpar0_b, Vpar0_bb, T0_bb, Ti0_bb, Te0_bb, u0_bb, R_b, Z_b, R_bb, Z_bb, ps0_bb, grad_b, &
 !$omp                                               Btot, grad_psi, u0_s, u0_t, u0_x, u0_y, element_size_s, element_size_t, element_size_0, element_size_3, H1, H1_s, H1_ss, &
 !$omp                                               in, iv, iv2, iv3, inode, inode2, inode3, k, index_large_i, index_node, index_node2, index_node3, ielm, ijA_position,ijA_position2, &
@@ -185,14 +187,11 @@ do ib = 1, n_batch
 !$omp                                               n_rmp_harm, N_rmp_har_block_size, &
 !$omp                                               Mach1BC, Mach1BC_v, Mach1BC_T, Mach1BC_u,dMach1BC, dMach1BC_v, dMach1BC_T, dMach1BC_Ti, dMach1BC_Te, dMach1BC_Tb, dMach1BC_ubb, &
 !$omp                                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb, index_tmp, kk, ll)
+#endif
+
 do i=1, group_size(ib) !=== do elements
 
   ielm = local_elms(group_start_idx(ib)+i)
-#else
-do i=1, n_local_elms
-
-  ielm = local_elms(i)
-#endif
 
   i_bnd = 0
 
