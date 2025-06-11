@@ -55,7 +55,7 @@ module mod_elm_apply_fft_gpu
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
                     do mp = 1, n_plane
-                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_p(mp,j,i,ife)
+                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_p(mp,i,j,ife)
                     enddo
                 enddo
             enddo
@@ -217,7 +217,7 @@ module mod_elm_apply_fft_gpu
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
                     do mp = 1, n_plane
-                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_n(mp,j,i,ife)
+                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_n(mp,i,j,ife)
                         if (ELM_n(mp,i,j,ife) /= 0.d0) perform_fft = .true. 
                     enddo
                 enddo
@@ -395,7 +395,7 @@ module mod_elm_apply_fft_gpu
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
                     do mp =1, n_plane
-                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_k(mp,j,i,ife)
+                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_k(mp,i,j,ife)
                         if (ELM_k(mp,i,j,ife) /= 0.d0) perform_fft = .true. 
                     enddo
                 enddo
@@ -571,7 +571,7 @@ module mod_elm_apply_fft_gpu
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
                     do mp =1,n_plane
-                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_kn(mp,j,i,ife)
+                        in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_kn(mp,i,j,ife)
                         if (ELM_kn(mp,i,j,ife) /= 0.d0) perform_fft = .true. 
                     enddo
                 enddo
@@ -752,7 +752,7 @@ module mod_elm_apply_fft_gpu
             do i=1,n_vertex_max*n_var*n_degrees
             do j=1, n_vertex_max*n_var*n_degrees
                 do mp =1,n_plane
-                in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_pnn(mp,j,i,ife)
+                in_fft_cufft(mp, (ife-1)*(n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) + (i-1)*(n_vertex_max*n_var*n_degrees) + j) =  ELM_pnn(mp,i,j,ife)
                 if (ELM_pnn(mp,i,j,ife) /= 0) perform_fft = .true.
                 enddo
             enddo
