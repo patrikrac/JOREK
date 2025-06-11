@@ -30,8 +30,10 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
 
   zbig = 1.d12
 
+#ifdef USE_GPU  
   !$omp target teams distribute parallel do collapse(2) map(to: zbig, n_tor_local) &
   !$omp                   private(ielm, inode, in, k, index_node, index_large_i, ilarge2)
+#endif
   do i=1, n_local_elms
 
     do iv=1, n_vertex_max
@@ -76,7 +78,9 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
 
     enddo  ! n_vertex
   enddo ! n_elements
+#ifdef USE_GPU
   !$omp end target teams distribute parallel do 
+#endif
 
   return
 
