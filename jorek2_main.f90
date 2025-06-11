@@ -768,6 +768,7 @@ mpi_required = 0
 
   endif
 #else
+  ! Set default values for CPU execution
     mhd_sim%n_batch = 1
     mhd_sim%local_elms_grouped => local_elms
     call tr_allocatep(group_start_idx, 1, 1, "group_start_idx", CAT_FEM)
