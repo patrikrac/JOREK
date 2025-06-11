@@ -1201,7 +1201,7 @@ module mod_elt_matrix_fft_gpu
                 call conductivity_parallel(ZK_e_par, ZK_par_max, Te0, Te0_corr, Te_min_ZKpar, Te_0, &
                                           ZKe_par_T,  ZK_e_par_neg_thresh, ZK_e_par_neg, dTe0_corr_dT, dZKe_par_dT)
     
-                !if (with_impurities) call construct_imp_charge_states() !MODIFIED
+                !if (with_impurities) call construct_imp_charge_states() !MODIFIED !TODO: FIXME
                               
                 ! --- Ion-electron energy transfer
                 if (thermalization) then
@@ -1456,7 +1456,7 @@ module mod_elt_matrix_fft_gpu
                 call conductivity_parallel(ZK_par, ZK_par_max, T0, T0_corr, T_min_ZKpar, T_0, &
                                           ZK_par_T, ZK_par_neg_thresh, ZK_par_neg, dT0_corr_dT, dZK_par_dT)
     
-                !if (with_impurities) call construct_imp_charge_states() !MODIFIED
+                !if (with_impurities) call construct_imp_charge_states() !MODIFIED !TODO: FIXME
                   
                 !call construct_pressure() --> Forcefully inlined                   
                 if (with_impurities) then
@@ -5179,11 +5179,11 @@ module mod_elt_matrix_fft_gpu
                         do kl = 1, n_var
                           do ij = 1, n_var
     
-                            ELM_p(mp,index_kl+kl-1,index_ij+ij-1, ife)  =  ELM_p(mp,index_kl+kl-1,index_ij+ij-1, ife) + wst * amat(ij,kl)
-                            ELM_n(mp,index_kl+kl-1,index_ij+ij-1, ife)  =  ELM_n(mp,index_kl+kl-1,index_ij+ij-1, ife) + wst * amat_n(ij,kl)
-                            ELM_k(mp,index_kl+kl-1,index_ij+ij-1, ife)  =  ELM_k(mp,index_kl+kl-1,index_ij+ij-1, ife) + wst * amat_k(ij,kl)
-                            ELM_kn(mp,index_kl+kl-1,index_ij+ij-1, ife) =  ELM_kn(mp,index_kl+kl-1,index_ij+ij-1, ife) + wst * amat_kn(ij,kl)
-                            ELM_pnn(mp,index_kl+kl-1,index_ij+ij-1, ife)=  ELM_pnn(mp,index_kl+kl-1,index_ij+ij-1, ife) + wst * amat_nn(ij,kl)
+                            ELM_p(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_p(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat(ij,kl)
+                            ELM_n(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_n(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_n(ij,kl)
+                            ELM_k(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_k(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_k(ij,kl)
+                            ELM_kn(mp,index_ij+ij-1,index_kl+kl-1, ife) =  ELM_kn(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_kn(ij,kl)
+                            ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1, ife)=  ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_nn(ij,kl)
                           
                           enddo
                         enddo
