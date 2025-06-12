@@ -69,8 +69,6 @@ module mod_sparse
     real(kind=c_double), dimension(:), pointer   :: val => Null()
     integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
 
-    real(kind=8), dimension(:), pointer :: rhs_val => Null()
-
 #ifdef USE_GPU
     INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
     INTEGER(KIND=C_INT)    :: err
@@ -235,66 +233,9 @@ module mod_sparse
         call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
       endif
 
-! # ifdef USE_GPU
-!       nnz = a_mat%nnz
-!       nr = a_mat%nr
-!       n_block = nnz/a_mat%block_size
-!       val => a_mat%val(1:nnz)
-!       iptr => a_mat%iptr(1:nr+1)
-!       jcn => a_mat%jcn(1:nnz)
-!       csr_map => a_mat%coo_to_csr_map(1:n_block)
-
-!       call system_clock(count=cc, count_rate=cr)
-!       tt0 =  real(cc)/cr
-
-!       if(.not.a_mat%device_mapped) then
-!         call check_omp_default_device
-! !$omp target enter data map(to:val(1:nnz),iptr(1:nr+1),jcn(1:nnz),csr_map(1:n_block))
-!         a_mat%device_mapped = .true.
-!         call system_clock(count=cc, count_rate=cr)
-!         tt1 =  real(cc)/cr
-!         write(*,*) "Time to offload (s)", tt1 - tt0
-!       else
-! !$omp target update to(val(1:nnz))
-!         call system_clock(count=cc, count_rate=cr)
-!         tt1 =  real(cc)/cr
-!         write(*,*) "Time to update (s)", tt1 - tt0
-!       endif
-! # endif
-
-! # ifdef USE_GPU
-!       nnz = a_mat%nnz
-!       nr = a_mat%nr
-!       n_block = nnz/a_mat%block_size
-!       iptr => a_mat%iptr(1:nr+1)
-!       csr_map => a_mat%coo_to_csr_map(1:n_block)
-
-!       call system_clock(count=cc, count_rate=cr)
-!       tt0 =  real(cc)/cr
-
-!       !Transfer the rhs_vec%val array from the device to the host
-!       allocate(rhs_val(rhs_vec%n))
-
-!       dst_offset = 0; src_offset = 0
-
-!       !$omp target data use_device_addr(rhs_vec%val)
-!       ! Transfer the row index field
-!       err = omp_target_memcpy(C_LOC(rhs_val), C_LOC(rhs_vec%val), rhs_vec%n*sizeof(DUMMY_REAL), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-!       if (err  /= 0) then
-!             write(*,*) "Memory transfer to host unsuccesfull. rhs_vec%val."
-!       endif
-!       !$omp end target data
-
-!       tt1 =  real(cc)/cr
-!       write(*,*) "Time to offload (s)", tt1 - tt0
-! # else
-!       rhs_val => rhs_vec%val
-! # endif
-
 #ifdef USE_GPU
       !$omp target update from(rhs_vec%val)
 #endif
-
 
 #ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_solve_tot_0)
@@ -312,9 +253,6 @@ module mod_sparse
       call clck_time_barrier(t_solve_tot_1); call clck_ldiff(t_solve_tot_0, t_solve_tot_1, t_solve_tot)
 #endif
 
-! # ifdef USE_GPU 
-!       deallocate(rhs_val)
-! # endif
 #endif
 
 #ifdef USE_ADVANCED_TIMING

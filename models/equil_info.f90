@@ -379,7 +379,9 @@ module equil_info
     
     ES%initialized = .true.
 
+#ifdef USE_GPU
     !$omp target update to(ES)
+#endif
     
   end subroutine update_equil_state
     

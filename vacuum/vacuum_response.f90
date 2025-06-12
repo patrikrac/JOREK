@@ -765,7 +765,9 @@ module vacuum_response
       if ( vacuum_debug) write(*,*) 'End of routine read_starwall_response.'
     end if
 
+#ifdef USE_GPU
     !$omp target update to(sr)
+#endif
 
   end subroutine read_starwall_response
   
@@ -1243,8 +1245,10 @@ module vacuum_response
     end if  
     call MPI_BARRIER(MPI_COMM_WORLD, ierr)
 
+#ifdef USE_GPU
     !$omp target enter data map(always, to: sr%i_tor) 
     !$omp target update to(sr)
+#endif
 
   end subroutine broadcast_starwall_response
   

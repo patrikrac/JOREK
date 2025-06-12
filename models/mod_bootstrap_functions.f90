@@ -938,9 +938,10 @@ subroutine bootstrap_get_q_and_ft_splines(my_id, node_list, element_list, psi_ax
   call bootstrap_spline3_coef(n_spline-1, psi_knots, B_knots,  B_spline)
   call bootstrap_spline3_coef(n_spline-1, psi_knots, ft_knots, ft_spline)
   
-  
+#ifdef USE_GPU  
   !$omp target update to(q_spline, ft_spline, B_spline)
   !$omp target update to(psi_knots, q_knots, ft_knots, B_knots)
+#endif
   
   ! ---------------------
   ! --- Clean up and exit

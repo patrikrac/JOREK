@@ -342,23 +342,6 @@ subroutine set_csr_permutations(a_mat, irn)
     call system_clock(count=cc, count_rate=cr)
     t0 = real(cc)/cr
 
-! #ifdef USE_GPU
-!     !Transfer the irn array from the device to the host
-!     allocate(h_irn(a_mat%nnz))
-
-!     dst_offset = 0; src_offset = 0
-
-!     !$omp target data use_device_addr(irn)
-!     ! Transfer the row index field
-!     err = omp_target_memcpy(C_LOC(h_irn), C_LOC(irn), a_mat%nnz*sizeof(DUMMY_INT), dst_offset, src_offset, omp_get_initial_device(), omp_get_default_device())
-!     if (err  /= 0) then
-!       write(*,*) "Memory transfer to host unsuccesfull. irn."
-!     endif
-!     !$omp end target data
-! #else
-!     h_irn => irn
-! #endif
-
 #ifdef USE_GPU
   !$omp target update from(irn)
 #endif
@@ -383,14 +366,18 @@ subroutine set_csr_permutations(a_mat, irn)
     if (.not.associated(a_mat%iptr)) then 
       allocate(a_mat%iptr(nloc+1))
       iptr => a_mat%iptr(1:nloc+1)
+#ifdef USE_GPU
       !$omp target enter data map(alloc: a_mat%iptr(1:nloc+1))
+#endif
     else
       iptr => a_mat%iptr(1:nloc+1)
     endif
     if (.not.associated(a_mat%coo_to_csr_map)) then
       allocate(a_mat%coo_to_csr_map(n_block))
       csr_map => a_mat%coo_to_csr_map(1:n_block)
+#ifdef USE_GPU
       !$omp target enter data map(alloc: a_mat%coo_to_csr_map(1:n_block))
+#endif
     else
       csr_map => a_mat%coo_to_csr_map(1:n_block)
     endif

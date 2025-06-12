@@ -46,12 +46,6 @@ contains
     integer(kind=int_all), allocatable :: ircv_buffer(:), jrcv_buffer(:)
     integer(kind=int_all), allocatable :: indx(:)
 
-    real*8, pointer :: dev_val(:)
-    integer(kind=int_all), pointer :: dev_irn(:), dev_jcn(:)
-
-    real*8,  allocatable               :: host_val(:)
-    integer(kind=int_all), allocatable :: host_irn(:), host_jcn(:)
-
     logical                            :: distribute_row, distribute_col
 
     integer :: cc, cr
@@ -82,11 +76,6 @@ contains
     if (.not.associated(pc%mat%val)) allocate(pc%mat%val(pc%mat%nnz))
     if (.not.associated(pc%mat%irn)) allocate(pc%mat%irn(pc%mat%nnz))
     if (.not.associated(pc%mat%jcn)) allocate(pc%mat%jcn(pc%mat%nnz))
-
-! --- Associate Device pointers
-    dev_val => a_mat%val
-    dev_irn => a_mat%irn
-    dev_jcn => a_mat%jcn
 
 ! --- Loop over communication splits
     do isplit = 1, pc%nsplit
@@ -395,37 +384,13 @@ contains
     integer(kind=int_all), allocatable, intent(inout) :: long_recv_counts(:), long_send_counts(:)
     integer(kind=int_all), allocatable                :: sendrecv(:)
 
-    integer(kind=int_all), allocatable                :: host_irn(:), host_jcn(:)
-
     integer(kind=int_all)                             :: i, n_tor_int, i_loc
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
 
-
-    integer(kind=int_all), pointer :: dev_irn(:), dev_jcn(:)
-
-    ! allocate(host_irn(i1-i0+1))
-    ! allocate(host_jcn(i1-i0+1))
-
-    ! dev_irn => a_mat%irn
-    ! dev_jcn => a_mat%jcn
-
 #ifdef USE_GPU
-      ! !$omp target data map(from: host_irn, host_jcn)
-      ! !$omp target teams distribute parallel do
-      ! do i = i0,i1
-      !   host_irn(i-i0+1) = dev_irn(i)
-      !   host_jcn(i-i0+1) = dev_jcn(i)
-      ! enddo
-      ! !$omp end target teams distribute parallel do
-      ! !$omp end target data
-
       !$omp target update from(a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
-#else
-      ! host_irn = a_mat%irn(i0:i1)
-      ! host_jcn = a_mat%jcn(i0:i1)
 #endif
-
 
     distribute_row = pc%mat%row_distributed.and.(.not.pc%mat%col_distributed)
     distribute_col = pc%mat%col_distributed.and.(.not.pc%mat%row_distributed)

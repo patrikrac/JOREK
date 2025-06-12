@@ -10,7 +10,7 @@ module phys_module
   implicit none
   
 #ifdef USE_GPU
-  !Target declaration for GPU offloading (statements at the top must still be moved to appropriate locations)
+  !Target declaration for GPU offloading (statements at the top might still be moved to more appropriate locations)
 
   ! Variables referenced from construct_matrix_global
   !$omp declare target (n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const)

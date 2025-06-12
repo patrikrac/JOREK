@@ -105,6 +105,8 @@ subroutine initialise_basis()
 
   enddo
 
+#ifdef USE_GPU
   !$omp target update to(H, H_s, H_t, H_st, H_ss, H_tt, HZ, HZ_p, HZ_pp, H1, H1_s, H1_ss)
+#endif
 end subroutine initialise_basis
 end module basis_at_gaussian
