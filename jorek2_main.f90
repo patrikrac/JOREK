@@ -774,7 +774,7 @@ mpi_required = 0
     call tr_allocatep(group_start_idx, 1, 1, "group_start_idx", CAT_FEM)
     call tr_allocatep(group_size, 1, 1, "group_size", CAT_FEM)
     mhd_sim%group_start_idx => group_start_idx
-    mhd_sim%group_start_idx(1) = 1
+    mhd_sim%group_start_idx(1) = 0
     mhd_sim%group_size => group_size
     mhd_sim%group_size(1) = mhd_sim%n_local_elms
 #endif
