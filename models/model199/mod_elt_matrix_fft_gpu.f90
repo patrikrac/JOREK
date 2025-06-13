@@ -369,8 +369,8 @@ module mod_elt_matrix_fft_gpu
 #ifdef USE_GPU
   !$omp target teams distribute parallel do collapse(4) map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
   !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
-  !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:), &
-  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:), &
+  !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
+  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
   !$omp                               private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
