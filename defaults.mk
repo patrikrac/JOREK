@@ -12,9 +12,9 @@ $(shell mkdir -p $(MODDIR) $(OBJDIR) $(DEPDIR) >/dev/null)
 INCLUDES += -I$(MODDIR)
 
 # Detect the compiler vendors (sort to remove duplicates)
-F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed 's/gcc/gnu/'))
-C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|pgcc\|nvidia\|gcc\|gnu' | tr A-Z a-z | sed -e 's/pgcc/nvidia/' -e 's/gcc/gnu/'))
-CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]\|nvidia' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
+F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu\|amd' | tr A-Z a-z | sed 's/gcc/gnu/'))
+C_COMPILER_FAMILY :=$(sort $(shell $(CC) --version | grep -oim 1 'intel\|pgcc\|nvidia\|gcc\|gnu\|amd' | tr A-Z a-z | sed -e 's/pgcc/nvidia/' -e 's/gcc/gnu/'))
+CXX_COMPILER_FAMILY :=$(sort $(shell $(CXX) --version | grep -oim 1 'intel\|gcc\|gnu\|g[+][+]\|nvidia\|amd' | tr A-Z a-z | sed -e 's/gcc/gnu/' -e 's/g[+][+]/gnu/'))
 ifneq ($(F_COMPILER_FAMILY),$(C_COMPILER_FAMILY))
 #  $(error "Fortran compiler ($(F_COMPILER_FAMILY)) must be same as C compiler ($(C_COMPILER_FAMILY))")
 endif
@@ -112,6 +112,14 @@ ifeq ($(COMPILER_FAMILY), nvidia)
   FFLAGS += -r8
 
   FFLAGS +=-module $(MODDIR)
+endif
+
+ifeq ($(COMPILER_FAMILY), amd)
+  FLAGS += -fopenmp
+  FFLAGS += -fdefault-real-8 -fdefault-double-8 -cpp
+  F90FLAGS += -ffree-form
+
+  FFLAGS +=-J$(MODDIR)
 endif
 
 #TODO identify good default flags for XLF
@@ -222,7 +230,16 @@ ifeq (1, $(USE_FFTW))
 endif
 
 ifeq (1, $(USE_GPU))
-  FLAGS += -mp=gpu -Minfo=mp -gpu=cc80
+  ifeq ($(COMPILER_FAMILY), intel)
+    FLAGS += -qopenmp -qopenmp-targets=spir64
+  else ifeq ($(COMPILER_FAMILY), nvidia)
+    FLAGS += -mp=gpu -Minfo=mp -gpu=cc80
+  else ifeq ($(COMPILER_FAMILY), gnu)
+    FLAGS += -fopenmp-targets=spir64
+  else ifeq ($(COMPILER_FAMILY), amd)
+    FLAGS += --offload-arch=gfx942
+  endif
+
   DEFINES  := $(DEFINES) -DUSE_GPU
 
   # Check for CuFFT Flag
