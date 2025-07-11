@@ -472,7 +472,7 @@ module phys_module
 
 #ifdef USE_GPU
   !$omp declare target (ns_amplitude, ns_R, ns_Z,ns_phi,  drift_distance, ns_delta_minor_rad, use_imp_adas)
-  !$omp declare target (ns_tor_norm, t_ns, n_inj_max, ns_deltaphi, ns_radius, imp_type)
+  !$omp declare target (ns_tor_norm, t_ns, ns_deltaphi, ns_radius, imp_type)
 #endif
 
   !> @name shared between MGI and SPI applications
@@ -1076,7 +1076,7 @@ module phys_module
     !$omp                   visco_sc_num, visco_par_sc_num, &
     !$omp                   tstep, tstep_prev, time_evol_theta, time_evol_zeta, t_now, & 
     !$omp                   ns_amplitude, ns_R, ns_Z,ns_phi,  drift_distance, ns_delta_minor_rad, use_imp_adas, &
-    !$omp                   ns_tor_norm, t_ns, n_inj_max, ns_deltaphi, ns_radius, imp_type, &
+    !$omp                   ns_tor_norm, t_ns, ns_deltaphi, ns_radius, imp_type, &
     !$omp                   JET_MGI, ASDEX_MGI, index_main_imp, nimp_bg, A_Dmv, K_Dmv, V_Dmv, P_Dmv, L_tube, &
     !$omp                   using_spi, spi_tor_rot, spi_num_vol, n_spi, n_spi_tot, ns_radius_ratio, ns_radius_min, n_inj, n_adas, &
     !$omp                   imp_adas, imp_cor, pellets, &
