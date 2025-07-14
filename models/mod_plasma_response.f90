@@ -6,6 +6,7 @@
 module mod_plasma_response
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use gauss

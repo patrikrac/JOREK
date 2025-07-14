@@ -4,7 +4,8 @@ subroutine grid_polar_bezier(Rgeo,Zgeo,amin,acentre,angle_start,fbnd,fpsi,mf,nr,
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_neighbours, only: update_neighbours
 use phys_module, only: psi_axis_init, XR_r, SIG_r, XR_tht, SIG_tht, bgf_rpolar, bgf_tht, fix_axis_nodes, force_central_node, treat_axis, n_flux

@@ -61,14 +61,14 @@ function getmodel() {
 function setparam() {
   key=$1
   val=$2
-  matches1=`grep -c ":: *$key" $paramfile1`
-  matches2=`grep -c ":: *$key" $paramfile2`
+  matches1=`grep -c "define *$key" $paramfile1`
+  matches2=`grep -c "define *$key" $paramfile2`
   if [ "$matches1" -ne 1 ] && [ "$matches2" -ne 1 ]; then
     echo "ERROR: Could not set parameter $key." >&2
     exit 1
   else
     for paramfile in $paramfiles; do
-      sed -i -e "s/\(^.*:: *$key *= *\)[^ !\t]*\(.*$\)/\1$val\2/" $paramfile
+      sed -i -e "s/^\(#define[ \t]*$key[ \t]*\)[^ \t]*/\1$val/" $paramfile
     done
   fi
 }
@@ -76,7 +76,12 @@ function setparam() {
 function getparam() {
   key=$1
   for i in $paramfiles; do
-    grep -i ":: *$key[ =]" $i | sed -e "s/^.*:: *$key *= *\([^ !\t]*\).*$/\1/i"
+    awk -v k="$key" '
+      $1 == "#define" && $2 == k {
+        print $3
+        exit
+      }
+    ' "$i"
   done
 }
 
@@ -119,8 +124,8 @@ function check_param_files() {
 
 # --- Determine the model
 model=`getmodel`
-paramfile1="models/mod_settings.f90"
-paramfile2="models/$model/mod_model_settings.f90"
+paramfile1="models/mod_settings.h"
+paramfile2="models/$model/mod_model_settings.h"
 paramfiles="$paramfile1 $paramfile2"
 check_param_files
 
@@ -146,8 +151,8 @@ for arg in $@; do
   fi
 done
 model=`getmodel`
-paramfile1="models/mod_settings.f90"
-paramfile2="models/$model/mod_model_settings.f90"
+paramfile1="models/mod_settings.h"
+paramfile2="models/$model/mod_model_settings.h"
 paramfiles="$paramfile1 $paramfile2"
 check_param_files
 

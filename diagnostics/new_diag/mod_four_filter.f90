@@ -7,6 +7,7 @@ module mod_four_filter
   
   
   use iso_c_binding
+#include "mod_parameters.h"
   use mod_parameters
   
   

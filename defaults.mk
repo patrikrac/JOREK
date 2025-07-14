@@ -10,6 +10,8 @@ OBJDIR := .obj
 DEPDIR := .dep
 $(shell mkdir -p $(MODDIR) $(OBJDIR) $(DEPDIR) >/dev/null)
 INCLUDES += -I$(MODDIR)
+# Add the model folder
+INCLUDES += -Imodels/$(MODEL)
 
 # Detect the compiler vendors (sort to remove duplicates)
 F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu\|amd' | tr A-Z a-z | sed 's/gcc/gnu/'))

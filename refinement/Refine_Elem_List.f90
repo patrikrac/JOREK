@@ -10,7 +10,8 @@ subroutine Refine_Elem_List(node_list, element_list,list_to_be_refined,n_to_be_r
 
 
  use data_structure
- use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 
  implicit none 
 

@@ -1,6 +1,7 @@
 !> Definitions of derived data types for grid nodes and elements, boundary nodes and elements,
 !! and flux surface elements, as well as the shattered pellets
 module data_structure
+#include "mod_parameters.h"
   use mod_parameters
   use mod_integer_types
   use tr_module

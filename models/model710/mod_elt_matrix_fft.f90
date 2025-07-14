@@ -9,7 +9,8 @@ subroutine element_matrix_fft(element, nodes, xpoint2, xcase2, R_axis, Z_axis, p
                               eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t,                 & 
                               i_tor_min, i_tor_max, aux_nodes, ELM_pnn)
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

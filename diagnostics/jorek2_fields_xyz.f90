@@ -36,6 +36,7 @@ program jorek2_fields_xyz
   use mod_plasma_response,  only: plasma_fields_at_xyz
   use data_structure
   use phys_module
+#include "mod_parameters.h"
   use mod_parameters
   use nodes_elements
   use mod_boundary,            only: boundary_from_grid

@@ -22,7 +22,8 @@ contains
     ! --- Modules
     use equation_variables
     use constants
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use data_structure
     use gauss
     use basis_at_gaussian

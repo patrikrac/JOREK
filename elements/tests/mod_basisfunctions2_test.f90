@@ -27,7 +27,8 @@ end subroutine run_fruit_basisfunctions2
 subroutine test_basisfunctions_2D_1_basisfunctions_2D_2
   use gauss
   use mod_basisfunctions
-  use mod_parameters, only: n_vertex_max, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 
   integer :: k, l, m, n
   real*8  :: s, t
@@ -61,7 +62,8 @@ end subroutine test_basisfunctions_2D_1_basisfunctions_2D_2
 subroutine test_basisfunctions_2D_vs_transpose
   use gauss
   use mod_basisfunctions
-  use mod_parameters, only: n_vertex_max, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 
   integer :: k, l, m, n
   real*8  :: s, t
@@ -91,7 +93,8 @@ end subroutine test_basisfunctions_2D_vs_transpose
 !> Test if the basisfunctions are 1 on their node
 subroutine test_basisfunction_properties
   use mod_basisfunctions
-  use mod_parameters, only: n_vertex_max, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 
   integer :: j, k
   real*8  :: s, t

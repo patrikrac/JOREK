@@ -2,7 +2,8 @@ module mod_jorek_timestepping
 use mod_event
 use mod_particle_sim
 use iso_c_binding ! for fftw03.f03
-use mod_parameters, only: n_plane
+#include "mod_parameters.h"
+!use mod_parameters, only: n_plane
 use data_structure, only: type_bnd_element_list, type_bnd_node_list, type_SP_MATRIX, type_RHS !< store these in jorek_timestep_action
 use mod_simulation_data, only: type_MHD_SIM
 

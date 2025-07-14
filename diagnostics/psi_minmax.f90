@@ -2,7 +2,8 @@ subroutine psi_minmax(node_list,element_list,i_elm,psimin,psimax)
 
 use data_structure
 use mod_newton_methods
-use mod_parameters, only: n_order
+#include "mod_parameters.h"
+!use mod_parameters, only: n_order
 
 implicit none
 

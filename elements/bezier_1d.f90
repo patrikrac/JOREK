@@ -2,7 +2,8 @@ subroutine Bezier_1d(n,s,xx,xout)
 !--------------------------------------------------------------
 ! defined on the interval ( 0 < s < 1 )
 !--------------------------------------------------------------
-use mod_parameters, only: n_order
+#include "mod_parameters.h"
+!use mod_parameters, only: n_order
 implicit none
 integer :: n
 real*8  :: xx(n_order+1,n)

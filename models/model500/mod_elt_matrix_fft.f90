@@ -13,8 +13,10 @@ subroutine element_matrix_fft(element, nodes, xpoint2, xcase2, R_axis, Z_axis, p
 !---------------------------------------------------------------
 ! calculates the matrix contribution of one element
 !---------------------------------------------------------------
+#include "mod_parameters.h"
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian
@@ -28,7 +30,7 @@ use mod_bootstrap_functions
 use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
 use mod_impurity, only: radiation_function, radiation_function_linear
 use mod_sources
-use mod_model_settings
+!use mod_model_settings
 
 
 implicit none

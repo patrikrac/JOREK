@@ -5,7 +5,8 @@ module mod_elm_apply_fft_gpu
     subroutine ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
         ! --- Modules
         use phys_module
-        use mod_parameters    
+#include "mod_parameters.h"
+  use mod_parameters    
         use data_structure
         ! --- FFT modules corresponding to the GPU architecture
 # ifdef USE_CUFFT

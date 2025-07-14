@@ -15,7 +15,8 @@ use pellet_module
 #ifdef USE_CATALYST
   use mod_catalyst_adaptor, only: catalyst_scripts
 #endif
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 
 implicit none
 

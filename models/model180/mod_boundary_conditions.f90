@@ -171,7 +171,8 @@ contains
   !  decreasing along the integration path.
   !---------------------------------------------------------------------------------------------------------------------------------
     use constants, only: pi
-    use mod_parameters, only: n_period, n_plane, n_order, n_tor, n_coord_tor
+#include "mod_parameters.h"
+!use mod_parameters, n_coord_tor
     use phys_module, only: F0, m_pol_bc
     use gauss
     use basis_at_gaussian
@@ -316,7 +317,8 @@ contains
 
   subroutine setup_boundary_condition(node_list, bnd_node_list)
     use constants, only: pi
-    use mod_parameters, only: n_tor, n_order, n_plane, n_period, n_coord_tor, var_Psi
+#include "mod_parameters.h"
+!use mod_parameters, var_Psi
     use phys_module, only: F0, m_pol_bc
     use basis_at_gaussian
     use data_structure
@@ -393,7 +395,8 @@ contains
   end subroutine setup_boundary_condition
 
   pure real*8 function Zn(n, chi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: F0
     implicit none
     integer, intent(in) :: n
@@ -412,7 +415,8 @@ contains
   end function Zn
 
   pure real*8 function Zn_chi(n, chi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: F0
     implicit none
     integer, intent(in) :: n
@@ -467,7 +471,8 @@ contains
   end function Zm_tht_2
 
   pure real*8 function HZn(n, phi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     implicit none
     integer, intent(in) :: n
     real*8,  intent(in) :: phi

@@ -2,7 +2,8 @@ subroutine Ref_Active_node( element_list,node_list ,active_node,n_active_nodes)
 
 
 
- use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
  use data_structure
 
 implicit none

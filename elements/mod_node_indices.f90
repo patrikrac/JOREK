@@ -20,7 +20,8 @@
 !> and vice versa, the (s,t)-indices given the matrix index.
 module mod_node_indices
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 
 contains
 

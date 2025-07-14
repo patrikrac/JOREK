@@ -896,6 +896,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
+#include "mod_parameters.h"
   use mod_parameters 
 #endif
   
@@ -2238,6 +2239,7 @@ subroutine import_hdf5_restart_aux(aux_node_list, filename, format_rst, error)
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
+#include "mod_parameters.h"
   use mod_parameters
 #endif
 

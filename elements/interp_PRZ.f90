@@ -4,7 +4,8 @@ subroutine interp_PRZ(node_list, element_list, i_elm, i_v, n_v, s, t, phi, P, P_
 use data_structure
 use phys_module, only : mode
 use mod_basisfunctions
-use mod_parameters, only: n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, only: n_degrees
 implicit none
 
 ! --- Routine parameters

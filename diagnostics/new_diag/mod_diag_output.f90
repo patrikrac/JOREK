@@ -5,6 +5,7 @@ module mod_diag_output
   
   
   
+#include "mod_parameters.h"
   use mod_parameters
   use mod_expression
   use mod_position

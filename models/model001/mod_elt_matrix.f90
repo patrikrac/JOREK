@@ -6,7 +6,8 @@ subroutine element_matrix(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_ax
 !---------------------------------------------------------------
 ! calculates the matrix contribution of one element
 !---------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

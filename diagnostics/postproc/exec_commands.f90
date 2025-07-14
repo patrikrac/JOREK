@@ -1,7 +1,10 @@
 !> Module for execution of user commands (used by jorek2_postproc)
 module exec_commands
   
+#include "mod_parameters.h"
+
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module
   use data_structure
@@ -21,7 +24,7 @@ module exec_commands
   use mod_poloidal_currents 
   use mod_bootstrap_functions
   use mod_impurity, only: init_imp_adas 
-  use mod_model_settings
+  !use mod_model_settings
   use mod_atomic_coeff_deuterium, only : ad_deuterium 
 
   implicit none

@@ -19,6 +19,7 @@
 !! @see Gauss
 module basis_at_gaussian
   
+#include "mod_parameters.h"
   use mod_parameters
   use gauss
   
@@ -55,7 +56,7 @@ contains
 subroutine initialise_basis()
   use constants, only: PI
   use gauss
-  use phys_module, only: n_tor, n_plane, n_period, mode, mode_coord
+  use phys_module, only: mode, mode_coord
   use mod_basisfunctions
 
   implicit none

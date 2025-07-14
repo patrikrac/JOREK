@@ -62,6 +62,7 @@ end subroutine update_neighbours_basic
 subroutine are_elements_neighbours(elm1, i_side, elm2, node_list, j_side)
 
   use data_structure
+#include "mod_parameters.h"
   use mod_parameters
 
   implicit none

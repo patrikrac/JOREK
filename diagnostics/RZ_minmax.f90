@@ -1,10 +1,12 @@
 subroutine RZ_minmax(node_list,element_list,i_elm,Rmin,Rmax,Zmin,Zmax)
-use mod_parameters, only: n_coord_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_coord_tor
 use data_structure
 use basis_at_gaussian, only: HZ_coord
 use phys_module, only: i_plane_rtree
 use mod_newton_methods
-use mod_parameters, only: n_order
+#include "mod_parameters.h"
+!use mod_parameters, only: n_order
 
 implicit none
 

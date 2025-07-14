@@ -2,7 +2,8 @@
 !!
 !! @see vacuum_response, vacuum_equilibrium
 module vacuum
-  use mod_parameters, only: var_zj, var_psi
+#include "mod_parameters.h"
+!use mod_parameters, var_psi
   use phys_module, only: rst_hdf5_version, freeb_change_indices
   
   implicit none

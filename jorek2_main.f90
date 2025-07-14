@@ -26,6 +26,7 @@ program JOREK2
   use constants
   use data_structure
   use phys_module
+#include "mod_parameters.h"
   use mod_parameters
   use mod_log_params
   use nodes_elements

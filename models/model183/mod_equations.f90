@@ -1,5 +1,6 @@
 module mod_equations
   use mod_semianalytical
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure, only: nbthreads
   implicit none

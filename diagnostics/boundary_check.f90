@@ -12,7 +12,8 @@ subroutine boundary_check(my_id)
   use mpi_mod
   use mod_interp
   use mod_basisfunctions
-  use mod_parameters, only: n_degrees_1d
+#include "mod_parameters.h"
+!use mod_parameters, only: n_degrees_1d
   
   implicit none
   

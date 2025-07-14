@@ -4,6 +4,7 @@
 module mod_poloidal_currents
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use gauss
@@ -264,7 +265,8 @@ module mod_poloidal_currents
   subroutine normal_bnd_curr(node_list, element_list, bnd_node_list, bnd_elm_list, i_plane, si_units)
 
     use mod_basisfunctions
-    use mod_parameters, only: n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, only: n_degrees
 
     implicit none
 

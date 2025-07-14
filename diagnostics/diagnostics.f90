@@ -1,6 +1,7 @@
 !> Module for general purpose diagnostic routines.
 module diagnostics
   
+#include "mod_parameters.h"
   use mod_parameters
   use nodes_elements
   use phys_module

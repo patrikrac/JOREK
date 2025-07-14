@@ -6,6 +6,7 @@ module mod_jorek2IMAS
   use ids_routines, only: imas_open_env, &
      imas_create_env, imas_close, ids_get
 
+#include "mod_parameters.h"
   use mod_parameters 
   use mod_new_diag
   use data_structure

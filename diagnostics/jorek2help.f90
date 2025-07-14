@@ -20,6 +20,7 @@
 !! data  : 11-02-2016
 subroutine jorek2help(n_cpu, nbthreads)
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use mod_log_params
 

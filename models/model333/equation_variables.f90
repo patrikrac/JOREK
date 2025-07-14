@@ -1,6 +1,7 @@
 ! Contains all the variables for the equations, to share with each equation routine
 module equation_variables
 
+#include "mod_parameters.h"
   use mod_parameters
   
   implicit none

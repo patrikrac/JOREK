@@ -3,7 +3,8 @@
 !> \see ::basisfunctions and ::basisfunctions1
 module mod_basisfunctions
 
-use mod_parameters, only: n_order, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 
 implicit none
 

@@ -1,6 +1,7 @@
 module construct_matrix_mod
 
-use mod_parameters, only : n_var, n_order, n_degrees_1d
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees_1d
 
 implicit none
 
@@ -16,7 +17,8 @@ contains
                                      aux_nodes, harmonic_matrix)
 
     ! --- Modules
-    use mod_parameters,           only : n_tor, jorek_model, n_vertex_max, n_degrees, unified_element_matrix
+#include "mod_parameters.h"
+!use mod_parameters, unified_element_matrix
     use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
     USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
     use mod_boundary_matrix_open, only : boundary_matrix_open
@@ -274,6 +276,7 @@ contains
 subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_grouped, group_start_idx, group_size, n_batch, n_batch_elms_max, a_mat, rhs_vec, harmonic_matrix)
   
   use tr_module 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module
@@ -931,7 +934,8 @@ end subroutine construct_matrix
 !> Helps to interprete an element matrix index
 subroutine  decrypt_index(ind, ivertex, iorder, ivar, itor)
 
-  use mod_parameters,  only : n_tor, jorek_model, n_vertex_max, n_var, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 
   integer, intent(in)  :: ind     !< Element matrix index
   integer, intent(out) :: ivertex !< Vertex index

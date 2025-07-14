@@ -2,7 +2,8 @@
 !> The found Icoils try to match the external field of the jorek_restart.h5 plasma
 program jorek2_find_Icoils
 
-use mod_parameters, only: n_var, variable_names
+#include "mod_parameters.h"
+!use mod_parameters, variable_names
 use data_structure
 use phys_module
 use basis_at_gaussian

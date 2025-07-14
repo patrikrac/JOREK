@@ -42,7 +42,8 @@ module vacuum_response
   
     use mpi_mod
     use constants
-    use mod_parameters, only: n_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_tor
     use data_structure, only: type_node_list, type_bnd_element_list, type_bnd_node_list
     use phys_module,    only: central_mass, central_density
 
@@ -521,7 +522,8 @@ module vacuum_response
   subroutine read_starwall_response(my_id, sr, filename, n_bnd)
 
     use constants
-    use mod_parameters, only: n_tor, n_period
+#include "mod_parameters.h"
+!use mod_parameters, n_period
     use phys_module, only : resistive_wall
     use mpi_mod
 
@@ -1257,7 +1259,8 @@ module vacuum_response
   !> Write out information about the STARWALL response matrices.
   subroutine log_starwall_response(my_id, sr)
 
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: resistive_wall
     use mpi_mod
 
@@ -1890,7 +1893,8 @@ module vacuum_response
     freeboundary_equil, resistive_wall, index_min, index_max, rhs_loc, tstep, index_now, a_mat)
 
     use data_structure, only: type_node_list, type_bnd_node_list,type_bnd_element_list, type_bnd_element, type_SP_MATRIX
-    use mod_parameters, only: n_plane, n_var, n_tor
+#include "mod_parameters.h"
+!use mod_parameters, n_tor
     use gauss,          only: n_gauss, xgauss, wgauss
     use global_distributed_matrix, only: det_row_col, det_sparse_pos
     use basis_at_gaussian, only: H1, H1_s, HZ

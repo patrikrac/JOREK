@@ -3,7 +3,8 @@ subroutine grid_bezier_square_polar(nR, nZ, n_radial, R_begin, R_end, Z_begin, Z
   amin, fbnd, fpsi, mf, boundary, node_list, element_list)
 
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_neighbours, only: update_neighbours
 

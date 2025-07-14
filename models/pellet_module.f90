@@ -968,7 +968,8 @@ module pellet_module
 #ifdef USE_HDF5
     use hdf5
     use hdf5_io_module
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 #endif    
 
     implicit none
@@ -1292,7 +1293,8 @@ module pellet_module
   !! If it already exists the old handle is returned
   function get_pellet_derived_type() result(dtype_out)
     use mpi_mod
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
   
     implicit none
   

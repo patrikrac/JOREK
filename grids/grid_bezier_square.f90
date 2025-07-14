@@ -1,7 +1,8 @@
 !> Create a square grid based on the Bezier/modified cubic Hermite representation
 subroutine grid_bezier_square(nR,nZ,R_begin,R_end,Z_begin,Z_end,boundary,node_list,element_list)
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_neighbours, only: update_neighbours
 use phys_module, only: psi_axis_init, R_geo, Z_geo, n_radial, n_flux, XR_r, XR_z, SIG_r, SIG_z, bgf_r, bgf_z, rect_grid_vac_psi

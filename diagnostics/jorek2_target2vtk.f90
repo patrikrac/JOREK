@@ -6,7 +6,8 @@ program jorek_diagnostics
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-use mod_parameters, only: n_var
+#include "mod_parameters.h"
+!use mod_parameters, only: n_var
 use data_structure
 use phys_module
 use basis_at_gaussian

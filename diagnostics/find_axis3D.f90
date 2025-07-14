@@ -336,7 +336,8 @@ program find_axis3D
   
   contains
   subroutine step(i_elm,s_in,t_in,p_in,delta_p,delta_s,delta_t)
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     implicit none
 
     integer, intent(in)  :: i_elm

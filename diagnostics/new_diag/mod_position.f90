@@ -8,6 +8,7 @@ module mod_position
   
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use equil_info
   use data_structure

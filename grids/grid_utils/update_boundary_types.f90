@@ -11,6 +11,7 @@ subroutine update_boundary_types(element_list,node_list, across_xpoint)
   ! -------------------------------------------------------------------
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module, only: xcase
@@ -305,6 +306,7 @@ end subroutine update_boundary_types
 
 subroutine adjacent_elements(element_list,node_list,i_elm,i_vertex,side_max, elm_sum)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   
@@ -345,6 +347,7 @@ subroutine update_boundary_types_final(element_list,node_list)
   
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module, only: xcase, use_simple_bnd_types
@@ -720,6 +723,7 @@ subroutine update_boundary_types_final_old(element_list,node_list)
   
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module, only: xcase

@@ -2,6 +2,7 @@
 module nodes_elements
   
   use data_structure
+#include "mod_parameters.h"
   use mod_parameters
   
   type (type_node_list),       target :: node_list      !< List of grid nodes.

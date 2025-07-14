@@ -2,7 +2,8 @@ subroutine export_grid(node_list,element_list)
 !**************************************************************************
 ! export the grid and values of the nodes/elements                        *
 !**************************************************************************
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 
 implicit none

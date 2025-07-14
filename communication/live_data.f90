@@ -29,7 +29,8 @@ module live_data
   !> Allocate arrays of live data (called in initialise_parameters)
   subroutine allocate_live_data()
     
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use phys_module
     use pellet_module
     
@@ -273,7 +274,8 @@ module live_data
   !> Open file, write out headers and some parameters.
   subroutine init_live_data()
     
-    use mod_parameters,    only: n_tor, n_plane, n_period, jorek_model, variable_names, n_var
+#include "mod_parameters.h"
+!use mod_parameters, n_var
     use phys_module,   only: produce_live_data, mode, mode_type, xpoint, xcase, central_density, sqrt_mu0_rho0, sqrt_mu0_over_rho0, mu_zero
     
     implicit none
@@ -724,7 +726,8 @@ module live_data
   !> Write out data to text files during the code run.
   subroutine write_live_data(index)
     
-    use mod_parameters,  only: n_tor
+#include "mod_parameters.h"
+!use mod_parameters,  only: n_tor
     use phys_module, only: xtime, energies, produce_live_data, R_axis_t, Z_axis_t, Psi_axis_t,     &
       R_xpoint_t, Z_xpoint_t, psi_xpoint_t, R_bnd_t, Z_bnd_t, Psi_bnd_t,     &
       current_t, beta_p_t, beta_t_t, beta_n_t, density_in_t, density_out_t, pressure_in_t,               &

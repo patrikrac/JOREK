@@ -4,7 +4,8 @@ subroutine plot_solution(node_list,element_list,ivar,iharm,iangle,label)
 !-----------------------------------------------------------------------
 use constants
 use tr_module 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use basis_at_gaussian
 use phys_module

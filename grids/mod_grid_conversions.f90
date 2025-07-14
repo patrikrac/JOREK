@@ -19,7 +19,8 @@ contains
 subroutine set_high_order_sizes(element_list)
 
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_node_indices
 
@@ -85,7 +86,8 @@ end subroutine set_high_order_sizes
 subroutine set_high_order_sizes_on_axis(node_list,element_list)
 
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_node_indices
 use phys_module, only: fix_axis_nodes
@@ -148,7 +150,8 @@ subroutine align_2nd_derivatives(node_list,element_list, newnode_list,newelement
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_interp
 use phys_module, only: R_geo, Z_geo
@@ -383,7 +386,8 @@ subroutine approximate_2nd_derivatives(node_list,element_list)
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module, only: R_geo, Z_geo
 
@@ -620,7 +624,8 @@ subroutine transform_to_bi_quintic(node_list,element_list)
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module, only: R_geo, Z_geo
 

@@ -1,7 +1,9 @@
 module mod_parameters
 
-use mod_settings
-use mod_model_settings
+!use mod_settings
+!use mod_model_settings
+
+#include "mod_parameters.h"
 
 implicit none
 

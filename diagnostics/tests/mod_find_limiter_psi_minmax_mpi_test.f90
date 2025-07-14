@@ -64,7 +64,9 @@ end subroutine teardown
 !> linear variation of poloidal flux. The grid consists only
 !> of a single element
 subroutine test_find_limiter_psiminamx()
-  use mod_model_settings, only: var_psi
+  !use mod_model_settings, only: var_psi
+#include "mod_model_settings.h"
+
   use mod_boundary,       only: boundary_from_grid
   use phys_module,        only: FF_0
   use mod_interp,         only: interp

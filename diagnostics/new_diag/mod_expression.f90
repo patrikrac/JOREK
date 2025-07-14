@@ -15,6 +15,7 @@ module mod_expression
   
   
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use mod_position
   use phys_module

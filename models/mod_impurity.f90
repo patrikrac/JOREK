@@ -9,7 +9,8 @@ module mod_impurity
     use phys_module
     use mod_openadas
     use mod_coronal
-    use mod_parameters, only: with_impurities
+#include "mod_parameters.h"
+!use mod_parameters, only: with_impurities
 
     implicit none
 

@@ -10,7 +10,8 @@ subroutine element_matrix_fft(element, nodes, xpoint2, xcase2, R_axis, Z_axis, p
 !
 !---------------------------------------------------------------
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian
@@ -897,6 +898,7 @@ end subroutine my_fft
 subroutine get_auxiliary(eq)
   use data_structure
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module
   use mod_equations
@@ -911,6 +913,7 @@ end subroutine
 subroutine get_rhs(rhs_ij, eq)
   use data_structure
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module
   use mod_equations
@@ -937,6 +940,7 @@ end subroutine
 subroutine get_amat(amat_ij, eq)
   use data_structure
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module
   use mod_equations

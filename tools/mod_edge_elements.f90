@@ -208,7 +208,8 @@ end function elm_coords
 !> of an element, as it might then be recognized to be on a different side,
 !> and not included.
 function find_edge_element(this, i_elm, s, t, phi) result(i_elm_edge)
-  use mod_parameters, only: n_plane, n_period
+#include "mod_parameters.h"
+!use mod_parameters, n_period
   use constants, only: TWOPI
   class(edge_elements_patch), intent(in) :: this
   integer, intent(in)                    :: i_elm

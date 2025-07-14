@@ -1,7 +1,8 @@
 !> Fill the mode and mode_type arrays.
 subroutine det_modes()
   
-  use mod_parameters,  only: n_tor, n_period, n_coord_tor, n_coord_period
+#include "mod_parameters.h"
+!use mod_parameters, n_coord_period
   use phys_module, only: mode, mode_type, mode_coord, mode_coord_type
   
   implicit none

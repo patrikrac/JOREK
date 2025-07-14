@@ -6,7 +6,8 @@ subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcas
 !--------------------------------------------------------------------------------------------------------------------
 ! implements a boundary condition for zj, which allows the values of zj on the boundary to change during a simulation
 !--------------------------------------------------------------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

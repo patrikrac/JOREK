@@ -1,8 +1,8 @@
 !> Module containing plasma functions t
 module mod_plasma_functions 
-  
+#include "mod_model_settings.h"
   use phys_module
-  use mod_model_settings, only:  with_impurities, with_TiTe
+  !use mod_model_settings, only:  with_impurities, with_TiTe
   use constants
     
   implicit none

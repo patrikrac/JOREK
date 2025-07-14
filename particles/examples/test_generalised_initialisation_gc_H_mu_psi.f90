@@ -329,9 +329,10 @@ end function sup_gdf_psi_H_mu
 !>                 4) energy, 5) magnetic moment, 6) gyro angle, 7) charge
 subroutine gdf_psi_H_mu_sampler(n_x,x,st,time,i_elm,fields,x_min,x_max,&
 n_real_param,real_param,n_int_param,int_param)
+#include "mod_model_settings.h"
   use constants,          only: MU_ZERO,EL_CHG,ATOMIC_MASS_UNIT
   use phys_module,        only: central_density
-  use mod_model_settings, only: var_T,var_Vpar
+  !use mod_model_settings, only: var_T,var_Vpar
   use mod_sampling,       only: sample_chi_squared_3
   use mod_fields,         only: fields_base
   implicit none

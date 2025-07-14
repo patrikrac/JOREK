@@ -4,7 +4,8 @@ subroutine update_deltas(node_list, deltas)
 !---------------------------------------------------------------------
 use tr_module
 use data_structure, only: type_node_list, type_RHS
-use mod_parameters, only: n_tor, n_var, n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, n_degrees
 !use global_distributed_matrix
 
 implicit none

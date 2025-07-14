@@ -1,6 +1,7 @@
 !> Input parameters and physical variables.
 module phys_module
   
+#include "mod_parameters.h"
   use mod_parameters
   use constants
   use data_structure              !< Added in order to dynamically allocate pellets

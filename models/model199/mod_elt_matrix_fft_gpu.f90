@@ -8,7 +8,8 @@ module mod_elt_matrix_fft_gpu
                                   i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, element_opt, nodes_opt, aux_nodes_opt)
     
       use constants
-      use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
       use data_structure
       use gauss
       use basis_at_gaussian

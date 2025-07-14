@@ -8,7 +8,8 @@
 subroutine Ref_Add_Elements(node_list,element_list,iref,idir,lambda_ref, mu_ref, &
 			    P5,P6,P7,P8,P9,istatus)
 
- use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
  use data_structure
 
 implicit none 
@@ -90,7 +91,7 @@ implicit none
 
 
        !**************************************************
-       ! Bézier coefficients of son elements (idir=1)    *
+       ! Bï¿½zier coefficients of son elements (idir=1)    *
        !**************************************************
      
        lambda = lambda_ref
@@ -171,7 +172,7 @@ implicit none
        element_list%n_elements= new_elm2
        
       !**************************************************
-      ! Bézier coefficients of son elements(idir=2)     *
+      ! Bï¿½zier coefficients of son elements(idir=2)     *
       !**************************************************
 
        lambda = 1.
@@ -272,7 +273,7 @@ implicit none
 
 
       !**************************************************
-      ! Bézier coefficients of son elements  (idir = 3) *
+      ! Bï¿½zier coefficients of son elements  (idir = 3) *
       !**************************************************
 
        lambda = lambda_ref

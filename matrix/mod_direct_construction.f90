@@ -8,7 +8,8 @@ contains
 
   subroutine update_pc_mat(pc, a_mat, mhd_sim)
 
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
+!use mod_parameters, n_var
     use mpi_mod
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
@@ -33,7 +34,8 @@ contains
 
     use tr_module
     use mod_integer_types
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
+!use mod_parameters, n_var
     use data_structure, only: type_SP_MATRIX, type_PRECOND
     use mod_simulation_data, only: type_MHD_SIM
     use mod_global_matrix_structure, only: global_matrix_structure

@@ -291,7 +291,8 @@ end subroutine load_eckstein_data
 subroutine do_particle_sputter(this, sim, ev)
   use mpi_mod
   use mod_atomic_elements, only: element_symbols
-  use mod_parameters, only: n_plane, n_period
+#include "mod_parameters.h"
+!use mod_parameters, n_period
   use mod_interp, only: interp_RZ
   class(particle_sputter), intent(inout) :: this
   type(particle_sim), intent(inout)      :: sim
@@ -1026,7 +1027,8 @@ subroutine project_sputter_vars_on_edge(sim, n_relative, background_species, coe
   use mod_edge_elements, only: edge_elements
   use mod_atomic_elements, only: atomic_weights
   use phys_module, only: central_mass, xpoint, xcase
-  use mod_parameters, only: n_plane, n_period
+#include "mod_parameters.h"
+!use mod_parameters, n_period
 
   type(particle_sim), intent(in)                     :: sim
   real*8, dimension(:), intent(inout)                :: n_relative !< array of the fraction of density of different species in the plasma

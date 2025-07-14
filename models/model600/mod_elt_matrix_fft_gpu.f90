@@ -14,6 +14,7 @@ module mod_elt_matrix_fft_gpu
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
   use constants
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use gauss
@@ -30,7 +31,7 @@ module mod_elt_matrix_fft_gpu
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
   use mod_impurity, only: radiation_function, radiation_function_linear
   use mod_sources
-  use mod_model_settings
+  !use mod_model_settings
   use mod_plasma_functions
 #ifdef USE_GPU
   use mod_elm_apply_fft_gpu, only: ELM_apply_fft

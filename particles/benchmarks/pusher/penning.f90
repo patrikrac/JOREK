@@ -15,7 +15,8 @@ use phys_module
 use basis_at_gaussian
 use particle_tracer
 use mod_coordinate_transforms ! For solution of penning trap trajectory
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use constants
 use mod_fields_linear
 use mod_export_restart

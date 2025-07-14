@@ -5,7 +5,8 @@
 !> If you don't know the coil currents use jorek2_find_Icoils
 program jorek2_psi_at_RZ
 
-use mod_parameters, only: n_var, variable_names
+#include "mod_parameters.h"
+!use mod_parameters, variable_names
 use data_structure
 use phys_module
 use basis_at_gaussian
