@@ -115,6 +115,7 @@ module mod_boundary
     element_list, bnd_node_list, bnd_elm_list)
 
     use data_structure
+#include "mod_parameters.h"
 
     implicit none
 
