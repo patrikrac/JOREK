@@ -47,13 +47,13 @@ subroutine boundary_check(my_id)
     write(*,*) '************************************'
   endif
 
-  call tr_allocate(val_integral,1,sr%n_tor,"val_integral",CAT_GRID)
-  call tr_allocate(err_integral,1,sr%n_tor,"err_integral",CAT_GRID)
+  call tr_allocate(val_integral,1,sr%n_tor_sr,"val_integral",CAT_GRID)
+  call tr_allocate(err_integral,1,sr%n_tor_sr,"err_integral",CAT_GRID)
   call tr_allocate(psibnd_vec,1,n_dof_starwall,"psibnd_vec",CAT_GRID)
   call tr_allocate(psibnd_coils,1,n_dof_starwall,"psibnd_vec",CAT_GRID)
   call tr_allocate(dpsibnd_vec,1,n_dof_starwall,"dpsibnd_vec",CAT_GRID)
-  call tr_allocate(B_par,1,sr%n_tor,"B_par",CAT_GRID)
-  call tr_allocate(B_par_v,1,sr%n_tor,"B_par_v",CAT_GRID)
+  call tr_allocate(B_par,1,sr%n_tor_sr,"B_par",CAT_GRID)
+  call tr_allocate(B_par_v,1,sr%n_tor_sr,"B_par_v",CAT_GRID)
   val_integral(:) = 0.d0
   err_integral(:) = 0.d0
   B_par(:)        = 0.d0
@@ -124,7 +124,7 @@ subroutine boundary_check(my_id)
 !$omp     xjac, e_par, B_par, step)                                                                &
 !$omp   private(l_starwall, i_vertex, i_dof, l_tor, P, P_s, P_t, P_st, P_ss, P_tt, P_R, P_Z, B_pol,&
 !$omp     i_node, i_node_bnd, i_size, i_resp_old, i_resp, i_resp_0, basfunc_i, B_par_v_tmp)
-      L_LS: do l_starwall = 1, sr%n_tor
+      L_LS: do l_starwall = 1, sr%n_tor_sr
 
         l_tor = sr%i_tor(l_starwall)
 
@@ -153,7 +153,7 @@ subroutine boundary_check(my_id)
 
             i_resp_old  = response_index(i_node_bnd,l_starwall,i_dof)
 
-            i_resp   = (bnd_node_list%bnd_node(i_node_bnd)%index_starwall(1) - 1)*sr%n_tor &
+            i_resp   = (bnd_node_list%bnd_node(i_node_bnd)%index_starwall(1) - 1)*sr%n_tor_sr &
                      + bnd_node_list%bnd_node(i_node_bnd)%n_dof*(l_starwall-1) &
                      + bnd_node_list%bnd_node(i_node_bnd)%index_starwall(i_dof)-bnd_node_list%bnd_node(i_node_bnd)%index_starwall(1) + 1
                    

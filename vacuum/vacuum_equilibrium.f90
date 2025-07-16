@@ -30,7 +30,7 @@ module vacuum_equilibrium
     integer              :: i_start_coil, i_end_coil                                 !Indices for SW coils 
     character(len=512)   :: comment
     
-    if ( sr%n_tor == 0 ) return
+    if ( sr%n_tor_sr == 0 ) return
     if ( sr%i_tor(1) /= 1 ) return ! external fields not necessary in this case
     
     if (sr%ncoil /= 0 ) starwall_equil_coils = .true.  ! Use STARWALL PF coils if provided

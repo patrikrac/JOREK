@@ -683,7 +683,7 @@ mpi_required = 0
     a_mat%ncpu = n_cpu
     
     mhd_sim%local_elms    => local_elms
-    mhd_sim%sr_n_tor      = sr%n_tor
+    mhd_sim%sr_n_tor      = sr%n_tor_sr
     
     call distribute_nodes_elements(id_elements, n_cpu, index_size, mhd_sim%node_list, mhd_sim%element_list, .false., mhd_sim%local_elms, & 
                                    mhd_sim%n_local_elms, restart, freeboundary, a_mat)    

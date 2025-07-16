@@ -39,7 +39,7 @@ module mod_simulation_data
     logical                                       :: freeboundary
     logical                                       :: restart
     
-    integer                                       :: sr_n_tor !< to pass sr%n_tor for direct construction
+    integer                                       :: sr_n_tor !< to pass sr%n_tor_sr for direct construction
   end type type_MHD_SIM
   
   contains

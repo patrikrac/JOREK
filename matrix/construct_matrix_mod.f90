@@ -816,7 +816,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Add vacuum response (boundary integral) for free boundary computations
   !TODO: Currently unsuported by the GPU implementation
 #ifndef USE_GPU
-  if ( freeboundary .and. ( sr%n_tor /= 0 ) ) then
+  if ( freeboundary .and. ( sr%n_tor_sr /= 0 ) ) then
     call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
                                   resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
   endif

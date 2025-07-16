@@ -57,7 +57,7 @@ type, extends(action) :: jorek_timestep_action
   logical                                       :: freeboundary
   logical                                       :: restart
   
-  integer                                       :: sr_n_tor !< to pass sr%n_tor for direct construction
+  integer                                       :: sr_n_tor !< to pass sr%n_tor_sr for direct construction
 
   ! Optionally update the start time of anohter event
   type(event), pointer :: extra_event => null()
@@ -221,7 +221,7 @@ subroutine setup_solvers(this, sim)
   this%mhd_sim%bnd_node_list => bnd_node_list
   this%mhd_sim%bnd_elm_list  => bnd_elm_list
     
-  this%mhd_sim%sr_n_tor      = sr%n_tor  
+  this%mhd_sim%sr_n_tor      = sr%n_tor_sr  
   
   call distribute_nodes_elements(id_elements, this%mhd_sim%n_cpu, index_size, this%mhd_sim%node_list, this%mhd_sim%element_list, .false., this%mhd_sim%local_elms, & 
                                    this%mhd_sim%n_local_elms, this%mhd_sim%restart, this%mhd_sim%freeboundary, this%a_mat)
