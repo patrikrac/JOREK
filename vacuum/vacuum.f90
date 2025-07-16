@@ -96,7 +96,7 @@ module vacuum
     integer :: npot_w                 = -1
     integer :: n_w                    = -1
     integer :: ntri_w                 = -1
-    integer :: n_tor                  = -1
+    integer :: n_tor_sr                  = -1
     integer :: n_tor0                 = -1
 
     ! --- Additional STARWALL input parameters (version >= 5)
@@ -478,7 +478,7 @@ module vacuum
     sr%npot_w = 0
     sr%n_w    = 0
     sr%ntri_w = 0
-    sr%n_tor  = 0
+    sr%n_tor_sr  = 0
     sr%n_tor0 = 0
 
     do i=1, MAX_COILS
@@ -510,7 +510,7 @@ module vacuum
     
     ! --- Free boundary conditions only if STARWALL response provided for this toroidal harmonic
     is_freebound = .false.
-    do i = 1, sr%n_tor
+    do i = 1, sr%n_tor_sr
       is_freebound = is_freebound .or. ( i_tor == sr%i_tor(i) )
     end do
     
