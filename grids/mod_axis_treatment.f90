@@ -7,7 +7,7 @@
 !!   4: d^2/dRdZ (actually not used, but forced to zero)
 !! - For further details, refer to the JOREK wiki at https://www.jorek.eu/wiki/doku.php?id=grid-axis
 module mod_axis_treatment
-
+#include "mod_parameters.h"
 contains
 
 ! Transform basis functions for the axis nodes. This will solve for new degrees of freedom at the axis.
