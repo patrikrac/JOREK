@@ -48,7 +48,7 @@ module mod_model_settings
   integer, parameter :: var_uZ     = 0                       ! place of variable velocity 2                  (UZ)
   integer, parameter :: var_up     = 0                       ! place of variable velocity 3                  (Up)
   integer, parameter :: var_rho    = 5                       ! place of variable density                     (r or rho)
-  integer, parameter :: var_Psi    = 1                       ! place of variable psi/mag pot 3               (ps or A3)  
+  integer, parameter :: var_psi    = 1                       ! place of variable psi/mag pot 3               (ps or A3)  
   integer, parameter :: var_Phi    = 2                       ! place of variable velocity stream function    (Phi)
   integer, parameter :: var_u      = var_Phi                 ! alias for velocity stream function            (u)
   integer, parameter :: var_zj     = 3                       ! place of variable toroidal current density    (zj)

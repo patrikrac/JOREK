@@ -168,16 +168,16 @@ do i=1,2    ! sum over 2 verices
         end do
         
         do in=1,n_tor
-          Psi0_s(mp,ms)  = Psi0_s(mp,ms)  + nodes(i)%values(in,j2,var_Psi)*element_size_ij*H1_s(i,j,ms) *HZ(in,mp)
-          Psi0_t(mp,ms)  = Psi0_t(mp,ms)  + nodes(i)%values(in,j3,var_Psi)*element_size_ij*H1(i,j,ms)   *HZ(in,mp)  *element_size_perp
-          Psi0_p(mp,ms)  = Psi0_p(mp,ms)  + nodes(i)%values(in,j2,var_Psi)*element_size_ij*H1(i,j,ms)   *HZ_p(in,mp)
-          Psi0_ss(mp,ms) = Psi0_ss(mp,ms) + nodes(i)%values(in,j2,var_Psi)*element_size_ij*H1_ss(i,j,ms)*HZ(in,mp)
-          Psi0_st(mp,ms) = Psi0_st(mp,ms) + nodes(i)%values(in,j3,var_Psi)*element_size_ij*H1_s(i,j,ms) *HZ(in,mp)  *element_size_perp
-          Psi0_sp(mp,ms) = Psi0_sp(mp,ms) + nodes(i)%values(in,j2,var_Psi)*element_size_ij*H1_s(i,j,ms) *HZ_p(in,mp)
-          Psi0_tp(mp,ms) = Psi0_tp(mp,ms) + nodes(i)%values(in,j3,var_Psi)*element_size_ij*H1(i,j,ms)   *HZ_p(in,mp)*element_size_perp
-          Psi0_pp(mp,ms) = Psi0_pp(mp,ms) + nodes(i)%values(in,j2,var_Psi)*element_size_ij*H1(i,j,ms)   *HZ_pp(in,mp)
-          Psi0_tt(mp,ms) = Psi0_tt(mp,ms) - 6.d0*(nodes(i)%values(in,j2,var_Psi)*element_size_ij + 2.d0*nodes(i)%values(in,j3,var_Psi)*element%size(i2,j3) &
-                         - nodes2(i)%values(in,j2,var_Psi)*element%size(i3,j2) - nodes2(i)%values(in,j3,var_Psi)*element%size(i3,j3))*H1(i,j,ms)*HZ(in,mp)
+          Psi0_s(mp,ms)  = Psi0_s(mp,ms)  + nodes(i)%values(in,j2,var_psi)*element_size_ij*H1_s(i,j,ms) *HZ(in,mp)
+          Psi0_t(mp,ms)  = Psi0_t(mp,ms)  + nodes(i)%values(in,j3,var_psi)*element_size_ij*H1(i,j,ms)   *HZ(in,mp)  *element_size_perp
+          Psi0_p(mp,ms)  = Psi0_p(mp,ms)  + nodes(i)%values(in,j2,var_psi)*element_size_ij*H1(i,j,ms)   *HZ_p(in,mp)
+          Psi0_ss(mp,ms) = Psi0_ss(mp,ms) + nodes(i)%values(in,j2,var_psi)*element_size_ij*H1_ss(i,j,ms)*HZ(in,mp)
+          Psi0_st(mp,ms) = Psi0_st(mp,ms) + nodes(i)%values(in,j3,var_psi)*element_size_ij*H1_s(i,j,ms) *HZ(in,mp)  *element_size_perp
+          Psi0_sp(mp,ms) = Psi0_sp(mp,ms) + nodes(i)%values(in,j2,var_psi)*element_size_ij*H1_s(i,j,ms) *HZ_p(in,mp)
+          Psi0_tp(mp,ms) = Psi0_tp(mp,ms) + nodes(i)%values(in,j3,var_psi)*element_size_ij*H1(i,j,ms)   *HZ_p(in,mp)*element_size_perp
+          Psi0_pp(mp,ms) = Psi0_pp(mp,ms) + nodes(i)%values(in,j2,var_psi)*element_size_ij*H1(i,j,ms)   *HZ_pp(in,mp)
+          Psi0_tt(mp,ms) = Psi0_tt(mp,ms) - 6.d0*(nodes(i)%values(in,j2,var_psi)*element_size_ij + 2.d0*nodes(i)%values(in,j3,var_psi)*element%size(i2,j3) &
+                         - nodes2(i)%values(in,j2,var_psi)*element%size(i3,j2) - nodes2(i)%values(in,j3,var_psi)*element%size(i3,j3))*H1(i,j,ms)*HZ(in,mp)
 
           zj0(mp,ms) = zj0(mp,ms) + nodes(i)%values(in,j2,var_zj)*element_size_ij*H1(i,j,ms)*HZ(in,mp)
         end do

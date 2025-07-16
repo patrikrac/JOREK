@@ -167,7 +167,7 @@ module mod_model_settings
         term_names(k_var, 1:n_terms_rho ) = rho_term_names(:) 
       else if (k_var == var_T   ) then
         term_names(k_var, 1:n_terms_T   ) = T_term_names(:) 
-      else if (k_var == var_vpar) then
+      else if (k_var == var_Vpar) then
         term_names(k_var, 1:n_terms_vpar) = vpar_term_names(:)
       else if (k_var == var_rhon) then
         term_names(k_var, 1:n_terms_rhon) = rhon_term_names(:)

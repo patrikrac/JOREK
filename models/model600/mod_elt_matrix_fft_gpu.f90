@@ -2326,21 +2326,21 @@ module mod_elt_matrix_fft_gpu
                 !###################################################################################################
     
                 if ( with_vpar ) then
-                  rhs_ij(var_vpar) = - v * F0 / BigR * P0_p                                                                 * xjac * tstep * factor(var_vpar,1) &
-                                    - v * (P0_s * ps0_t - P0_t * ps0_s)                                                           * tstep * factor(var_vpar,1) &
+                  rhs_ij(var_Vpar) = - v * F0 / BigR * P0_p                                                                 * xjac * tstep * factor(var_Vpar,1) &
+                                    - v * (P0_s * ps0_t - P0_t * ps0_s)                                                           * tstep * factor(var_Vpar,1) &
     
                                     ! Not to be included in the conservative form
-                                    - v*(particle_source(ms,mt,ife)+source_pellet+source_bg_drift+source_imp_drift) * vpar0 * BB2 * BigR   * xjac * tstep * factor(var_vpar,2) &
+                                    - v*(particle_source(ms,mt,ife)+source_pellet+source_bg_drift+source_imp_drift) * vpar0 * BB2 * BigR   * xjac * tstep * factor(var_Vpar,2) &
                                         * (1.d0 - fact_conservative_u)  &          
                                                                                                                           
-                                    - 0.5d0 * r0 * vpar0**2 * BB2 * (ps0_s * v_t - ps0_t * v_s)                                   * tstep * factor(var_vpar,3) &
-                                    - 0.5d0 * v  * vpar0**2 * BB2 * (ps0_s * r0_t - ps0_t * r0_s)                                 * tstep * factor(var_vpar,3) &
-                                    + 0.5d0 * v  * vpar0**2 * BB2 * F0 / BigR * r0_p                                       * xjac * tstep * factor(var_vpar,3) &
+                                    - 0.5d0 * r0 * vpar0**2 * BB2 * (ps0_s * v_t - ps0_t * v_s)                                   * tstep * factor(var_Vpar,3) &
+                                    - 0.5d0 * v  * vpar0**2 * BB2 * (ps0_s * r0_t - ps0_t * r0_s)                                 * tstep * factor(var_Vpar,3) &
+                                    + 0.5d0 * v  * vpar0**2 * BB2 * F0 / BigR * r0_p                                       * xjac * tstep * factor(var_Vpar,3) &
                                     
-                                    - visco_par_num * (v_xx + v_x/Bigr + v_yy)*(vpar0_xx + vpar0_x/Bigr + vpar0_yy) * BigR * xjac * tstep * factor(var_vpar,4) &
+                                    - visco_par_num * (v_xx + v_x/Bigr + v_yy)*(vpar0_xx + vpar0_x/Bigr + vpar0_yy) * BigR * xjac * tstep * factor(var_Vpar,4) &
                                     
-                                    + zeta * v * delta_g(mp,var_vpar,ms,mt,ife) * r0_corr * F0**2 / BigR                       * xjac         * factor(var_vpar,5) &
-                                    + zeta * v * r0_corr * vpar0 * (ps0_x * delta_ps_x + ps0_y * delta_ps_y) / BigR        * xjac         * factor(var_vpar,5) &
+                                    + zeta * v * delta_g(mp,var_Vpar,ms,mt,ife) * r0_corr * F0**2 / BigR                       * xjac         * factor(var_Vpar,5) &
+                                    + zeta * v * r0_corr * vpar0 * (ps0_x * delta_ps_x + ps0_y * delta_ps_y) / BigR        * xjac         * factor(var_Vpar,5) &
     
                                     ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                                     ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):
@@ -2350,49 +2350,49 @@ module mod_elt_matrix_fft_gpu
                                         - v * F0 / BigR * (r0 * vpar0_p + r0_p * vpar0) * vpar0 * BB2 * xjac * tstep  &
                                         - v * r0 * (vpar0_x * ps0_y - vpar0_y * ps0_x)  * vpar0 * BB2 * xjac * tstep  &
                                         - v * vpar0 * (r0_x * ps0_y - r0_y * ps0_x)     * vpar0 * BB2 * xjac * tstep  &
-                                                              ) * factor(var_vpar,2)&
+                                                              ) * factor(var_Vpar,2)&
     
                               - tgnum_vpar * 0.25d0 * r0 * Vpar0**2 * BB2                                                                 &
                                         * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR                        &
-                                        * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac                      )        * xjac * tstep * tstep * factor(var_vpar,6)&
+                                        * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac                      )        * xjac * tstep * tstep * factor(var_Vpar,6)&
                               - tgnum_vpar * 0.25d0 * v  * Vpar0**2 * BB2 * (1.d0 - fact_conservative_u)                                  &
                                         * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR                        &
-                                        * (-(ps0_s * r0_t    - ps0_t * r0_s)   /xjac + F0 / BigR * r0_p)           * xjac * tstep * tstep * factor(var_vpar,6)&
+                                        * (-(ps0_s * r0_t    - ps0_t * r0_s)   /xjac + F0 / BigR * r0_p)           * xjac * tstep * tstep * factor(var_Vpar,6)&
                 !=============================== New TG_num terms==================================
                               - tgnum_vpar * 0.25d0 * vpar0 * Vpar0**2 * BB2 * fact_conservative_u            &
                                         * (-(ps0_s * r0_t - ps0_t * r0_s)/xjac + F0 / BigR * r0_p) / BigR     &
-                                        * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac)  * xjac * tstep * tstep * factor(var_vpar,6)&
+                                        * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac)  * xjac * tstep * tstep * factor(var_Vpar,6)&
                 !===============================End of new TG_num terms============================
                     
                                     + (1.d0 - delta_n_convection) * (     &
-                                      - v *((r0+alpha_e*rimp0) * rn0 * Sion_T) * vpar0 * BB2 * BigR                * xjac * tstep * factor(var_vpar,7)&
-                                      + v *((r0+alpha_e*rimp0) * (r0-rimp0) * Srec_T) * vpar0 * BB2 * BigR         * xjac * tstep * factor(var_vpar,8)&
+                                      - v *((r0+alpha_e*rimp0) * rn0 * Sion_T) * vpar0 * BB2 * BigR                * xjac * tstep * factor(var_Vpar,7)&
+                                      + v *((r0+alpha_e*rimp0) * (r0-rimp0) * Srec_T) * vpar0 * BB2 * BigR         * xjac * tstep * factor(var_Vpar,8)&
                                       ) 
                         
                   if (normalized_velocity_profile) then
-                    rhs_ij(var_vpar) = rhs_ij(var_vpar) - (visco_par + visco_par_sc_num * tau_sc) * (v_x * (vpar0_x-Vt0_x) + v_y * (vpar0_y-Vt0_y)) * BigR* xjac * tstep * factor(var_vpar,9 ) 
+                    rhs_ij(var_Vpar) = rhs_ij(var_Vpar) - (visco_par + visco_par_sc_num * tau_sc) * (v_x * (vpar0_x-Vt0_x) + v_y * (vpar0_y-Vt0_y)) * BigR* xjac * tstep * factor(var_Vpar,9 ) 
                   else
-                    rhs_ij(var_vpar) = rhs_ij(var_vpar) - (visco_par + visco_par_sc_num * tau_sc) * (v_x * (vpar0_x * F0**2 / BigR**2 - 2.d0 * vpar0 * F0**2 / BigR**3  - 2.d0 * PI * F0 * Omega_tor0_x ) & 
-                                                      + v_y * (vpar0_y * F0**2 / BigR**2 - 2.d0 * PI * F0 * Omega_tor0_y) ) * BigR* xjac * tstep  * factor(var_vpar,9 )
+                    rhs_ij(var_Vpar) = rhs_ij(var_Vpar) - (visco_par + visco_par_sc_num * tau_sc) * (v_x * (vpar0_x * F0**2 / BigR**2 - 2.d0 * vpar0 * F0**2 / BigR**3  - 2.d0 * PI * F0 * Omega_tor0_x ) & 
+                                                      + v_y * (vpar0_y * F0**2 / BigR**2 - 2.d0 * PI * F0 * Omega_tor0_y) ) * BigR* xjac * tstep  * factor(var_Vpar,9 )
                   endif
     
                   if (NEO) then
-                    rhs_ij(var_vpar) =  rhs_ij(var_vpar)  + amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)  &
+                    rhs_ij(var_Vpar) =  rhs_ij(var_Vpar)  + amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)  &
                               * v * ( r0 * (ps0_x * u0_x + ps0_y * u0_y)                             &
                                     + tauIC*2.   * (ps0_x * Pi0_x + ps0_y * Pi0_y)                   &
-                                    + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (ps0_x * Ti0_x + ps0_y * Ti0_y) - r0 * Vpar0 * Btheta2) * xjac * tstep * factor(var_vpar,10) * BigR
+                                    + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (ps0_x * Ti0_x + ps0_y * Ti0_y) - r0 * Vpar0 * Btheta2) * xjac * tstep * factor(var_Vpar,10) * BigR
                   endif
       
-                  rhs_ij_k(var_vpar) = + 0.5d0 * r0 * vpar0**2 * BB2 * F0 / BigR * v_p                 * xjac * tstep * factor(var_vpar,3) &
+                  rhs_ij_k(var_Vpar) = + 0.5d0 * r0 * vpar0**2 * BB2 * F0 / BigR * v_p                 * xjac * tstep * factor(var_Vpar,3) &
       
                     - tgnum_vpar * 0.25d0 * r0 * Vpar0**2 * BB2 &
                               * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR  &
-                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_vpar,6)& 
+                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_Vpar,6)& 
                 !=============================== New TG_num terms==================================
     
                     - tgnum_vpar * 0.25d0 * vpar0 * Vpar0**2 * BB2 * fact_conservative_u &
                               * (-(ps0_s * r0_t - ps0_t * r0_s)/xjac + F0 / BigR * r0_p) / BigR  &
-                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_vpar,6)
+                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_Vpar,6)
     
                 !===============================End of new TG_num terms============================
                 end if ! (with_vpar)
@@ -3166,7 +3166,7 @@ module mod_elt_matrix_fft_gpu
                       ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	 
                       amat_n(var_u,var_rho) = - BigR * vpar0 * F0 * rho_p * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep * fact_conservative_u
     
-                      if (with_vpar) amat(var_u,var_vpar) = 0.d0
+                      if (with_vpar) amat(var_u,var_Vpar) = 0.d0
     
                       if ( with_TiTe ) then ! (with_TiTe) **********************************************
                         amat(var_u,var_Ti) = - BigR**2 * (v_s * r0_t * Ti   - v_t * r0_s * Ti)           * theta * tstep  &
@@ -3190,7 +3190,7 @@ module mod_elt_matrix_fft_gpu
                                     + aki_neo_prof(ms,mt,ife) *tauIC*2. * r0 *(ps0_x*Ti_x + ps0_y*Ti_y)) * BigR * xjac * theta * tstep 
     
                           if ( with_vpar ) &
-                          amat(var_u,var_vpar) =  amat(var_u,var_vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
+                          amat(var_u,var_Vpar) =  amat(var_u,var_Vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
                                     * BigR * xjac * tstep * theta
                         endif
     
@@ -3244,7 +3244,7 @@ module mod_elt_matrix_fft_gpu
                                     + aki_neo_prof(ms,mt,ife) *tauIC * r0 *(ps0_x*T_x + ps0_y*T_y)) * BigR * xjac * theta * tstep
     
                           if ( with_vpar ) &
-                          amat(var_u,var_vpar) = amat(var_u,var_vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
+                          amat(var_u,var_Vpar) = amat(var_u,var_Vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
                                     * BigR * xjac * tstep * theta
                         endif
     
@@ -3253,7 +3253,7 @@ module mod_elt_matrix_fft_gpu
                       if (with_vpar) then
                         ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	     	    	     	  
-                        amat(var_u,var_vpar) =   amat(var_u,var_vpar)   &
+                        amat(var_u,var_Vpar) =   amat(var_u,var_Vpar)   &
                               + fact_conservative_u * ( & 
                                   - BigR * vpar * F0 * r0_p                          * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep &
                                   - BigR**2 * r0 * (vpar_x * ps0_y - vpar_y * ps0_x) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep &
@@ -3262,7 +3262,7 @@ module mod_elt_matrix_fft_gpu
     
                         ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	 
-                        amat_n(var_u,var_vpar) = - BigR * r0 * F0 * vpar_p * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep * fact_conservative_u
+                        amat_n(var_u,var_Vpar) = - BigR * r0 * F0 * vpar_p * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep * fact_conservative_u
                       endif ! /with_vpar
     
                       if (with_neutrals) then
@@ -3398,7 +3398,7 @@ module mod_elt_matrix_fft_gpu
                       end if ! (with_TiTe)
     
                       if ( with_vpar ) then
-                        amat(var_rho,var_vpar) = + v * F0 / BigR * Vpar * r0_p                * xjac * theta * tstep &
+                        amat(var_rho,var_Vpar) = + v * F0 / BigR * Vpar * r0_p                * xjac * theta * tstep &
                                                 + v * Vpar * (r0_s * ps0_t - r0_t * ps0_s)          * theta * tstep &
                                                 + v * r0 * (vpar_s * ps0_t - vpar_t * ps0_s)        * theta * tstep &
                                             
@@ -3406,11 +3406,11 @@ module mod_elt_matrix_fft_gpu
                                                       * (r0_x * ps0_y - r0_y * ps0_x + F0 / BigR * r0_p)                                &
                                                       * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * theta * tstep * tstep 
       
-                        amat_k(var_rho,var_vpar) = + tgnum_rho * 0.25d0 / BigR * 2.d0*vpar0*vpar                            &
+                        amat_k(var_rho,var_Vpar) = + tgnum_rho * 0.25d0 / BigR * 2.d0*vpar0*vpar                            &
                                         * (r0_x * ps0_y - r0_y * ps0_x + F0 / BigR * r0_p)                               &
                                         * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
       
-                        amat_n(var_rho,var_vpar) = + v * r0 * F0 / BigR * vpar_p                 * xjac * theta * tstep
+                        amat_n(var_rho,var_Vpar) = + v * r0 * F0 / BigR * vpar_p                 * xjac * theta * tstep
                       end if ! (with_vpar)
     
                       if (with_neutrals) then
@@ -3448,7 +3448,7 @@ module mod_elt_matrix_fft_gpu
                       
                       if ( with_vpar ) then
       
-                        amat(var_vpar,var_psi) = v * r0_corr * vpar0 / BigR * (ps0_x * psi_x + ps0_y * psi_y) * xjac * (1.d0 + zeta) &
+                        amat(var_Vpar,var_psi) = v * r0_corr * vpar0 / BigR * (ps0_x * psi_x + ps0_y * psi_y) * xjac * (1.d0 + zeta) &
       
                                   + v * (P0_s * psi_t - P0_t * psi_s)                                       * theta * tstep &
       
@@ -3505,33 +3505,33 @@ module mod_elt_matrix_fft_gpu
     !===============================End of new TG_num terms============================
       
                         if (normalized_velocity_profile) then
-                          amat(var_vpar,var_psi) = amat(var_vpar,var_psi)  - (visco_par + visco_par_sc_num * tau_sc) * (v_x * Vt_x_psi   + v_y * Vt_y_psi) * BigR * xjac * theta * tstep      
+                          amat(var_Vpar,var_psi) = amat(var_Vpar,var_psi)  - (visco_par + visco_par_sc_num * tau_sc) * (v_x * Vt_x_psi   + v_y * Vt_y_psi) * BigR * xjac * theta * tstep      
                         else
-                          amat(var_vpar,var_psi) = amat(var_vpar,var_psi)  - (visco_par + visco_par_sc_num * tau_sc) * 2.d0 * PI * F0 * (v_x * Omega_tor_x_psi + v_y * Omega_tor_y_psi) * BigR * xjac * theta * tstep 
+                          amat(var_Vpar,var_psi) = amat(var_Vpar,var_psi)  - (visco_par + visco_par_sc_num * tau_sc) * 2.d0 * PI * F0 * (v_x * Omega_tor_x_psi + v_y * Omega_tor_y_psi) * BigR * xjac * theta * tstep 
                         endif
       
-                        amat_k(var_vpar,var_psi) = - 0.5d0 * r0 * vpar0**2 * BB2_psi * F0 / BigR * v_p    * xjac * theta * tstep 
-                        amat(var_vpar,var_u) = 0.d0
+                        amat_k(var_Vpar,var_psi) = - 0.5d0 * r0 * vpar0**2 * BB2_psi * F0 / BigR * v_p    * xjac * theta * tstep 
+                        amat(var_Vpar,var_u) = 0.d0
     
                         !---------------------------------------- NEO
                         if ( NEO ) then
-                          amat(var_vpar,var_psi) = amat(var_vpar,var_psi) &
+                          amat(var_Vpar,var_psi) = amat(var_Vpar,var_psi) &
                               - v * amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)*(r0 * (psi_x*u0_x + psi_y*u0_y) + tauIC*2.*(psi_x*Pi0_x + psi_y*Pi0_y) &
                               + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (psi_x*Ti0_x + psi_y*Ti0_y)) * BigR * xjac * theta * tstep                   &
                               - v * amu_neo_prof(ms,mt,ife) * (-Btheta2_psi)*BB2/((Btheta2+epsil)**2) * (r0*(ps0_x*u0_x+ps0_y*u0_y)                         &
                                                             + tauIC*2.*(ps0_x*Pi0_x+ps0_y*Pi0_y)                                                    &                     
                               + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (ps0_x*Ti0_x + ps0_y*Ti0_y)) * BigR * xjac * theta * tstep
       
-                          amat(var_vpar,var_u) =  amat(var_vpar,var_u) &
+                          amat(var_Vpar,var_u) =  amat(var_Vpar,var_u) &
                               -v * amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil) * r0 * (ps0_x*u_x + ps0_y*u_y) * BigR * xjac * theta * tstep 
                         endif
                         !---------------------------------------- NEO
       
                         ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):
-                        amat(var_vpar,var_u) = amat(var_vpar,var_u) - v * (r0_x_hat * u_y - r0_y_hat * u_x) * vpar0 * BB2 * theta * xjac * tstep * fact_conservative_u
+                        amat(var_Vpar,var_u) = amat(var_Vpar,var_u) - v * (r0_x_hat * u_y - r0_y_hat * u_x) * vpar0 * BB2 * theta * xjac * tstep * fact_conservative_u
       
-                        amat(var_vpar,var_rho) = + v * (rho_s * (Ti0+Te0)     * ps0_t - rho_t * (Ti0+Te0)     * ps0_s) * theta * tstep &
+                        amat(var_Vpar,var_rho) = + v * (rho_s * (Ti0+Te0)     * ps0_t - rho_t * (Ti0+Te0)     * ps0_s) * theta * tstep &
                                     + v * (rho   * (Ti0_s+Te0_s) * ps0_t - rho   * (Ti0_t+Te0_t) * ps0_s) * theta * tstep &
                                     + v * F0 / BigR * rho * (Ti0_p+Te0_p)                          * xjac * theta * tstep &
       
@@ -3569,7 +3569,7 @@ module mod_elt_matrix_fft_gpu
     
                         !===============================End of new TG_num terms============================
       
-                        amat_k(var_vpar,var_rho) = - 0.5d0 * rho * vpar0**2 * BB2 * F0 / BigR * v_p       * xjac * theta * tstep &
+                        amat_k(var_Vpar,var_rho) = - 0.5d0 * rho * vpar0**2 * BB2 * F0 / BigR * v_p       * xjac * theta * tstep &
       
                                     + tgnum_vpar * 0.25d0 * rho * Vpar0**2 * BB2 &
                                               * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR  &
@@ -3582,7 +3582,7 @@ module mod_elt_matrix_fft_gpu
     
                         !===============================End of new TG_num terms============================
       
-                        amat_n(var_vpar,var_rho) = + v * F0 / BigR * rho_p * (Ti0+Te0)                    * xjac * theta * tstep &
+                        amat_n(var_Vpar,var_rho) = + v * F0 / BigR * rho_p * (Ti0+Te0)                    * xjac * theta * tstep &
                                     - 0.5d0 * v   * vpar0**2 * BB2 * F0 / BigR * rho_p       * xjac * theta * tstep &
                             ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                             ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	 
@@ -3601,20 +3601,20 @@ module mod_elt_matrix_fft_gpu
                         
                         !=============================== New TG_num terms==================================
     
-                          amat_kn(var_vpar,var_rho) = + tgnum_vpar * 0.25d0 * vpar0 * Vpar0**2 * BB2 * fact_conservative_u &
+                          amat_kn(var_Vpar,var_rho) = + tgnum_vpar * 0.25d0 * vpar0 * Vpar0**2 * BB2 * fact_conservative_u &
                                               * (+ F0 / BigR * rho_p) / BigR  &
                                               * (+ F0 / BigR * v_p) * xjac * theta * tstep*tstep
     
                         !===============================End of new TG_num terms============================
     
                         if ( with_TiTe ) then ! (with_TiTe) ********************************************
-                          amat(var_vpar,var_Ti)   = + v * (Ti_s * r0   * ps0_t - Ti_t * r0   * ps0_s)        * theta * tstep &
+                          amat(var_Vpar,var_Ti)   = + v * (Ti_s * r0   * ps0_t - Ti_t * r0   * ps0_s)        * theta * tstep &
                                                     + v * (Ti   * r0_s * ps0_t - Ti   * r0_t * ps0_s)        * theta * tstep &
                                                     + v * F0 / BigR * Ti * r0_p                       * xjac * theta * tstep
     
-                          amat_n(var_vpar,var_Ti) = + v * F0 / BigR * Ti_p * R0                       * xjac * theta * tstep
+                          amat_n(var_Vpar,var_Ti) = + v * F0 / BigR * Ti_p * R0                       * xjac * theta * tstep
     
-                          amat(var_vpar,var_Te)   = + v * (Te_s * r0   * ps0_t - Te_t * r0   * ps0_s)        * theta * tstep  &
+                          amat(var_Vpar,var_Te)   = + v * (Te_s * r0   * ps0_t - Te_t * r0   * ps0_s)        * theta * tstep  &
                                                     + v * (Te   * r0_s * ps0_t - Te   * r0_t * ps0_s)        * theta * tstep  &
                                                     + v * F0 / BigR * Te * r0_p                       * xjac * theta * tstep  &
     
@@ -3626,9 +3626,9 @@ module mod_elt_matrix_fft_gpu
                                                       )                                               
         
     
-                          amat_n(var_vpar,var_Te) = + v * F0 / BigR * Te_p * r0                       * xjac * theta * tstep
+                          amat_n(var_Vpar,var_Te) = + v * F0 / BigR * Te_p * r0                       * xjac * theta * tstep
                         else ! (with_TiTe = .f.), i.e. with single temperature *******************************
-                          amat(var_vpar,var_T)    = + v * (T_s  * r0   * ps0_t - T_t  * r0   * ps0_s)        * theta * tstep  &
+                          amat(var_Vpar,var_T)    = + v * (T_s  * r0   * ps0_t - T_t  * r0   * ps0_s)        * theta * tstep  &
                                                     + v * (T    * r0_s * ps0_t - T    * r0_t * ps0_s)        * theta * tstep  &
                                                     + v * F0 / BigR * T  * r0_p                       * xjac * theta * tstep  &
     
@@ -3639,11 +3639,11 @@ module mod_elt_matrix_fft_gpu
                                                       - v *(dalpha_e_dT * rimp0 * (r0-rimp0) * Srec_T * T)  * vpar0 * BB2 * BigR  * xjac * theta * tstep &
                                                       )  
     
-                          amat_n(var_vpar,var_T)  = + v * F0 / BigR * T_p  * r0                       * xjac * theta * tstep
+                          amat_n(var_Vpar,var_T)  = + v * F0 / BigR * T_p  * r0                       * xjac * theta * tstep
                         end if ! (with_TiTe) ***********************************************************
     
     
-                        amat(var_vpar,var_vpar) = v * Vpar * r0_corr * F0**2 / BigR * xjac * (1.d0 + zeta) &
+                        amat(var_Vpar,var_Vpar) = v * Vpar * r0_corr * F0**2 / BigR * xjac * (1.d0 + zeta) &
       
                           ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                           ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):
@@ -3693,12 +3693,12 @@ module mod_elt_matrix_fft_gpu
                         !===============================End of new TG_num terms============================
       
                         if (normalized_velocity_profile) then
-                          amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + (visco_par + visco_par_sc_num * tau_sc) * (v_x * Vpar_x + v_y * Vpar_y) * BigR        * xjac  * theta * tstep 
+                          amat(var_Vpar,var_Vpar) = amat(var_Vpar,var_Vpar) + (visco_par + visco_par_sc_num * tau_sc) * (v_x * Vpar_x + v_y * Vpar_y) * BigR        * xjac  * theta * tstep 
                         else
-                          amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + (visco_par + visco_par_sc_num * tau_sc) * F0**2 / BigR**2 * (v_x * (Vpar_x - 2*vpar/BigR) + v_y * Vpar_y) * BigR * xjac  * theta * tstep 
+                          amat(var_Vpar,var_Vpar) = amat(var_Vpar,var_Vpar) + (visco_par + visco_par_sc_num * tau_sc) * F0**2 / BigR**2 * (v_x * (Vpar_x - 2*vpar/BigR) + v_y * Vpar_y) * BigR * xjac  * theta * tstep 
                         endif
       
-                        amat_k(var_vpar,var_vpar) = - r0 * vpar0 * vpar * BB2 * F0 / BigR * v_p               * xjac * theta * tstep             &
+                        amat_k(var_Vpar,var_Vpar) = - r0 * vpar0 * vpar * BB2 * F0 / BigR * v_p               * xjac * theta * tstep             &
           
                                   + tgnum_vpar * 0.5d0 * r0 * Vpar * Vpar0 * BB2 &
                                             * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR                     &
@@ -3714,7 +3714,7 @@ module mod_elt_matrix_fft_gpu
     
                         !===============================End of new TG_num terms============================
       
-                        amat_n(var_vpar,var_vpar) = &
+                        amat_n(var_Vpar,var_Vpar) = &
                             ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                             ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	    
                                   + v * r0 * F0 /BigR * vpar_p * vpar0 * BB2 * xjac * theta * tstep * fact_conservative_u &
@@ -3726,59 +3726,59 @@ module mod_elt_matrix_fft_gpu
                                             * (                                        + F0 / BigR * vpar_p) / BigR                        &
                                             * (-(ps0_s * r0_t   - ps0_t * r0_s)  /xjac + F0 / BigR * r0_p)  * xjac * theta * tstep*tstep 
       
-                        amat_kn(var_vpar,var_vpar) = &
+                        amat_kn(var_Vpar,var_Vpar) = &
                                   + tgnum_vpar * 0.25d0 * r0 * Vpar0**2 * BB2 &
                                             * (                                        + F0 / BigR * vpar_p) / BigR                        &
                                             * (                                        + F0 / BigR * v_p)  * xjac * theta * tstep*tstep
       
                         if ( NEO ) then
-                          amat(var_vpar,var_rho) = amat(var_vpar,var_rho) - v * amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil) &
+                          amat(var_Vpar,var_rho) = amat(var_Vpar,var_rho) - v * amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil) &
                                 * (rho * (ps0_x*u0_x + ps0_y*u0_y) + tauIC*2.*(ps0_x * (rho_x*Ti0 + rho*Ti0_x) + ps0_y*(rho_y*Ti0 + rho*Ti0_y)) &
                                 + aki_neo_prof(ms,mt,ife) * tauIC*2. * rho*(ps0_x*Ti0_x + ps0_y*Ti0_y) - rho * Vpar0 * Btheta2) * BigR * xjac * tstep * theta
                           
                           if ( with_TiTe ) then ! (with_TiTe) ******************************************
-                            amat(var_vpar,var_Ti) = amat(var_vpar,var_Ti) -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
+                            amat(var_Vpar,var_Ti) = amat(var_Vpar,var_Ti) -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
                                       * (tauIC*2. * (ps0_x * (r0_x*Ti + r0*Ti_x) + ps0_y*(r0_y*Ti + r0*Ti_y)) &
                                       + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (ps0_x*Ti_x + ps0_y*Ti_y)) * BigR * xjac * tstep * theta
                           else ! (with_TiTe = .f.), i.e. with single temperature *****************************
-                            amat(var_vpar,var_T)  = amat(var_vpar,var_T)  -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
+                            amat(var_Vpar,var_T)  = amat(var_Vpar,var_T)  -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
                                       * (tauIC * (ps0_x * (r0_x*T  + r0*T_x ) + ps0_y*(r0_y*T  + r0*T_y )) &
                                       + aki_neo_prof(ms,mt,ife) * tauIC * r0 * (ps0_x*T_x  + ps0_y*T_y )) * BigR * xjac * tstep * theta
                           end if ! (with_TiTe) *********************************************************
                         
-                          amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + v * amu_neo_prof(ms,mt,ife) * BB2 * Btheta2/(Btheta2+epsil) * r0 * vpar * BigR * xjac * tstep * theta 
+                          amat(var_Vpar,var_Vpar) = amat(var_Vpar,var_Vpar) + v * amu_neo_prof(ms,mt,ife) * BB2 * Btheta2/(Btheta2+epsil) * r0 * vpar * BigR * xjac * tstep * theta 
                         endif
     
                         if (with_neutrals) then
-                          amat(var_vpar,var_rhon) = (1.d0 - delta_n_convection) * v *((r0+alpha_e*rimp0) * rhon * Sion_T) * vpar0 * BB2 * BigR * xjac * theta * tstep
+                          amat(var_Vpar,var_rhon) = (1.d0 - delta_n_convection) * v *((r0+alpha_e*rimp0) * rhon * Sion_T) * vpar0 * BB2 * BigR * xjac * theta * tstep
                         endif
                         if (with_impurities) then
                           if (with_TiTe) then
-                            amat(var_vpar,var_Ti)   = amat(var_vpar,var_Ti) &
+                            amat(var_Vpar,var_Ti)   = amat(var_Vpar,var_Ti) &
                                                       + v * (Ti_s * rimp0 * alpha_i * ps0_t - Ti_t * rimp0 * alpha_i * ps0_s)    * theta * tstep &
                                                       + v * (Ti * rimp0_s * alpha_i * ps0_t - Ti * rimp0_t * alpha_i * ps0_s)    * theta * tstep &
                                                       + v * F0 / BigR * (                       + Ti * rimp0_p * alpha_i) * xjac * theta * tstep
-                            amat_n(var_vpar,var_Ti) = amat_n(var_vpar,var_Ti) &
+                            amat_n(var_Vpar,var_Ti) = amat_n(var_Vpar,var_Ti) &
                                                       + v * F0 / BigR * (Ti_p * rimp0 * alpha_i                         ) * xjac * theta * tstep
-                            amat(var_vpar,var_Te)   = amat(var_vpar,var_Te) &
+                            amat(var_Vpar,var_Te)   = amat(var_Vpar,var_Te) &
                                                       + v * (Te_s * rimp0 * alpha_e_bis * ps0_t  - Te_t * rimp0 * alpha_e_bis *  ps0_s) * theta * tstep &
                                                       + v * (Te0_s* rimp0 * alpha_e_tri*Te*ps0_t - Te0_t* rimp0 * alpha_e_tri*Te*ps0_s) * theta * tstep &
                                                       + v * (Te * rimp0_s * alpha_e_bis * ps0_t  - Te * rimp0_t * alpha_e_bis *  ps0_s) * theta * tstep &
                                                       + v * F0 / BigR * (                         + Te * rimp0_p * alpha_e_bis)  * xjac * theta * tstep &
                                                       + v * F0 / BigR * Te0_p * rimp0 * Te                       * alpha_e_tri   * xjac * theta * tstep
-                            amat_n(var_vpar,var_Te) = amat_n(var_vpar,var_Te) &
+                            amat_n(var_Vpar,var_Te) = amat_n(var_Vpar,var_Te) &
                                                       + v * F0 / BigR * (Te_p * rimp0 * alpha_e_bis                           )  * xjac * theta * tstep
                           else
-                            amat(var_vpar,var_T)    = amat(var_vpar,var_T) &
+                            amat(var_Vpar,var_T)    = amat(var_Vpar,var_T) &
                                                       + v * (T_s * rimp0 * alpha_imp_bis * ps0_t - T_t * rimp0 * alpha_imp_bis * ps0_s) * theta * tstep &
                                                       + v * (T0_s* rimp0 * alpha_imp_tri*T*ps0_t - T0_t* rimp0 * alpha_imp_tri*T*ps0_s) * theta * tstep &
                                                       + v * (T * rimp0_s * alpha_imp_bis * ps0_t - T * rimp0_t * alpha_imp_bis * ps0_s) * theta * tstep &
                                                       + v * F0 / BigR * T * rimp0_p * alpha_imp_bis                              * xjac * theta * tstep &
                                                       + v * F0 / BigR * T0_p * rimp0 * T                       * alpha_imp_tri   * xjac * theta * tstep
-                            amat_n(var_vpar,var_T)  = amat_n(var_vpar,var_T) &
+                            amat_n(var_Vpar,var_T)  = amat_n(var_Vpar,var_T) &
                                                       + v * F0 / BigR * T_p * rimp0 * alpha_imp_bis                              * xjac * theta * tstep
                           endif
-                          amat(var_vpar,var_rhoimp) = (1.d0 - delta_n_convection) * (&
+                          amat(var_Vpar,var_rhoimp) = (1.d0 - delta_n_convection) * (&
                                       + v *(alpha_e * rn0 * rhoimp  * Sion_T) * vpar0 * BB2 * BigR                         * xjac * theta * tstep &
                                       - v *(rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * Srec_T) * vpar0 * BB2 * BigR * xjac * theta * tstep ) &
                                       + v * (rhoimp_s * alpha_i * Ti0 * ps0_t     - rhoimp_t * alpha_i * Ti0 * ps0_s)             * theta * tstep &
@@ -3787,7 +3787,7 @@ module mod_elt_matrix_fft_gpu
                                       + v * (rhoimp_s * alpha_e * Te0 * ps0_t     - rhoimp_t * alpha_e * Te0 * ps0_s)             * theta * tstep &
                                       + v * (rhoimp * alpha_e_bis * Te0_s * ps0_t - rhoimp * alpha_e_bis * Te0_t * ps0_s)         * theta * tstep &
                                       + v * F0 / BigR * (                         + rhoimp * alpha_e_bis * Te0_p)          * xjac * theta * tstep
-                          amat_n(var_vpar,var_rhoimp) = &
+                          amat_n(var_Vpar,var_rhoimp) = &
                                       + v * F0 / BigR * (rhoimp_p * alpha_i * Ti0                           )              * xjac * theta * tstep &
                                       + v * F0 / BigR * (rhoimp_p * alpha_e * Te0                           )              * xjac * theta * tstep
                         endif
@@ -3990,7 +3990,7 @@ module mod_elt_matrix_fft_gpu
                                       * (r0+alpha_i*rimp0) * ( + F0 / BigR * Ti_p) * ( + F0 / BigR * v_p)          * xjac * theta * tstep * tstep
       
                         if ( with_vpar ) then
-                          amat(var_Ti,var_vpar) = + v * (r0 + rimp0*alpha_i) * F0 / BigR * Vpar * Ti0_p     * xjac * theta * tstep &
+                          amat(var_Ti,var_Vpar) = + v * (r0 + rimp0*alpha_i) * F0 / BigR * Vpar * Ti0_p     * xjac * theta * tstep &
                                     + v * Ti0 * F0 / BigR * Vpar * (r0_p + alpha_i * rimp0_p)               * xjac * theta * tstep &
         
                                     + v * (r0 + rimp0*alpha_i) * Vpar * (Ti0_s * ps0_t - Ti0_t * ps0_s)            * theta * tstep &
@@ -4018,7 +4018,7 @@ module mod_elt_matrix_fft_gpu
                                           *  (r0+alpha_i*rimp0) * (Ti0_x * ps0_y - Ti0_y * ps0_x + F0 / BigR * Ti0_p)                             &
                                           * ( v_x * ps0_y -  v_y * ps0_x                        ) * xjac * theta * tstep * tstep 
         
-                          amat_k(var_Ti,var_vpar) =  &
+                          amat_k(var_Ti,var_Vpar) =  &
                                 + tgnum_Ti* 0.25d0 / BigR * 2.d0 * vpar0*vpar &
                                           * Ti0 * ((r0_x+alpha_i*rimp0_x)*ps0_y - (r0_y+alpha_i*rimp0_y)*ps0_x + F0 / BigR * (r0_p+alpha_i*rimp0_p))                          &
                                           * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep &
@@ -4026,7 +4026,7 @@ module mod_elt_matrix_fft_gpu
                                           * (r0+alpha_i*rimp0) * (Ti0_x * ps0_y - Ti0_y * ps0_x + F0 / BigR * Ti0_p)                          &
                                           * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
         
-                          amat_n(var_Ti,var_vpar) = + v * (r0+rimp0*alpha_i) * GAMMA * Ti0 * F0 / BigR * vpar_p * xjac * theta * tstep
+                          amat_n(var_Ti,var_Vpar) = + v * (r0+rimp0*alpha_i) * GAMMA * Ti0 * F0 / BigR * vpar_p * xjac * theta * tstep
                         end if ! (with_vpar)
       
                         amat(var_Ti,var_Te) = - v * BigR * ddTi_e_dTe * Te                           * xjac * theta * tstep &
@@ -4387,7 +4387,7 @@ module mod_elt_matrix_fft_gpu
                                       * (r0 + alpha_e_bis * rimp0) * ( + F0 / BigR * Te_p) * ( + F0 / BigR * v_p)           * xjac * theta * tstep * tstep
       
                         if ( with_vpar ) then
-                          amat(var_Te,var_vpar) = + v * (r0 + rimp0 * alpha_e_bis) * F0 / BigR * Vpar * Te0_p * xjac * theta * tstep &
+                          amat(var_Te,var_Vpar) = + v * (r0 + rimp0 * alpha_e_bis) * F0 / BigR * Vpar * Te0_p * xjac * theta * tstep &
                                       + v * Te0 * F0 / BigR * Vpar * (r0_p + rimp0_p * alpha_e)               * xjac * theta * tstep &
         
                                       + v * (r0 + rimp0 * alpha_e_bis) * Vpar * (Te0_s * ps0_t - Te0_t * ps0_s)      * theta * tstep &
@@ -4415,7 +4415,7 @@ module mod_elt_matrix_fft_gpu
                                           * (r0+alpha_e_bis*rimp0) * (Te0_x * ps0_y - Te0_y * ps0_x + F0 / BigR * Te0_p)                             &
                                           * ( v_x * ps0_y -  v_y * ps0_x                        ) * xjac * theta * tstep * tstep 
         
-                          amat_k(var_Te,var_vpar) =  &
+                          amat_k(var_Te,var_Vpar) =  &
                                 + tgnum_Te * 0.25d0 / BigR * 2.d0 * vpar0*vpar &
                                           * Te0 * ((r0_x+alpha_e*rimp0_x)*ps0_y - (r0_y+alpha_e*rimp0_y)*ps0_x + F0 / BigR * (r0_p+alpha_e*rimp0_p)) &
                                           * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep &
@@ -4423,7 +4423,7 @@ module mod_elt_matrix_fft_gpu
                                           * (r0+alpha_e_bis*rimp0) * (Te0_x * ps0_y - Te0_y * ps0_x + F0 / BigR * Te0_p)                          &
                                           * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
         
-                          amat_n(var_Te,var_vpar) = + v * (r0 + rimp0 * alpha_e) * GAMMA * Te0 * F0 / BigR * vpar_p * xjac * theta * tstep &
+                          amat_n(var_Te,var_Vpar) = + v * (r0 + rimp0 * alpha_e) * GAMMA * Te0 * F0 / BigR * vpar_p * xjac * theta * tstep &
                                 + (GAMMA-1.) * v * E_ion * rimp0 * F0 / BigR * vpar_p                      * xjac * theta * tstep &
                                 + (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar_p              * xjac * theta * tstep
                         end if ! (with_vpar)
@@ -4830,7 +4830,7 @@ module mod_elt_matrix_fft_gpu
                                         * (r0+alpha_imp_bis*rimp0) * ( + F0 / BigR * T_p) * ( + F0 / BigR * v_p) * xjac * theta * tstep * tstep
       
                         if ( with_vpar ) then
-                          amat(var_T,var_vpar) = + v * (r0 + rimp0 * alpha_imp_bis) * F0 / BigR * Vpar * T0_p   * xjac * theta * tstep &
+                          amat(var_T,var_Vpar) = + v * (r0 + rimp0 * alpha_imp_bis) * F0 / BigR * Vpar * T0_p   * xjac * theta * tstep &
                                                 + v * T0 * F0 / BigR * Vpar * (r0_p + rimp0_p * alpha_imp)     * xjac * theta * tstep &
                                                 
                                                 + v * (r0+rimp0*alpha_imp_bis) * Vpar * (T0_s*ps0_t - T0_t*ps0_s)     * theta * tstep &
@@ -4869,7 +4869,7 @@ module mod_elt_matrix_fft_gpu
                                         * (r0+alpha_imp_bis*rimp0) * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                           &
                                         * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * theta * tstep * tstep 
 
-                          amat_k(var_T,var_vpar) =                                                                        &
+                          amat_k(var_T,var_Vpar) =                                                                        &
                               + tgnum_T * 0.25d0 / BigR * 2.d0 * vpar0*vpar                                               &
                                         * T0 * ((r0_x+alpha_imp*rimp0_x) * ps0_y - (r0_y+alpha_imp*rimp0_y) * ps0_x + F0 / BigR * (r0_p+alpha_imp*rimp0_p))                           &
                                         * (                            + F0 / BigR * v_p)  * xjac * theta * tstep * tstep &
@@ -4877,7 +4877,7 @@ module mod_elt_matrix_fft_gpu
                                         * (r0+alpha_imp_bis*rimp0) * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                           &
                                         * (                            + F0 / BigR * v_p)  * xjac * theta * tstep * tstep 
 
-                          amat_n(var_T,var_vpar) = + v * r0 * GAMMA * T0 * F0 / BigR * vpar_p          * xjac * theta * tstep &
+                          amat_n(var_T,var_Vpar) = + v * r0 * GAMMA * T0 * F0 / BigR * vpar_p          * xjac * theta * tstep &
                           !=============== The ionization potential energy term=========================
                               + (GAMMA - 1.) * v * E_ion * rimp0 * F0 / BigR * vpar_p               * xjac * theta * tstep  &
                               + (GAMMA - 1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar_p       * xjac * theta * tstep
@@ -5022,11 +5022,11 @@ module mod_elt_matrix_fft_gpu
     
                         if (with_vpar) then 
     
-                          amat(var_rhon,var_vpar) = + delta_n_convection * ( v * F0 / BigR * Vpar * rn0_p     * xjac * theta * tstep &
+                          amat(var_rhon,var_Vpar) = + delta_n_convection * ( v * F0 / BigR * Vpar * rn0_p     * xjac * theta * tstep &
                                                     + v * Vpar * (rn0_s * ps0_t - rn0_t * ps0_s)                     * theta * tstep &
                                                     + v * rn0 * (vpar_s * ps0_t - vpar_t * ps0_s)                    * theta * tstep )
     
-                          amat_n(var_rhon,var_vpar) = + delta_n_convection * v * rn0 * F0 / BigR * vpar_p     * xjac * theta * tstep  
+                          amat_n(var_rhon,var_Vpar) = + delta_n_convection * v * rn0 * F0 / BigR * vpar_p     * xjac * theta * tstep  
     
                         endif ! with_vpar
     
@@ -5106,7 +5106,7 @@ module mod_elt_matrix_fft_gpu
                             amat(var_rhoimp,var_T) = 0
                         endif
                       if (with_vpar) then
-                        amat(var_rhoimp,var_vpar) = + v * F0 / BigR * Vpar * rimp0_p                    *  xjac * theta * tstep &
+                        amat(var_rhoimp,var_Vpar) = + v * F0 / BigR * Vpar * rimp0_p                    *  xjac * theta * tstep &
                               + v * Vpar * (rimp0_s * ps0_t - rimp0_t * ps0_s)                                   * theta * tstep &
                               + v * rimp0 * (vpar_s * ps0_t - vpar_t * ps0_s)                                    * theta * tstep &
                               
@@ -5114,11 +5114,11 @@ module mod_elt_matrix_fft_gpu
                               * (rimp0_x * ps0_y - rimp0_y * ps0_x + F0 / BigR * rimp0_p)                            &
                               * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * theta * tstep * tstep 
     
-                        amat_k(var_rhoimp,var_vpar) = + tgnum_rhoimp * 0.25d0 / BigR * 2.d0*vpar0*vpar                                                      &
+                        amat_k(var_rhoimp,var_Vpar) = + tgnum_rhoimp * 0.25d0 / BigR * 2.d0*vpar0*vpar                                                      &
                               * (rimp0_x * ps0_y - rimp0_y * ps0_x + F0 / BigR * rimp0_p)                            &
                               * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
     
-                        amat_n(var_rhoimp,var_vpar) = + v * rimp0 * F0 / BigR * vpar_p                   * xjac * theta * tstep 
+                        amat_n(var_rhoimp,var_Vpar) = + v * rimp0 * F0 / BigR * vpar_p                   * xjac * theta * tstep 
                       end if
                         amat(var_rhoimp,var_rhoimp)  = + v * rhoimp * BigR * xjac * (1.d0 + zeta)                                                          &
                               - v * BigR**2 * ( rhoimp_s * u0_t - rhoimp_t * u0_s)                                  * theta * tstep &

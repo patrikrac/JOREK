@@ -312,7 +312,7 @@ do ms=1, n_gauss
       psi_norm = s_norm(ms,mt)
 
       ! The Psi in the equations differs by a factor of F0 from the normal JOREK Psi
-      eq( var_Psi,:,:,:,:) = eq( var_Psi,:,:,:,:)/F0
+      eq( var_psi,:,:,:,:) = eq( var_psi,:,:,:,:)/F0
       eq(var_dPsi,:,:,:,:) = eq(var_dPsi,:,:,:,:)/F0
       eq(  var_zj,:,:,:,:) = eq(  var_zj,:,:,:,:)/F0
       eq( var_dzj,:,:,:,:) = eq( var_dzj,:,:,:,:)/F0
@@ -588,7 +588,7 @@ do ms=1, n_gauss
                   ! Include pre-factor to contribution
                   do i_var = 1, n_var
                     do j_var = 1, n_var 
-                      if ((j_var .eq. var_Psi) .or. (j_var .eq. var_zj)) then
+                      if ((j_var .eq. var_psi) .or. (j_var .eq. var_zj)) then
                         prefactor =  wst*BigR*xjac/F0
                       else
                         prefactor =  wst*BigR*xjac

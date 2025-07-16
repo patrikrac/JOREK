@@ -184,8 +184,8 @@ do ms=1, n_gauss
  
      u0_s  = eq_s(mp,2,ms)
      Vpar0 = eq_g(mp,7,ms)
-     vpar0_s = eq_s(mp,var_vpar,ms) 
-     vpar0_t = eq_t(mp,var_vpar,ms)   
+     vpar0_s = eq_s(mp,var_Vpar,ms) 
+     vpar0_t = eq_t(mp,var_Vpar,ms)   
      vpar0_x = (   y_t(ms) * vpar0_s - y_s(ms) * vpar0_t ) / xjac
      vpar0_y = ( - x_t(ms) * vpar0_s + x_s(ms) * vpar0_t ) / xjac
  

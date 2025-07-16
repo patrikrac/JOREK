@@ -1544,7 +1544,7 @@ do m_bndelem = 1, bnd_elm_list%n_bnd_elements
       ps0      = eq_g_1D(mp,var_psi ,ms)  !--- here sbnd is the direction along the boundary!!
       ps0_sbnd = eq_s_1D(mp,var_psi ,ms)
       u0_sbnd  = eq_s_1D(mp,var_u   ,ms)
-      zj0      = eq_g_1D(mp,var_Zj  ,ms) 
+      zj0      = eq_g_1D(mp,var_zj  ,ms) 
       r0       = eq_g_1D(mp,var_rho ,ms) 
       r0_corr  = corr_neg_dens(r0)
       T0       = eq_g_1D(mp,var_T   ,ms) 
@@ -1561,7 +1561,7 @@ do m_bndelem = 1, bnd_elm_list%n_bnd_elements
       dTe0_corr_dT = dcorr_neg_temp_dT(Te0 * 2.d0) / 2.d0
 
 #ifdef WITH_Vpar
-      vpar0    = eq_g_1D(mp,var_vpar,ms)
+      vpar0    = eq_g_1D(mp,var_Vpar,ms)
 #else
       vpar0    = 0.d0
 #endif

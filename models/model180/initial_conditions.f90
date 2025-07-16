@@ -38,7 +38,7 @@ if (my_id .eq. 0) then
 
   do i=1,node_list%n_nodes
 
-    psi = node_list%node(i)%values(1,1,var_Psi)
+    psi = node_list%node(i)%values(1,1,var_psi)
     R   = node_list%node(i)%x(1,1,1)
     Z   = node_list%node(i)%x(1,1,2)
     s_norm = node_list%node(i)%r_tor_eq(1)

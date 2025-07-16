@@ -219,7 +219,7 @@ do ms=1, n_gauss
     Te0_x = (   y_t(ms) * Te0_s - y_s(ms) * Te0_t ) / xjac
     Te0_y = ( - x_t(ms) * Te0_s + x_s(ms) * Te0_t ) / xjac
 
-    Vpar0 = eq_g(mp,var_vpar,ms)
+    Vpar0 = eq_g(mp,var_Vpar,ms)
 
     Ti0_corr = corr_neg_temp1(Ti0)
     Te0_corr = corr_neg_temp1(Te0)

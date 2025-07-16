@@ -220,7 +220,7 @@ module mod_jorek2IMAS
       if (variable_names(i) == 'v_par') then      
         allocate( mhd_ids%ggd(i_slice)%velocity_parallel_over_b_field(n_grid_sub))
         ggd_scalar => mhd_ids%ggd(i_slice)%velocity_parallel_over_b_field(grid_sub_ind)
-        call fill_Bezier_coefficients( ggd_scalar, node_list, var_vpar, grid_ind, grid_sub_ind, fact_v )
+        call fill_Bezier_coefficients( ggd_scalar, node_list, var_Vpar, grid_ind, grid_sub_ind, fact_v )
       endif
   
     enddo

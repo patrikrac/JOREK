@@ -358,7 +358,7 @@ program find_axis3D
     chi  = get_chi(R,z,p_in,node_list,element_list,i_elm,s_in,t_in)
     zjac = (R_s*z_t - R_t*z_s)
 
-    call interp(node_list,element_list,i_elm,var_Psi,1,s_in,t_in,P0,P0_s,P0_t,P0_st,P0_ss,P0_tt)
+    call interp(node_list,element_list,i_elm,var_psi,1,s_in,t_in,P0,P0_s,P0_t,P0_st,P0_ss,P0_tt)
 
     psi_s = P0_s 
     psi_t = P0_t 
@@ -389,12 +389,12 @@ program find_axis3D
     do i_tor=1,(n_tor-1)/2
       i_harm = 2*i_tor
 
-      call interp(node_list,element_list,i_elm,var_Psi,i_harm,s_in,t_in,Pcos,Pcos_s,Pcos_t,Pcos_st,Pcos_ss,Pcos_tt)
+      call interp(node_list,element_list,i_elm,var_psi,i_harm,s_in,t_in,Pcos,Pcos_s,Pcos_t,Pcos_st,Pcos_ss,Pcos_tt)
       psi_s = psi_s + Pcos_s*cos(mode(i_harm)*p_in)
       psi_t = psi_t + Pcos_t*cos(mode(i_harm)*p_in)
       st_psi_p = st_psi_p - Pcos*mode(i_harm)*sin(mode(i_harm)*p_in)
 
-      call interp(node_list,element_list,i_elm,var_Psi,i_harm+1,s_in,t_in,Psin,Psin_s,Psin_t,Psin_st,Psin_ss,Psin_tt)
+      call interp(node_list,element_list,i_elm,var_psi,i_harm+1,s_in,t_in,Psin,Psin_s,Psin_t,Psin_st,Psin_ss,Psin_tt)
       psi_s = psi_s + Psin_s*sin(mode(i_harm+1)*p_in)
       psi_t = psi_t + Psin_t*sin(mode(i_harm+1)*p_in)
       st_psi_p = st_psi_p + Psin*mode(i_harm+1)*cos(mode(i_harm+1)*p_in)

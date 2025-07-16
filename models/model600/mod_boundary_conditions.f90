@@ -359,7 +359,7 @@ do i=1, group_size(ib) !=== do elements
             ! --- If special conditions apply (e.g. freeboundary, mach1), do not apply Dirichlet even if specified in the namelist
             if ( (k==var_psi  ) .and. (.not. apply_psi_BC    ) )       cycle
             if ( (k==var_zj   ) .and. (.not. apply_current_BC) )       cycle
-            if ( (k==var_vpar ) .and.  apply_cs .and. (bnd_type/=3)  ) cycle  ! vpar=cs is a special case (this is done below)
+            if ( (k==var_Vpar ) .and.  apply_cs .and. (bnd_type/=3)  ) cycle  ! vpar=cs is a special case (this is done below)
                                                                               ! however bnd_type=3 needs both BCs for different directions
 
 !            if ((k.eq.7) .and. (node_list%node(inode)%boundary .eq. 3)) cycle  !=== better included for ITER extended wall
@@ -541,7 +541,7 @@ do i=1, group_size(ib) !=== do elements
             Te0_b = T0_b / 2.d0
           end if
 
-          Vpar0     = node_list%node(inode)%values(1,1,var_vpar)
+          Vpar0     = node_list%node(inode)%values(1,1,var_Vpar)
           Vpar0_b   = node_list%node(inode)%values(1,iv_dir,var_Vpar) * element_size_0 
 
           u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)    * element_size_0 

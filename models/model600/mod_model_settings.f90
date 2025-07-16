@@ -254,7 +254,7 @@ subroutine assign_term_names()
       term_names(k_var, 1:n_terms_Ti  ) = Ti_term_names(:)
     else if (k_var == var_Te  ) then
       term_names(k_var, 1:n_terms_Te  ) = Te_term_names(:)
-    else if (k_var == var_vpar) then
+    else if (k_var == var_Vpar) then
       term_names(k_var, 1:n_terms_vpar) = vpar_term_names(:)
     else if (k_var == var_rhon) then
       term_names(k_var, 1:n_terms_rhon) = rhon_term_names(:)

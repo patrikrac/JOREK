@@ -24,13 +24,13 @@ module mod_equations
   integer, parameter :: var_Bv2       = n_var+9
 
   ! Values
-  type(algexpr), parameter, private :: Psi0       = algexpr(basic=.true.,var=var_Psi)
+  type(algexpr), parameter, private :: Psi0       = algexpr(basic=.true.,var=var_psi)
   type(algexpr), parameter, private :: Phi0       = algexpr(basic=.true.,var=var_Phi)
   type(algexpr), parameter, private :: zj0        = algexpr(basic=.true.,var=var_zj)
   type(algexpr), parameter, private :: w0         = algexpr(basic=.true.,var=var_w)
   type(algexpr), parameter, private :: rho0       = algexpr(basic=.true.,var=var_rho)
   type(algexpr), parameter, private :: T0         = algexpr(basic=.true.,var=var_T)
-  type(algexpr), parameter, private :: vpar0      = algexpr(basic=.true.,var=var_vpar)
+  type(algexpr), parameter, private :: vpar0      = algexpr(basic=.true.,var=var_Vpar)
   type(algexpr), parameter, private :: T0_i       = algexpr(basic=.true.,var=var_Ti)
   type(algexpr), parameter, private :: T0_e       = algexpr(basic=.true.,var=var_Te)
   ! Test function
@@ -80,10 +80,10 @@ module mod_equations
     !###################################################################################################
     !#  Current Definition Equation for Psi                                                            #
     !###################################################################################################
-    rhs_semianalytic(var_Psi) = (-Bv2)*inprod(v,Psi0)
+    rhs_semianalytic(var_psi) = (-Bv2)*inprod(v,Psi0)
 
-    amat_semianalytic(var_Psi, var_Psi) = Bv2*inprod(v,Psi)
-    amat_semianalytic(var_Psi, var_zj)  = v*Bv2*zj
+    amat_semianalytic(var_psi, var_psi) = Bv2*inprod(v,Psi)
+    amat_semianalytic(var_psi, var_zj)  = v*Bv2*zj
  
     !###################################################################################################
     !#  Current Definition Equation for zj                                                             #
@@ -111,7 +111,7 @@ module mod_equations
     end if
 
     if (with_vpar) then
-      amat_semianalytic(var_vpar, var_vpar) = v*vpar
+      amat_semianalytic(var_Vpar, var_Vpar) = v*vpar
     endif
     
     ! Expansion of differential operators
@@ -135,13 +135,13 @@ module mod_equations
     implicit none
     character(8), dimension(n_var), intent(out) :: varnames
       
-    varnames(var_Psi)    = " var_Psi"
+    varnames(var_psi)    = " var_psi"
     varnames(var_Phi)    = " var_Phi"
     varnames( var_zj)    = "  var_zj"
     varnames(  var_w)    = "   var_w"
     varnames(var_rho)    = " var_rho"
     if (with_vpar) then
-      varnames(var_vpar) = "var_vpar"
+      varnames(var_Vpar) = "var_Vpar"
     endif
     if (with_TiTe) then
       varnames( var_Ti)    = "  var_Ti"
