@@ -1,7 +1,7 @@
 subroutine update_neighbours_basic(element_list,node_list)
   
   use data_structure
-  
+#include "mod_parameters.h"
   implicit none
 
   ! --- Routine variables
