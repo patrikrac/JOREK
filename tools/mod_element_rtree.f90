@@ -64,7 +64,7 @@ end subroutine populate_element_rtree
 !> it slightly (10^-6 in absolute value) and returning all elements in
 !> this box, except element i
 subroutine nearby_elements(node_list, element_list, i_elm, i_nearby)
-#include "mod_parameters.f90"
+#include "mod_parameters.h"
   type(type_node_list), intent(in)    :: node_list
   type(type_element_list), intent(in) :: element_list
   integer, intent(in)                 :: i_elm
