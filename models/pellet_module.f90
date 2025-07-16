@@ -3,7 +3,7 @@ module pellet_module
   use constants
   use data_structure
   use phys_module
-  
+#include "mod_parameters.h"
   
   real*8 :: total_pellet_particles    !< the (total) pellet particles added in this timestep
   real*8 :: total_plasma_particles    !< the total plasma density (before this timestep)
