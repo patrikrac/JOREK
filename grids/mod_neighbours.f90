@@ -1,5 +1,6 @@
 module mod_neighbours
   use data_structure
+#include "mod_parameters.h"
   implicit none
   private
   public :: neighbours, update_neighbours
