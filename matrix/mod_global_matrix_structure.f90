@@ -12,7 +12,7 @@ subroutine global_matrix_structure(node_list, element_list, boundary_list, freeb
   use vacuum, only: sr
   use mod_integer_types
   use mpi_mod
-
+#include "mod_parameters.h"
   implicit none
 
   type (type_node_list)          :: node_list
