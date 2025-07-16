@@ -4,7 +4,7 @@ subroutine read_num_profiles(my_id)
   use phys_module
   use profiles, only: readProf, readProfNeo, derivProf
   use mod_F_profile
-  
+#include "mod_parameters.h"
   implicit none
   
   integer, intent(in) :: my_id
