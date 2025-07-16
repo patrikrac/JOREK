@@ -7,7 +7,7 @@ use phys_module
 use mod_poiss
 use equil_info
 use mod_interp, only: interp
-
+#include "mod_parameters.h"
 implicit none
 
 type (type_node_list)        :: node_list
