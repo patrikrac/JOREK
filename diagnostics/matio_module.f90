@@ -2,6 +2,7 @@
 module matio_module
   use hdf5_io_module
   use iso_c_binding, only: c_double
+#include "mod_parameters.h"
   implicit none
 
   logical :: fileexist=.false.
