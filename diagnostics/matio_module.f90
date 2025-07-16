@@ -56,7 +56,6 @@ module matio_module
 
 !> Save sparse matrix into HDF5 file
   subroutine save_mat_h5(fname, ng, nl, nnz, irn, jcn, val, l2g, rhs, ind_min, ind_max, block_size)
-    use phys_module, only: n_tor, n_var
     integer :: rank, ng, nl, nt, nv, nd, nnz, ierr
     integer(HID_T) fid
     CHARACTER(LEN=13)                                    :: fname
