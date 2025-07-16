@@ -9,6 +9,7 @@ use mod_interp
 use phys_module, only:   SDN_threshold
 use mod_newton_methods
 use equil_info
+#include "mod_parameters.h"
 
 implicit none
 
