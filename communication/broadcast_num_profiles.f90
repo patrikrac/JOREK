@@ -5,7 +5,7 @@ subroutine broadcast_num_profiles(my_id)
 use tr_module
 use phys_module
 use mpi_mod
-
+#include "mod_parameters.h"
 implicit none
 
 
