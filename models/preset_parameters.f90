@@ -6,7 +6,7 @@
 subroutine preset_parameters
   
   use phys_module
-  
+#include "mod_parameters.h"
   implicit none
   
   time_evol_scheme = 'Crank-Nicholson'
