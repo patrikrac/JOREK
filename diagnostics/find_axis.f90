@@ -8,6 +8,7 @@ use basis_at_gaussian
 use equil_info,  only: ES
 use phys_module, only: R_geo, Z_geo, axis_srch_radius, R_axis_t, Z_axis_t, index_start  
 use mod_interp
+#include "mod_parameters.h"
 
 implicit none
 
