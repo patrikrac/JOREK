@@ -7,7 +7,7 @@ module mod_color_elements
     subroutine color_elements_greedy(node_list, element_list, local_elms, n_local_elms, n_colors, batch_size_max, a_mat)
         use data_structure
         use mod_ch_node_struct
-    
+#include "mod_parameters.h"
         implicit none
     
         ! Input arguments
