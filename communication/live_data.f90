@@ -275,7 +275,7 @@ module live_data
   subroutine init_live_data()
     
 #include "mod_parameters.h"
-    use mod_parameters
+    use mod_parameters, only: variable_names
     use phys_module,   only: produce_live_data, mode, mode_type, xpoint, xcase, central_density, sqrt_mu0_rho0, sqrt_mu0_over_rho0, mu_zero
     
     implicit none

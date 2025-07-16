@@ -9,7 +9,6 @@ module mod_elt_matrix_fft_gpu
     
       use constants
 #include "mod_parameters.h"
-  use mod_parameters
       use data_structure
       use gauss
       use basis_at_gaussian

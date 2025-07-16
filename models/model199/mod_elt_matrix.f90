@@ -9,7 +9,6 @@ subroutine element_matrix(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_a
   !---------------------------------------------------------------
 use constants
 #include "mod_parameters.h"
-  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

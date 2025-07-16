@@ -6,7 +6,6 @@ module mod_elm_apply_fft_gpu
         ! --- Modules
         use phys_module
 #include "mod_parameters.h"
-  use mod_parameters    
         use data_structure
         ! --- FFT modules corresponding to the GPU architecture
 # ifdef USE_CUFFT
