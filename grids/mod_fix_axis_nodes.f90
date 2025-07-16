@@ -9,7 +9,7 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
   use data_structure
   use mod_locate_irn_jcn
   use mod_integer_types
-
+#include "mod_parameters.h"
   implicit none
 
   ! Subroutine parameters
