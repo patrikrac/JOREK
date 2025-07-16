@@ -3190,22 +3190,22 @@ module vacuum_response
   
   
   !> Return a description of several toroidal modes.
-  character(len=1400) function modes_to_str(i_tors, n_tor, n_period_local)
+  character(len=1400) function modes_to_str(i_tors, n_tor_local, n_period_local)
   
     implicit none
     
     ! --- Routine parameters
-    integer, intent(in) :: n_tor         !< Dimension of i_tors
-    integer, intent(in) :: i_tors(n_tor) !< Toroidal mode numbers
+    integer, intent(in) :: n_tor_local         !< Dimension of i_tors
+    integer, intent(in) :: i_tors(n_tor_local) !< Toroidal mode numbers
     integer, intent(in) :: n_period_local      !< Periodicity
     
     ! --- Local variables
     integer :: i
     
     modes_to_str = ''
-    do i = 1, n_tor
+    do i = 1, n_tor_local
       modes_to_str = trim(modes_to_str)//' '//mode_to_str(i_tors(i), n_period_local)
-      if ( i == n_tor ) exit
+      if ( i == n_tor_local ) exit
       modes_to_str = trim(modes_to_str)//', '
     end do
     
