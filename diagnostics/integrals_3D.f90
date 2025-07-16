@@ -21,6 +21,7 @@ use equil_info, only : get_psi_n, ES
   use mod_impurity
 #endif
 use mod_sources
+#include "mod_parameters.h"
 
 implicit none
 
