@@ -3162,7 +3162,7 @@ module vacuum_response
   
   
   !> Return a description for a given toroidal mode index (mode number, cos/sin).
-  character(len=12) function mode_to_str(i_tor, n_period)
+  character(len=12) function mode_to_str(i_tor, n_period_local)
     
     use phys_module, only: mode, mode_type
     
@@ -3170,7 +3170,7 @@ module vacuum_response
     
     ! --- Routine parameters
     integer, intent(in) :: i_tor     !< Toroidal mode index
-    integer, intent(in) :: n_period  !< Periodicity
+    integer, intent(in) :: n_period_local  !< Periodicity
     
     ! --- Local variables
     integer           :: n                ! Toroidal mode number
@@ -3190,21 +3190,21 @@ module vacuum_response
   
   
   !> Return a description of several toroidal modes.
-  character(len=1400) function modes_to_str(i_tors, n_tor, n_period)
+  character(len=1400) function modes_to_str(i_tors, n_tor, n_period_local)
   
     implicit none
     
     ! --- Routine parameters
     integer, intent(in) :: n_tor         !< Dimension of i_tors
     integer, intent(in) :: i_tors(n_tor) !< Toroidal mode numbers
-    integer, intent(in) :: n_period      !< Periodicity
+    integer, intent(in) :: n_period_local      !< Periodicity
     
     ! --- Local variables
     integer :: i
     
     modes_to_str = ''
     do i = 1, n_tor
-      modes_to_str = trim(modes_to_str)//' '//mode_to_str(i_tors(i), n_period)
+      modes_to_str = trim(modes_to_str)//' '//mode_to_str(i_tors(i), n_period_local)
       if ( i == n_tor ) exit
       modes_to_str = trim(modes_to_str)//', '
     end do
