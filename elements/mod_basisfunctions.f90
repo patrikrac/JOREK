@@ -43,7 +43,7 @@ pure subroutine basisfunctions_1D_0(s,H)
 !$omp declare target 
 
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H(1,1)   =(-1.d0 + s)**2*(1.d0 + 2.d0*s)
     H(1,2)   =3.d0*(-1.d0 + s)**2*s
@@ -51,7 +51,7 @@ pure subroutine basisfunctions_1D_0(s,H)
     H(2,1)   =-s**2*(-3.d0 + 2.d0*s)
     H(2,2)   =-3.d0*(-1.d0 + s)*s**2
   ! --- QUINTIC
-  else
+#else
     ! --- Main values on node 1
     H( 1, 1) =    +   10.d0 * s**2 * (1.d0 - s)**3   +   5.d0 * s * (1.d0 - s)**4  &
                   +   1.d0 * (1.d0 - s)**5
@@ -62,7 +62,7 @@ pure subroutine basisfunctions_1D_0(s,H)
                   +   10.d0 * s**3 * (1.d0 - s)**2
     H( 2, 2) =    +   5.d0 * s**4 * (1.d0 - s)   +   20.d0 * s**3 * (1.d0 - s)**2
     H( 2, 3) =    +   10.d0 * s**3 * (1.d0 - s)**2
-  endif
+#endif
 end subroutine basisfunctions_1D_0
   
 !> Subroutine which defines the basis functions in one dimension with first derivatives
@@ -74,7 +74,7 @@ pure subroutine basisfunctions_1D_1(s,H,H_s)
 
   call basisfunctions_1D_0(s,H)
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H_s(1,1) =6.d0*(-1.d0 + s)*s
     H_s(1,2) =3.d0*(-1.d0 + s)*(-1.d0 + 3.d0*s)
@@ -82,7 +82,7 @@ pure subroutine basisfunctions_1D_1(s,H,H_s)
     H_s(2,1) =-6.d0*(-1.d0 + s)*s
     H_s(2,2) =-3.d0*s*(-2.d0 + 3.d0*s)
   ! --- QUINTIC
-  else
+#else
     ! --- Derivatives _s on node 1
     H_s( 1, 1) =    -   30.d0 * s**2 * (1.d0 - s)**2
     H_s( 1, 2) =    -   60.d0 * s**2 * (1.d0 - s)**2   +   20.d0 * s * (1.d0 - s)**3  &
@@ -94,7 +94,7 @@ pure subroutine basisfunctions_1D_1(s,H,H_s)
     H_s( 2, 2) =    -   5.d0 * s**4   +   20.d0 * s**3 * (1.d0 - s)  &
                     +   20.d0 * s**3 * (2*s - 2.d0)   +   60.d0 * s**2 * (1.d0 - s)**2
     H_s( 2, 3) =    +   10.d0 * s**3 * (2*s - 2.d0)   +   30.d0 * s**2 * (1.d0 - s)**2
-  endif
+#endif
 end subroutine basisfunctions_1D_1
   
 !> Subroutine which defines the basis functions in one dimension with first and second derivatives
@@ -107,7 +107,7 @@ pure subroutine basisfunctions_1D_2(s,H,H_s,H_ss)
 
   call basisfunctions_1D_1(s,H,H_s)
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H_ss(1,1)=6.d0*(-1.d0 + 2.d0*s)
     H_ss(1,2)=6.d0*(-2.d0 + 3.d0*s)
@@ -115,7 +115,7 @@ pure subroutine basisfunctions_1D_2(s,H,H_s,H_ss)
     H_ss(2,1)=-6.d0*(-1.d0 + 2.d0*s)
     H_ss(2,2)=-6.d0*(-1.d0 + 3.d0*s)
   ! --- QUINTIC
-  else
+#else
     ! --- Derivatives _ss on node 1
     H_ss( 1, 1) =    -   30.d0 * s**2 * (2*s - 2.d0)   -   60.d0 * s * (1.d0 - s)**2
     H_ss( 1, 2) =    -   60.d0 * s**2 * (2*s - 2.d0)   -   180.d0 * s * (1.d0 - s)**2
@@ -128,7 +128,7 @@ pure subroutine basisfunctions_1D_2(s,H,H_s,H_ss)
                      +   120.d0 * s * (1.d0 - s)**2
     H_ss( 2, 3) =    +   20.d0 * s**3   +   60.d0 * s**2 * (2*s - 2.d0)  &
                      +   60.d0 * s * (1.d0 - s)**2
-  endif
+#endif
 end subroutine basisfunctions_1D_2
   
   
@@ -141,7 +141,7 @@ pure subroutine basisfunctions_2D_0(s, t, H)
   real*8, intent(in)  :: t                  !< t-coordinate in the element [0,1]
   real*8, intent(out) :: H(4,n_degrees)     !< Basis functions
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H(1,1)   =(-1.d0 + s)**2*(1.d0 + 2.d0*s)*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
     H(1,2)   =3.d0*(-1.d0 + s)**2*s*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
@@ -163,7 +163,7 @@ pure subroutine basisfunctions_2D_0(s, t, H)
     H(4,3)   =-3.d0*(-1.d0 + s)**2*(1.d0 + 2.d0*s)*(-1.d0 + t)*t**2
     H(4,4)   =-9.d0*(-1.d0 + s)**2*s*(-1.d0 + t)*t**2
   ! --- QUINTIC
-  else
+#else
     ! --- Main values on node 1
     H( 1, 1) =    +   100.d0 * s**2 * t**2 * (1.d0 - s)**3 * (1.d0 - t)**3   +   50.d0 * s**2 * t * (1.d0 - s)**3 * (1.d0 - t)**4  &
                   +   10.d0 * s**2 * (1.d0 - s)**3 * (1.d0 - t)**5   +   50.d0 * s * t**2 * (1.d0 - s)**4 * (1.d0 - t)**3  &
@@ -251,7 +251,7 @@ pure subroutine basisfunctions_2D_0(s, t, H)
     H( 4, 7) =    +   50.d0 * s**2 * t**4 * (1.d0 - s)**3 * (1.d0 - t)   +   200.d0 * s**2 * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
     H( 4, 8) =    +   200.d0 * s**2 * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2   +   50.d0 * s * t**3 * (1.d0 - s)**4 * (1.d0 - t)**2
     H( 4, 9) =    +   100.d0 * s**2 * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_0
   
   
@@ -267,7 +267,7 @@ pure subroutine basisfunctions_2D_1(s, t, H, H_s, H_t)
   call basisfunctions_2D_0(s, t, H)
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H_s(1,1) =6.d0*(-1.d0 + s)*s*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
     H_t(1,1) =6.d0*(-1.d0 + s)**2*(1.d0 + 2.d0*s)*(-1.d0 + t)*t
@@ -305,7 +305,7 @@ pure subroutine basisfunctions_2D_1(s, t, H, H_s, H_t)
     H_s(4,4) =9.d0*(1.d0 - 3.d0*s)*(-1.d0 + s)*(-1.d0 + t)*t**2
     H_t(4,4) =-9.d0*(-1.d0 + s)**2*s*t*(-2.d0 + 3.d0*t)
   ! --- QUINTIC
-  else
+#else
     ! --- Derivatives _t on node 1
     H_t( 1, 1) =    -   300.d0 * s**2 * t**2 * (1.d0 - s)**3 * (1.d0 - t)**2   -   150.d0 * s * t**2 * (1.d0 - s)**4 * (1.d0 - t)**2  &
                     -   30.d0 * t**2 * (1.d0 - s)**5 * (1.d0 - t)**2
@@ -513,7 +513,7 @@ pure subroutine basisfunctions_2D_1(s, t, H, H_s, H_t)
     H_s( 4, 8) =    -   600.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2  &
                     +   50.d0 * t**3 * (1.d0 - s)**4 * (1.d0 - t)**2
     H_s( 4, 9) =    -   300.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_1
   
   
@@ -531,7 +531,7 @@ pure subroutine basisfunctions_2D_1_T(s, t, H, H_s, H_t)
   real*8, intent(out) :: H_t(n_degrees,4)   !< Basis functions derived with respect to t
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H(1,1)   =(-1.d0 + s)**2*(1.d0 + 2.d0*s)*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
     H_s(1,1) =6.d0*(-1.d0 + s)*s*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
@@ -585,7 +585,7 @@ pure subroutine basisfunctions_2D_1_T(s, t, H, H_s, H_t)
     H_s(4,4) =9.d0*(1.d0 - 3.d0*s)*(-1.d0 + s)*(-1.d0 + t)*t**2
     H_t(4,4) =-9.d0*(-1.d0 + s)**2*s*t*(-2.d0 + 3.d0*t)
   ! --- QUINTIC
-  else
+#else
     ! --- Main values on node 1
     H( 1, 1) =    +   100.d0 * s**2 * t**2 * (1.d0 - s)**3 * (1.d0 - t)**3   +   50.d0 * s**2 * t * (1.d0 - s)**3 * (1.d0 - t)**4  &
                   +   10.d0 * s**2 * (1.d0 - s)**3 * (1.d0 - t)**5   +   50.d0 * s * t**2 * (1.d0 - s)**4 * (1.d0 - t)**3  &
@@ -881,7 +881,7 @@ pure subroutine basisfunctions_2D_1_T(s, t, H, H_s, H_t)
     H_s( 8, 4) =    -   600.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2  &
                     +   50.d0 * t**3 * (1.d0 - s)**4 * (1.d0 - t)**2
     H_s( 9, 4) =    -   300.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_1_T
   
   
@@ -907,7 +907,7 @@ pure subroutine basisfunctions_2D_1p(s,t,H,H_s,H_t,H_st)
   real*8 :: h41, h42, h43, h44, h41_s, h42_s, h43_s, h44_s, h41_t, h42_t, h43_t, h44_t, h41_st, h42_st, h43_st, h44_st
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     scale1       =      (s-1.d0)**2 * (t-1.d0)**2
     dscale1_ds   = 2.d0*(s-1.d0)    * (t-1.d0)**2
     dscale1_dt   = 2.d0*(t-1.d0)    * (s-1.d0)**2
@@ -1032,7 +1032,7 @@ pure subroutine basisfunctions_2D_1p(s,t,H,H_s,H_t,H_st)
     H_st(4,3) = dscale4_dsdt * h43 + dscale4_dt * h43_s +  dscale4_ds * h43_t + scale4 * h43_st
     H_st(4,4) = dscale4_dsdt * h44 + dscale4_dt * h44_s +  dscale4_ds * h44_t + scale4 * h44_st
   ! --- QUINTIC
-  else
+#else
     call basisfunctions_2D_1(s, t, H, H_s, H_t)
       
     ! --- Derivatives _st on node 1
@@ -1159,7 +1159,7 @@ pure subroutine basisfunctions_2D_1p(s,t,H,H_s,H_t,H_st)
                      +   50.d0 * t**3 * (1.d0 - s)**4 * (2*t - 2.d0)   +   150.d0 * t**2 * (1.d0 - s)**4 * (1.d0 - t)**2
     H_st( 4, 9) =    -   300.d0 * s**2 * t**3 * (1.d0 - s)**2 * (2*t - 2.d0)   -   900.d0 * s**2 * t**2 * (1.d0 - s)**2 * (1.d0 - t)**2  &
                      +   200.d0 * s * t**3 * (1.d0 - s)**3 * (2*t - 2.d0)   +   600.d0 * s * t**2 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_1p
   
   
@@ -1178,7 +1178,7 @@ pure subroutine basisfunctions_2D_2(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
   call basisfunctions_2D_1(s, t, H, H_s, H_t)
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H_st(1,1)=36.d0*(-1.d0 + s)*s*(-1.d0 + t)*t
     H_ss(1,1)=6.d0*(-1.d0 + 2.d0*s)*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
@@ -1232,7 +1232,7 @@ pure subroutine basisfunctions_2D_2(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
     H_ss(4,4)=-18.d0*(-2.d0 + 3.d0*s)*(-1.d0 + t)*t**2
     H_tt(4,4)=18.d0*(-1.d0 + s)**2*s*(1.d0 - 3.d0*t)
   ! --- QUINTIC
-  else
+#else
     ! --- Derivatives _st on node 1
     H_st( 1, 1) =    +   900.d0 * s**2 * t**2 * (1.d0 - s)**2 * (1.d0 - t)**2
     H_st( 1, 2) =    +   1800.d0 * s**2 * t**2 * (1.d0 - s)**2 * (1.d0 - t)**2   -   600.d0 * s * t**2 * (1.d0 - s)**3 * (1.d0 - t)**2  &
@@ -1581,7 +1581,7 @@ pure subroutine basisfunctions_2D_2(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
     H_ss( 4, 8) =    -   600.d0 * s**2 * t**3 * (1.d0 - t)**2 * (2*s - 2.d0)   -   1800.d0 * s * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2
     H_ss( 4, 9) =    -   300.d0 * s**2 * t**3 * (1.d0 - t)**2 * (2*s - 2.d0)   -   1200.d0 * s * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2  &
                      +   200.d0 * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_2
   
 !> Basisfunctions with second derivatives in 2D and transposed matrix for 
@@ -1600,7 +1600,7 @@ pure subroutine basisfunctions_2D_2_T(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
   call basisfunctions_2D_1_T(s, t, H, H_s, H_t)
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H_st(1,1)=36.d0*(-1.d0 + s)*s*(-1.d0 + t)*t
     H_ss(1,1)=6.d0*(-1.d0 + 2.d0*s)*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
@@ -1654,7 +1654,7 @@ pure subroutine basisfunctions_2D_2_T(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
     H_ss(4,4)=-18.d0*(-2.d0 + 3.d0*s)*(-1.d0 + t)*t**2
     H_tt(4,4)=18.d0*(-1.d0 + s)**2*s*(1.d0 - 3.d0*t)
   ! --- QUINTIC
-  else
+#else
     ! --- Derivatives _st on node 1
     H_st( 1, 1) =    +   900.d0 * s**2 * t**2 * (1.d0 - s)**2 * (1.d0 - t)**2
     H_st( 2, 1) =    +   1800.d0 * s**2 * t**2 * (1.d0 - s)**2 * (1.d0 - t)**2   -   600.d0 * s * t**2 * (1.d0 - s)**3 * (1.d0 - t)**2  &
@@ -2003,7 +2003,7 @@ pure subroutine basisfunctions_2D_2_T(s, t, H, H_s, H_t, H_st, H_ss, H_tt)
     H_ss( 8, 4) =    -   600.d0 * s**2 * t**3 * (1.d0 - t)**2 * (2*s - 2.d0)   -   1800.d0 * s * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2
     H_ss( 9, 4) =    -   300.d0 * s**2 * t**3 * (1.d0 - t)**2 * (2*s - 2.d0)   -   1200.d0 * s * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2  &
                      +   200.d0 * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions_2D_2_T
   
 pure subroutine basisfunctions3(s, t, H, H_s, H_t)
@@ -2015,7 +2015,7 @@ pure subroutine basisfunctions3(s, t, H, H_s, H_t)
   real*8, intent(out) :: H_t(4,n_degrees)   !< Basis functions derived with respect to t
   
   ! --- CUBIC
-  if (n_order .eq. 3) then
+#if n_order == 3
     !---------------------------------------------------------- vertex (1)
     H(1,1)   =(-1.d0 + s)**2*(1.d0 + 2.d0*s)*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
     H_s(1,1) =6.d0*(-1.d0 + s)*s*(-1.d0 + t)**2*(1.d0 + 2.d0*t)
@@ -2069,7 +2069,7 @@ pure subroutine basisfunctions3(s, t, H, H_s, H_t)
     H_s(4,4) =9.d0*(1.d0 - 3.d0*s)*(-1.d0 + s)*(-1.d0 + t)*t**2
     H_t(4,4) =-9.d0*(-1.d0 + s)**2*s*t*(-2.d0 + 3.d0*t)
   ! --- QUINTIC
-  else
+#else
     ! --- Main values on node 1
     H( 1, 1) =    +   100.d0 * s**2 * t**2 * (1.d0 - s)**3 * (1.d0 - t)**3   +   50.d0 * s**2 * t * (1.d0 - s)**3 * (1.d0 - t)**4  &
                   +   10.d0 * s**2 * (1.d0 - s)**3 * (1.d0 - t)**5   +   50.d0 * s * t**2 * (1.d0 - s)**4 * (1.d0 - t)**3  &
@@ -2365,7 +2365,7 @@ pure subroutine basisfunctions3(s, t, H, H_s, H_t)
     H_s( 4, 8) =    -   600.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2  &
                     +   50.d0 * t**3 * (1.d0 - s)**4 * (1.d0 - t)**2
     H_s( 4, 9) =    -   300.d0 * s**2 * t**3 * (1.d0 - s)**2 * (1.d0 - t)**2   +   200.d0 * s * t**3 * (1.d0 - s)**3 * (1.d0 - t)**2
-  endif
+#endif
 end subroutine basisfunctions3
   
   
