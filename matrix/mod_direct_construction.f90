@@ -78,9 +78,9 @@ contains
 
     allocate(pc%row_index(pc%rhs%n))
     
-    do ind = 0, a_mat%ng/mhd_sim%n_tor - 1
+    do ind = 0, a_mat%ng/mhd_sim%mhd_n_tor - 1
       do i = 1, pc%mode_set_n
-        pc%row_index(i + ind*pc%mode_set_n) =  pc%mode_set(i) + ind*mhd_sim%n_tor
+        pc%row_index(i + ind*pc%mode_set_n) =  pc%mode_set(i) + ind*mhd_sim%mhd_n_tor
       enddo
     enddo
     
