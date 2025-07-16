@@ -1,5 +1,6 @@
 !> Routines to import a restart file written out by a routine in [[export_restart]].
 module mod_import_restart
+#include "mod_parameters.h"
 implicit none
 contains
 !> Imports a restart file written out by the routine export_restart.
