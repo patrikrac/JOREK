@@ -5,6 +5,7 @@ subroutine Broadcast_nodes(my_id,node_list)
 use tr_module 
 use data_structure
 use mpi_mod
+#include "mod_parameters.h"
 implicit none
 
 type (type_node_list)    :: node_list
