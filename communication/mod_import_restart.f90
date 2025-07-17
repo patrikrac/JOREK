@@ -1306,7 +1306,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
     end do
 #endif
 
-
+#ifdef WITH_TiTe
     ! --- Split "total" temperature into electron and ion temperature
     if ( import_3xx_4xx ) then
       do j=1,n_degrees_tmp
@@ -1316,7 +1316,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
         node_list%node(i)%deltas(:,j,var_Ti) = node_list%node(i)%deltas(:,j,6) / 2.d0
       enddo
     end if
-
+#endif
 
 #ifdef fullmhd
     node_list%node(i)%psi_eq   = t_psi_eq(i,:)
