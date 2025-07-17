@@ -119,12 +119,12 @@ Z_cnt = sum(nodes(1:4)%x(1,1,2)) / 4.d0
 normal_direction = (/R_mid - R_cnt, Z_mid - Z_cnt /) / norm2((/R_mid - R_cnt, Z_mid - Z_cnt /))
 direction_perp(1) = 6 / direction(2)     ! =3 if direction(2)=2, =3 if direction(2)=3
 direction_perp(2) = 4
-if (n_order .ge. 5) then
+#if n_order >= 5
   direction_perp(1) = 6 / direction(2)     ! =3 if direction(2)=2, =3 if direction(2)=3
   direction_perp(2) = 4
   if (direction(2) .eq. 2) direction_perp(3) = 7
   if (direction(2) .eq. 3) direction_perp(3) = 8
-endif
+#endif
 
 ! --- Loop over nodes
 do i=1,2

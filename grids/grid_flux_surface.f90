@@ -70,7 +70,9 @@ nrnew              = n_flux
 npnew              = n_tht
 
 n_max = n_degrees
-if (n_order .gt. 5) n_max = (5+1)**2 / 4 ! we don't care about derivatives >= 3...
+#if n_order > 5 
+n_max = (5+1)**2 / 4 ! we don't care about derivatives >= 3...
+#endif
 
 call tr_allocate(surface_list%psi_values,1,surface_list%n_psi,"surface_list%psi_values",CAT_GRID)
 call tr_allocate(psi_values,1,surface_list%n_psi+1,"psi_values",CAT_GRID)
@@ -294,16 +296,16 @@ do i=1,surface_list%n_psi
             PSInew(3,npnew*(i) + j) = 0.d0
             PSInew(4,npnew*(i) + j) = 0.d0
             
-            if (n_order .ge. 5) then
-              RRnew (5,npnew*(i) + j) = 0.d0
-              ZZnew (5,npnew*(i) + j) = 0.d0
-              RRnew (6,npnew*(i) + j) = dR_dtt / (npnew/PI)**2
-              ZZnew (6,npnew*(i) + j) = dZ_dtt / (npnew/PI)**2
-              RRnew (7:n_max,npnew*(i) + j) = 0.d0
-              ZZnew (7:n_max,npnew*(i) + j) = 0.d0
-              PSInew(5,npnew*(i) + j) = dpsi_dss / (2.d0*(nrnew-1))**2
-              PSInew(6:n_max,npnew*(i) + j) = 0.d0
-            endif
+#if n_order >= 5
+            RRnew (5,npnew*(i) + j) = 0.d0
+            ZZnew (5,npnew*(i) + j) = 0.d0
+            RRnew (6,npnew*(i) + j) = dR_dtt / (npnew/PI)**2
+            ZZnew (6,npnew*(i) + j) = dZ_dtt / (npnew/PI)**2
+            RRnew (7:n_max,npnew*(i) + j) = 0.d0
+            ZZnew (7:n_max,npnew*(i) + j) = 0.d0
+            PSInew(5,npnew*(i) + j) = dpsi_dss / (2.d0*(nrnew-1))**2
+            PSInew(6:n_max,npnew*(i) + j) = 0.d0
+#endif
 
           else
 
@@ -392,11 +394,11 @@ do j=1,npnew
   PSInew(2,inode) = PSInew(2,inode) * sp2(1)
   PSInew(4,inode) = PSInew(4,inode) * sp2(1)
 
-  if (n_order .ge. 5) then
-    RRnew (5:n_max,inode) = 0.d0
-    ZZnew (5:n_max,inode) = 0.d0
-    PSInew(5:n_max,inode) = 0.d0
-  endif
+#if n_order >= 5
+  RRnew (5:n_max,inode) = 0.d0
+  ZZnew (5:n_max,inode) = 0.d0
+  PSInew(5:n_max,inode) = 0.d0
+#endif
 
 enddo
 
@@ -481,7 +483,7 @@ do i=1,nrnew
     node_list%node(index)%X(1,4,2)      = ZZnew (4,index0) * 4.d0/float(n_order)**2
     node_list%node(index)%values(1,4,1) = PSInew(4,index0) * 4.d0/float(n_order)**2
 
-    if (n_order .ge. 5) then
+#if n_order >= 5
       node_list%node(index)%X(1,5,1)      = RRnew (5,index0)  * 4.d0/float(n_order)**2
       node_list%node(index)%X(1,6,1)      = RRnew (6,index0)  * 4.d0/float(n_order)**2
       node_list%node(index)%X(1,7,1)      = RRnew (7,index0)  * 8.d0/float(n_order)**3
@@ -499,7 +501,7 @@ do i=1,nrnew
       node_list%node(index)%values(1,7,1) = PSInew(7,index0)  * 8.d0/float(n_order)**3
       node_list%node(index)%values(1,8,1) = PSInew(8,index0)  * 8.d0/float(n_order)**3
       node_list%node(index)%values(1,9,1) = PSInew(9,index0)  *16.d0/float(n_order)**4
-    endif
+#endif
 
     if (i .eq. nrnew) node_list%node(index)%boundary = 2
 
@@ -659,8 +661,10 @@ do k=n_element_start+1 , element_list%n_elements   ! fill in the size of the ele
 
 enddo
 
-if (n_order .ge. 5) call set_high_order_sizes(element_list)
-if ( (n_order .ge. 5) .and. fix_axis_nodes) call set_high_order_sizes_on_axis(node_list,element_list)
+#if n_order >= 5
+call set_high_order_sizes(element_list)
+if (fix_axis_nodes) call set_high_order_sizes_on_axis(node_list,element_list)
+#endif 
 
 call update_neighbours(node_list,element_list, force_rtree_initialize=.true.)
 return

@@ -1371,7 +1371,7 @@ do k=1, newelement_list%n_elements   ! fill in the size of the elements
 enddo
 
 ! --- Set element sizes for higher orders
-if (n_order .ge. 5) then
+#if n_order >= 5
   call set_high_order_sizes(newelement_list)
   call align_2nd_derivatives(node_list,element_list, newnode_list,newelement_list)
   do i=1,newnode_list%n_nodes
@@ -1381,7 +1381,7 @@ if (n_order .ge. 5) then
   newnode_list%node(index_xpoint+1)%x(1,5:n_degrees,:) = 0.d0
   newnode_list%node(index_xpoint+2)%x(1,5:n_degrees,:) = 0.d0
   newnode_list%node(index_xpoint+3)%x(1,5:n_degrees,:) = 0.d0
-endif
+#endif
 
 !call plot_flux_surfaces(node_list,element_list,flux_list,.true.,1)
 
@@ -1458,7 +1458,9 @@ if (fix_axis_nodes) then
       endif
     enddo
   enddo
-  if (n_order .ge. 5) call set_high_order_sizes_on_axis(newnode_list,newelement_list)
+#if n_order >= 5
+  call set_high_order_sizes_on_axis(newnode_list,newelement_list)
+#endif
 endif
 
 do i=1,newnode_list%n_nodes
@@ -1488,14 +1490,14 @@ enddo
 
 ! --- Use Poisson to project psi variable from old grid onto new grid
 ! --- At high order, this is the best way to do it.
-if (n_order .ge. 5) then
+#if n_order >= 5
   ! --- For some reason, Poisson needs to be called with -1 first (don't understand why, but gives NaN otherwise)
   call poisson(0,-1,newnode_list,newelement_list,bnd_node_list,bnd_elm_list, 3,1,1, &
                0.0,1.0,.true.,xcase,Z_xpoint,.false.,.false.,1)
   ! --- Project variable
   call Poisson(0,0,newnode_list,newelement_list,bnd_node_list,bnd_elm_list, var_psi,var_psi,1, &
                0.0,1.0,.true.,xcase,Z_xpoint,.false.,.false.,1)
-endif
+#endif
 
 newnode_list%node(index_xpoint  )%values(1,2:n_degrees,1) = 0.d0
 newnode_list%node(index_xpoint+1)%values(1,2:n_degrees,1) = 0.d0

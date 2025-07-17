@@ -35,7 +35,8 @@ integer :: i_elm, i_vertex, k, l, node_index
 integer :: node_indices( (n_order+1)/2, (n_order+1)/2 )
 real*8  :: size_u, size_v
 
-if (n_order .lt. 5) return
+!if (n_order .lt. 5) return
+#if n_order >= 5
 
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
@@ -67,6 +68,7 @@ do i_elm = 1,element_list%n_elements
     enddo
   enddo
 enddo
+#endif
 
 return
 
@@ -104,7 +106,8 @@ integer :: i_elm, i_vertex, i_node, k, l, node_index
 integer :: node_indices( (n_order+1)/2, (n_order+1)/2 )
 
 if (.not. fix_axis_nodes) return
-if (n_order .lt. 5) return
+!if (n_order .lt. 5) return
+#if n_order >= 5
 
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
@@ -129,6 +132,7 @@ do i_elm = 1,element_list%n_elements
   enddo
 enddo
 
+#endif
 
 return
 

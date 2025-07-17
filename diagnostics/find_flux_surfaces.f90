@@ -89,7 +89,7 @@ do i=1, element_list%n_elements
       do iv=1, 4
 
         ! --- For bi-cubic elements
-        if (n_order .eq. 3) then
+#if n_order == 3
 
           im = MOD(iv,4) + 1
           n1 = element_list%element(i)%vertex(iv)
@@ -115,7 +115,7 @@ do i=1, element_list%n_elements
           call SOLVP3(a0,a1,a2,a3,s,s2,s3,ifail)
 
         ! --- For higher order, cubic root finder need to be replaced by Newton methods
-        else
+#else
           im = MOD(iv,4) + 1
           n1 = element_list%element(i)%vertex(iv)
           n2 = element_list%element(i)%vertex(im)
@@ -132,7 +132,7 @@ do i=1, element_list%n_elements
           if (n_found .ge. 1) s  = st_found(1)
           if (n_found .ge. 2) s2 = st_found(2)
           if (n_found .ge. 3) s3 = st_found(3)
-        endif
+#endif
           
         if ((s .ge. 0.d0) .and. (s .le. 1.d0)) then
 

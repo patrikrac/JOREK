@@ -17,12 +17,12 @@ write(*,*) '**************************************************'
 write(*,*) '*           finite element grid                  *'
 write(*,*) '**************************************************'
 
-if (n_order .gt. 3) then
+#if n_order > 3
   write(*,*)'WARNING:'
   write(*,*)'This routine is not addapted to n_order>5'
   write(*,*)'Please use export_restart instead.'
   return
-endif
+#endif
 
 write(*,*) ' node_list : n_nodes =',node_list%n_nodes
 write(*,'(A68)') '   i,    x,      y,      ux,     uy,     vx,     vy,     wx,     wy'

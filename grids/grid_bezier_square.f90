@@ -187,7 +187,9 @@ do k=1, element_list%n_elements   ! fill in the size of the elements
 
 enddo
 
-if (n_order .ge. 5) call set_high_order_sizes(element_list)
+#if n_order >= 5 
+call set_high_order_sizes(element_list)
+#endif
 
 call update_neighbours(node_list,element_list, force_rtree_initialize=.true.)
 return

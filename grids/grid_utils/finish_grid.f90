@@ -139,7 +139,7 @@ do k=1, newelement_list%n_elements   ! fill in the size of the elements
   newelement_list%element(k)%n_sons     = 0
 enddo
 
-if (n_order .ge. 5) then
+#if n_order >= 5 
   call set_high_order_sizes(newelement_list)
   call align_2nd_derivatives(node_list,element_list, newnode_list,newelement_list)
   do i=1,newnode_list%n_nodes
@@ -157,7 +157,7 @@ if (n_order .ge. 5) then
     newnode_list%node(7)%x(1,5:n_degrees,:) = 0.d0
     newnode_list%node(8)%x(1,5:n_degrees,:) = 0.d0
   endif
-endif
+#endif
 
 
 
@@ -240,8 +240,9 @@ if (include_psi) then
                                        + PSI_ZZ * newnode_list%node(i)%x(1,2,2) * newnode_list%node(i)%x(1,3,2) &
                                        + PSI_R  * newnode_list%node(i)%x(1,4,1)                               &
                                        + PSI_Z  * newnode_list%node(i)%x(1,4,2)
-    if (n_order .ge. 5) newnode_list%node(i)%values(1,5:n_degrees,1) = 0.d0
-  
+#if n_order >= 5 
+    newnode_list%node(i)%values(1,5:n_degrees,1) = 0.d0
+#endif
     !if (newnode_list%node(i)%boundary .eq. 2) newnode_list%node(i)%values(1,3,1) = 0.d0 ! this is ok only if bnd 2 is aligned to surface!
   
   enddo
@@ -256,13 +257,15 @@ else
     newnode_list%node(i)%values(1,2,1) = 0.d0
     newnode_list%node(i)%values(1,3,1) = 0.d0
     newnode_list%node(i)%values(1,4,1) = 0.d0
-    if (n_order .ge. 5) newnode_list%node(i)%values(1,5:n_degrees,1) = 0.d0
+#if n_order >= 5 
+    newnode_list%node(i)%values(1,5:n_degrees,1) = 0.d0
+#endif
   enddo
 endif
 
 ! --- Use Poisson to project psi variable from old grid onto new grid
 ! --- At high order, this is the best way to do it.
-if (n_order .ge. 5) then
+#if n_order >= 5
   ! --- Temporary, just for projection
   index = 0
   do i=1,node_list%n_nodes
@@ -277,7 +280,7 @@ if (n_order .ge. 5) then
   ! --- Project variable
   call Poisson(0,0,newnode_list,newelement_list,bnd_node_list,bnd_elm_list, var_psi,var_psi,1, &
                0.0,1.0,.true.,xcase,Z_xpoint,.false.,.false.,1)
-endif
+#endif
 
 
 !-------------------------------------------------------------------------------------------!
@@ -551,7 +554,9 @@ if (fix_axis_nodes .and. include_axis) then
       endif
     enddo
   enddo
-  if (n_order .ge. 5) call set_high_order_sizes_on_axis(node_list,element_list)
+#if n_order >= 5 
+  call set_high_order_sizes_on_axis(node_list,element_list)
+#endif
 endif
 
 
