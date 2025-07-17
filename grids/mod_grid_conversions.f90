@@ -659,6 +659,8 @@ real*8                        :: distance1, distance2
 real*8                        :: direction
 real*8                        :: scale_uv, scale_ij, scale_wk
 
+#if n_order >= 5
+
 allocate( n_parents      (  node_list%n_nodes) )
 allocate( node_parents   (4,node_list%n_nodes) )
 allocate( parent_elm_node(4,node_list%n_nodes) )
@@ -1049,6 +1051,7 @@ do i_node = 1, node_list%n_nodes
   endif
 enddo
 
+#endif
 
 return
 
