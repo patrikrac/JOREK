@@ -32,7 +32,7 @@ module profiles
     integer :: left, mid, right
     real*8  :: aux1, aux2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd uniform(x,y,len)
 #endif
 !$omp declare target

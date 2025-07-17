@@ -43,7 +43,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp1(psin)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -76,7 +76,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp3(psin,D_perp_sp)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -102,7 +102,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp4(psin,num_d_prof_x,num_d_prof_y,num_d_prof_len)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -122,7 +122,7 @@ module diffusivities
 
   !> Determine perpendicular heat diffusivity, ZK_perp, as a function of Psi_N
   real*8 function get_zkperp1(psin)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
    

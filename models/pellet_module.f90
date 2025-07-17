@@ -53,7 +53,7 @@ module pellet_module
     ! --- local variables
     real*8  :: radius, atn, atn_psi, atn_phi, atomic_mass, ablation_rate
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(pellet_amplitude,pellet_R,pellet_Z,pellet_psi,pellet_phi,              &
   !$omp pellet_radius, pellet_delta_psi, pellet_sig, pellet_length, pellet_ellipse, pellet_theta,   &
   !$omp R, Z, r0, T0, central_density, pellet_particles, pellet_density, pellet_volume)

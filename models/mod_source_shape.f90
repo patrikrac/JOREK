@@ -8,7 +8,7 @@ module mod_source_shape
   !> Determine source shape
   pure function source_shape(R,Z,phi,ns_R,ns_Z,ns_phi,ns_radius,ns_deltaphi,&
             psi,ns_psi,ns_grad_psi,ns_delta_minor_rad)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none

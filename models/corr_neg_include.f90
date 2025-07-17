@@ -24,7 +24,7 @@
 !!
 
 real*8 function corr_neg_temp1(val)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd 
 #endif
   use phys_module, only: T_1, T_min_neg, corr_neg_temp_coef
@@ -61,7 +61,7 @@ real*8 function corr_neg_temp2(val, coef)
                                             !! input parameter corr_neg_temp2_coef is used instead.  
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -93,7 +93,7 @@ real*8 function corr_neg_temp3(val, coef, val_1)
   real*8, intent(in),value           :: val_1     !< Temperature value floor
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -109,7 +109,7 @@ real*8 function corr_neg_temp3(val, coef, val_1)
 end function corr_neg_temp3
 
 real*8 function dcorr_neg_temp_dT1(val)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd 
 #endif
   use phys_module, only: T_1, corr_neg_temp_coef,T_min_neg
@@ -147,7 +147,7 @@ real*8 function dcorr_neg_temp_dT2(val, coef)
                                             !! input parameter corr_neg_temp2_coef is used instead.  
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -179,7 +179,7 @@ real*8 function dcorr_neg_temp_dT3(val, coef, val_1)
   real*8, intent(in)           :: val_1     !< Temperature value floor
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -195,7 +195,7 @@ real*8 function dcorr_neg_temp_dT3(val, coef, val_1)
 end function dcorr_neg_temp_dT3
 
 real*8 function d2corr_neg_temp_dT21(val)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd 
 #endif
   use phys_module, only: corr_neg_temp_coef,T_min_neg,T_1
@@ -235,7 +235,7 @@ real*8 function d2corr_neg_temp_dT22(val, coef)
   
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -268,7 +268,7 @@ real*8 function d2corr_neg_temp_dT23(val, coef, val_1)
   real*8, intent(in)           :: val_1     !< Temperature value floor
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -285,7 +285,7 @@ end function d2corr_neg_temp_dT23
 
 !> Same for density (so far not used in element_matrix routines).
 real*8 function corr_neg_dens1(val)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
 !$omp declare simd
 #endif
 
@@ -326,7 +326,7 @@ real*8 function corr_neg_dens2(val, coef)
                                             !! input parameter corr_neg_temp_coef is used instead.
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
@@ -359,7 +359,7 @@ real*8 function corr_neg_dens3(val, coef, val_1)
   real*8, intent(in)           :: val_1     !< Density value floor
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif 
 #ifdef USE_GPU
@@ -376,7 +376,7 @@ end function corr_neg_dens3
 
 
 real*8 function dcorr_neg_dens_drho1(val)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
 !$omp declare simd
 #endif
   use phys_module, only: corr_neg_dens_coef, rho_min_neg, rho_1
@@ -415,7 +415,7 @@ real*8 function dcorr_neg_dens_drho2(val, coef)
                                             !! input parameter corr_neg_temp_coef is used instead.
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU  
@@ -449,7 +449,7 @@ real*8 function dcorr_neg_dens_drho3(val, coef, val_1)
   real*8, intent(in)           :: val_1     !< Density value floor
   real*8 :: L1, L2
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(coef)
 #endif
 #ifdef USE_GPU
