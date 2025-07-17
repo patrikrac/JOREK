@@ -192,6 +192,8 @@ integer, parameter   :: n_range = 10
 real*8               :: psi_range(n_range), size_range(n_range), diff_min
 real*8, parameter    :: tolerance = 1.d-5 ! convergence tolerance in absolute psi
 
+#if n_order >= 5
+
 ! --- First, get an approximation of the 2nd derivative alignment, it's a good starting point
 ! --- Note, this is actually a very good guess in most cases, particularly if
 ! --- the grid has fine resolution. The further realignment, below, is probably
@@ -357,7 +359,7 @@ deallocate(n_parents      )
 deallocate(node_parents   )
 deallocate(parent_elm_node)
 
-
+#endif
 
 return
 
@@ -413,6 +415,8 @@ real*8               :: size_tmp
 real*8               :: point1(2), point2(2)
 real*8               :: distance1, distance2
 real*8               :: direction
+
+#if n_order >= 5
 
 allocate( n_parents      (  node_list%n_nodes) )
 allocate( node_parents   (8,node_list%n_nodes) )
@@ -574,6 +578,8 @@ enddo
 deallocate(n_parents      )
 deallocate(node_parents   )
 deallocate(parent_elm_node)
+
+#endif
 
 return
 
