@@ -108,6 +108,7 @@ use matio_module, only: save_mat_h5
 # ifdef USE_ROCFFT
   use hipfort 
   use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
+  use hipfort_rocfft_enums
 # endif
 #endif
 
@@ -198,6 +199,10 @@ use matio_module, only: save_mat_h5
   integer(c_int)    ::  cufft_error
   integer(c_int)    :: cufft_version
 # endif
+# ifdef USE_ROCFFT
+  integer           :: rocfft_error
+  character(len=256), target :: rocfft_version 
+# endif
 #endif
 !======================================================
 
@@ -263,7 +268,7 @@ mpi_required = 0
   my_id = rank
 
 #ifdef USE_GPU
-  use_gpu = .true.
+  use_gpu = .true. !TODO: remove and replace with an actual if condition
   ! --- Determine the 'node local' ID of each MPI proc
   call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
                             MPI_INFO_NULL, node_comm,ierr)
@@ -766,6 +771,16 @@ mpi_required = 0
      call exit(1)
    endif  
 # endif
+
+#ifdef USE_ROCFFT
+    ! --- Initialize ROCFFT
+    rocfft_error = rocfft_setup_()
+    error = rocfft_get_version_string_(C_LOC(version), 256)
+    write(*,*) '******************************************************'
+    write(*,*) "Running ROCFFT version: ", trim(version)
+    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
+    write(*,*) '******************************************************'
+#endif
 
   endif
 #else

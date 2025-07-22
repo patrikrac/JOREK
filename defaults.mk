@@ -251,9 +251,11 @@ ifeq (1, $(USE_GPU))
     DEFINES  := $(DEFINES) -DUSE_CUFFT
     INCLUDES := $(INCLUDES) $(INC_CUFFT)
   else ifeq (1, $(USE_ROCFFT))
-    #LIBS     := $(LIBS) $(LIBROCFFT)
-    #DEFINES  := $(DEFINES) -DUSE_ROCFFT
-    #INCLUDES := $(INCLUDES) $(INC_ROCFFT)
+    LIBS     := $(LIBS) $(LIBROCFFT)
+    DEFINES  := $(DEFINES) -DUSE_ROCFFT
+    INCLUDES := $(INCLUDES) $(INC_ROCFFT)
+    ARCH := gfx942
+    FLAGS += "-DHIPFORT_ARCH=\"$(ARCH)\""
   endif
 endif
 
