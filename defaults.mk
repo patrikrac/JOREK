@@ -239,7 +239,7 @@ ifeq (1, $(USE_GPU))
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
-    FLAGS += -fopenmp-targets=amdgcn-amd-amdhsa --offload-arch=gfx942
+    FLAGS += -fopenmp-targets=amdgcn-amd-amdhsa --offload-arch=gfx942:xnack+
     LIBS     := $(LIBS) -L$(AMDLLVM_HOME)/lib/llvm/lib -lomptarget -lflang_rt.hostdevice
   endif
 
