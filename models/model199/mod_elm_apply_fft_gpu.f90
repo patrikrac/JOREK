@@ -44,9 +44,9 @@ module mod_elm_apply_fft_gpu
 # ifdef USE_CUFFT
         ! CUFFT parameters
         integer(c_int)   :: cufft_error      
-        integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
 # endif
 
+        integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
         integer :: ife, i, j, mp, k, m, ik, im, index_k, index_m, l, index
         logical :: perform_fft !< Avoid unnecessary FFTs   
         
