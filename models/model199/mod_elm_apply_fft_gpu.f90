@@ -13,8 +13,9 @@ module mod_elm_apply_fft_gpu
 # endif
 # ifdef USE_ROCFFT  
         use hipfort
-        use hipfort_check
+        !use hipfort_check
         use hipfort_rocfft
+        use hipfort_rocfft_enums
 # endif
         use, intrinsic :: iso_c_binding
 
