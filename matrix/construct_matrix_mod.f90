@@ -472,7 +472,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 !================================================================
 #ifdef USE_GPU
 
-  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
 
   ! --- Memory allocation on GPU
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
@@ -483,10 +483,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
   call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.) 
 
-  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
 
   !--- Set the a_mat values to zero
-  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:)) device(device_num)
+  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
   do i = 1, a_mat%nnz
     a_mat%irn(i) = 0
     a_mat%jcn(i) = 0
@@ -496,15 +496,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   a_mat%device_mapped = .true. !TODO: Do somthing usefull with this flag or remove it 
 
-  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng)) device(device_num)
+  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng))
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
   call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
-  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng)) device(device_num)
+  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
 
   call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu =.true.)
 
   !--- Set the rhs_vec and rhs_local values to zero
-  !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:)) device(device_num)
+  !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:))
   do i = 1, a_mat%ng
     rhs_vec%val(i) = 0.0d0
     rhs_local(i)   = 0.0d0

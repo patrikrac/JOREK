@@ -113,11 +113,11 @@ module mod_sparse
 #ifdef USE_GPU
       if (verbose) write(*,*) "WARNING Solving the system directly on leads to large memory transfers."
       ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
-      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
-      !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+      !$omp target update from(rhs_vec%val(1:rhs_vec%n))
 
       ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
 #endif
 
       if (solver%library.eq.mumps) then

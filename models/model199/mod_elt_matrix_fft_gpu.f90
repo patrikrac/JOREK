@@ -168,11 +168,11 @@ module mod_elt_matrix_fft_gpu
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-    !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:)) device(device_num)
+    !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
 #endif  
 
 #ifdef USE_GPU  
-      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:)) device(device_num) 
+      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:)) 
 #endif
       do ife = 1,n_batch_elms
         do i = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -187,7 +187,7 @@ module mod_elt_matrix_fft_gpu
 #endif
         
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:)) device(device_num)
+      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:))
 #endif 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
@@ -209,7 +209,7 @@ module mod_elt_matrix_fft_gpu
     
 #ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(5) map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num) 
+      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) 
 #endif
       do ife = 1,n_batch_elms
         do ms=1, n_gauss
@@ -235,7 +235,7 @@ module mod_elt_matrix_fft_gpu
       !$omp                               map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
       !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
-      !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:)) device(device_num)
+      !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:))
 #endif
       do ife = 1, n_batch_elms
 
@@ -346,7 +346,7 @@ module mod_elt_matrix_fft_gpu
     
       !changes deltas for variable time steps
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num)
+      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
 #endif
       do ife = 1,n_batch_elms
         do i = 1,n_plane
@@ -388,7 +388,7 @@ module mod_elt_matrix_fft_gpu
   !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
   !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
   !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
-  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) device(device_num)
+  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6)
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane          
