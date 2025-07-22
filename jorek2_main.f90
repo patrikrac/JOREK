@@ -75,7 +75,7 @@ program JOREK2
 #endif
 #endif
   use tr_module
-  use mod_clock, only: clck_init, clck_time, clck_time_barrier, clck_diff, clcktype, FMT_TIMING
+  use mod_clock, only: clck_init, clck_time, clck_time_barrier, clck_ldiff, clcktype, FMT_TIMING
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
