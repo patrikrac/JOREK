@@ -284,7 +284,7 @@ subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_ba
   type (type_node)                  :: nodes_father(n_vertex_max)
 
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do map(to:element, element_father, nodes, aux_nodes, nodes_father) defaultmap(none)
+  !$omp target teams distribute parallel do map(to:element, element_father, nodes, aux_nodes, nodes_father)
 #endif
   do ife = 1, n_batch_elms
     

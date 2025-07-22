@@ -113,11 +113,11 @@ module mod_sparse
 #ifdef USE_GPU
       if (verbose) write(*,*) "WARNING Solving the system directly on leads to large memory transfers."
       ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
-      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
-      !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+      !$omp target update from(rhs_vec%val(1:rhs_vec%n))
 
       ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
 #endif
 
       if (solver%library.eq.mumps) then
@@ -241,8 +241,13 @@ module mod_sparse
       call clck_time_barrier(t_solve_tot_0)
 #endif
 
+      iptr => a_mat%iptr
+      jcn  => a_mat%jcn
+      val  => a_mat%val
+      csr_map => a_mat%coo_to_csr_map
+
 # ifdef USE_GPU
-      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map)
+      !$omp target data use_device_ptr(jcn, val, iptr, csr_map)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 # ifdef USE_GPU

@@ -75,12 +75,12 @@ program JOREK2
 #endif
 #endif
   use tr_module
-  use mod_clock
+  use mod_clock, only: clck_init, clck_time, clck_time_barrier, clck_diff, clcktype, FMT_TIMING
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
 #endif
-  use mpi_mod
+  use mpi_mod, only: MPI_COMM_WORLD, MPI_Barrier, MPI_Init_thread, MPI_Finalize, MPI_Comm_rank, MPI_Comm_size, MPI_Get_processor_name, MPI_Comm_split_type, MPI_Comm_rank, MPI_Comm_size, MPI_Info_null, MPI_MAX_PROCESSOR_NAME
   use mod_impurity,        only: init_imp_adas
   use mod_sparse,          only: solve_sparse_system
   use mod_sparse_data,     only: type_SP_SOLVER
@@ -619,7 +619,7 @@ mpi_required = 0
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
 #ifdef USE_GPU
-  !$omp target enter data map(to: element_list, node_list, bnd_node_list, bnd_elm_list) device(my_gpu)
+  !$omp target enter data map(to: element_list, node_list, bnd_node_list, bnd_elm_list) 
 #endif
 
   ! --- Load deuterium ADAS data if required
@@ -727,11 +727,11 @@ mpi_required = 0
     ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement archivation for a purposes)
     !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
-    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max) device(my_gpu)
-    !$omp target enter data map(to: a_mat) device(my_gpu)
-    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) device(my_gpu)
-    !$omp target enter data map(to: mhd_sim) device(my_gpu)
-    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:)) device(my_gpu)
+    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max) 
+    !$omp target enter data map(to: a_mat) 
+    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) 
+    !$omp target enter data map(to: mhd_sim) 
+    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:)) 
 
  
     ! Print various metrics about the setup for each process (for debugging and user information) 
@@ -829,7 +829,7 @@ mpi_required = 0
   if (.not. associated(aux_node_list)) then
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
 #ifdef USE_GPU
-    !$omp target enter data map(to: aux_node_list) device(my_gpu)
+    !$omp target enter data map(to: aux_node_list) 
 #endif
   endif
 
@@ -882,8 +882,8 @@ mpi_required = 0
     endif
   
 #ifdef USE_GPU
-    !$omp target update to(minRad) device(my_gpu)
-    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements)) device(my_gpu)
+    !$omp target update to(minRad) 
+    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements)) 
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
@@ -918,7 +918,7 @@ mpi_required = 0
 # ifdef USE_GPU
     write(*,*) "Saving matrix to file"
     write(*,*) "WARNING: Matrix is moved from GPU to CPU before saving"
-  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) device(my_gpu)
+  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) 
 # endif
 
     write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"
