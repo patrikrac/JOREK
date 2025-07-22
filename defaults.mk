@@ -240,6 +240,7 @@ ifeq (1, $(USE_GPU))
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
     FLAGS += --offload-arch=gfx942
+    LIBS     := $(LIBS) -L$(AMDLLVM_HOME)/lib/llvm/lib -lomptarget
   endif
 
   DEFINES  := $(DEFINES) -DUSE_GPU
