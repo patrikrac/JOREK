@@ -255,19 +255,19 @@ module mod_elm_apply_fft_gpu
                     l = (k-1) + (m-1)
         
                     if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                     endif
         
                     l = (k-1) - (m-1)
         
                     if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                     endif
             
                 enddo
@@ -290,19 +290,19 @@ module mod_elm_apply_fft_gpu
                         l = (k-1) + (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         endif
             
                         l = (k-1) - (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         endif
             
                     enddo
@@ -327,19 +327,19 @@ module mod_elm_apply_fft_gpu
                         l = (k-1) + (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         endif
             
                         l = (k-1) - (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                         endif
             
                     enddo
@@ -365,19 +365,19 @@ module mod_elm_apply_fft_gpu
                             l = (k-1) + (m-1)
                 
                             if (abs(l) .le. n_plane/2) then
-                                ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                                ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                                 ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                                 ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                                ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                                ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) -  dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             endif
                 
                             l = (k-1) - (m-1)
                 
                             if (abs(l) .le. n_plane/2) then
-                                ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                                ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                                 ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                                 ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im))
-                                ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
+                                ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im))
                             endif
                 
                         enddo
@@ -435,19 +435,19 @@ module mod_elm_apply_fft_gpu
                     l = (k-1) + (m-1)
         
                     if (abs(l) .le. n_plane/2) then
-                    ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                    ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                    ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                    ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     endif
         
                     l = (k-1) - (m-1)
         
                     if (abs(l) .le. n_plane/2) then
-                    ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                    ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                    ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                    ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                     endif
                 
                 enddo
@@ -470,19 +470,19 @@ module mod_elm_apply_fft_gpu
                         l = (k-1) + (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         endif
             
                         l = (k-1) - (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         endif
             
                     enddo
@@ -506,19 +506,19 @@ module mod_elm_apply_fft_gpu
                         l = (k-1) + (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         endif
             
                         l = (k-1) - (m-1)
             
                         if (abs(l) .le. n_plane/2) then
-                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                        ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                         endif
             
                     enddo
@@ -544,19 +544,19 @@ module mod_elm_apply_fft_gpu
                             l = (k-1) + (m-1)
                 
                             if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             endif
                 
                             l = (k-1) - (m-1)
                 
                             if (abs(l) .le. n_plane/2) then
-                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                            ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) - real(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
-                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
+                            ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(ik))
                             endif
                 
                         enddo
@@ -615,8 +615,8 @@ module mod_elm_apply_fft_gpu
         
                     if (abs(l) .le. n_plane/2) then
                         ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                        ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                        ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                        ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                        ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                     endif
         
@@ -624,8 +624,8 @@ module mod_elm_apply_fft_gpu
         
                     if (abs(l) .le. n_plane/2) then
                         ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                        ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                        ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                        ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                        ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                     endif
         
@@ -651,8 +651,8 @@ module mod_elm_apply_fft_gpu
             
                         if (abs(l) .le. n_plane/2) then
                             ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         endif
             
@@ -660,8 +660,8 @@ module mod_elm_apply_fft_gpu
             
                         if (abs(l) .le. n_plane/2) then
                             ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         endif
             
@@ -688,8 +688,8 @@ module mod_elm_apply_fft_gpu
             
                         if (abs(l) .le. n_plane/2) then
                             ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         endif
             
@@ -697,8 +697,8 @@ module mod_elm_apply_fft_gpu
             
                         if (abs(l) .le. n_plane/2) then
                             ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                            ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                         endif
             
@@ -727,8 +727,8 @@ module mod_elm_apply_fft_gpu
                 
                             if (abs(l) .le. n_plane/2) then
                                 ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   - real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                                ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                                ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                                ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                                ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                                 ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             endif
                 
@@ -736,8 +736,8 @@ module mod_elm_apply_fft_gpu
                 
                             if (abs(l) .le. n_plane/2) then
                                 ELM(index_k,  index_m, ife) = ELM(index_k,  index_m, ife)   + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                                ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
-                                ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0, l) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                                ELM(index_k+1,index_m, ife) = ELM(index_k+1,index_m, ife)   - dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
+                                ELM(index_k,  index_m+1, ife) = ELM(index_k,  index_m+1, ife) + dsign(1.d0,real(l)) * imag(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                                 ELM(index_k+1,index_m+1, ife) = ELM(index_k+1,index_m+1, ife) + real(out_fft(abs(l)+1, index_fft)) * float(mode(im)) * float(mode(ik))
                             endif
                 
