@@ -80,7 +80,7 @@ program JOREK2
   use hdf5
   use hdf5_io_module
 #endif
-  use mpi_mod
+  use mpi_mod, only: MPI_COMM_WORLD, MPI_Barrier, MPI_Init_thread, MPI_Finalize, MPI_Comm_rank, MPI_Comm_size, MPI_Get_processor_name, MPI_Comm_split_type, MPI_Comm_rank, MPI_Comm_size, MPI_Info_null, MPI_MAX_PROCESSOR_NAME
   use mod_impurity,        only: init_imp_adas
   use mod_sparse,          only: solve_sparse_system
   use mod_sparse_data,     only: type_SP_SOLVER
