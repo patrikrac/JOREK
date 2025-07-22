@@ -241,8 +241,13 @@ module mod_sparse
       call clck_time_barrier(t_solve_tot_0)
 #endif
 
+      iptr => a_mat%iptr
+      jcn  => a_mat%jcn
+      val  => a_mat%val
+      csr_map => a_mat%coo_to_csr_map
+
 # ifdef USE_GPU
-      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map)
+      !$omp target data use_device_ptr(jcn, val, iptr, csr_map)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 # ifdef USE_GPU
