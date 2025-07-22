@@ -775,7 +775,7 @@ mpi_required = 0
 #ifdef USE_ROCFFT
     ! --- Initialize ROCFFT
     rocfft_error = rocfft_setup_()
-    error = rocfft_get_version_string_(C_LOC(rocfft_version), 256)
+    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), 256)
     write(*,*) '******************************************************'
     write(*,*) "Running ROCFFT version: ", trim(rocfft_version)
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
