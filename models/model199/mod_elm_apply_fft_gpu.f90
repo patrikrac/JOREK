@@ -36,11 +36,11 @@ module mod_elm_apply_fft_gpu
         real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_p
         real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_k
 
-        real*8    :: in_fft(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
-        complex*16    :: out_fft(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
+        real*8, target    :: in_fft(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
+        complex*16, target    :: out_fft(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
       
-        real*8    :: in_fft_rhs(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees)
-        complex*16    :: out_fft_rhs(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees)
+        real*8, target    :: in_fft_rhs(n_plane, max_batch_size*n_vertex_max*n_var*n_degrees)
+        complex*16, target    :: out_fft_rhs(n_plane/2 + 1, max_batch_size*n_vertex_max*n_var*n_degrees)
 
 # ifdef USE_CUFFT
         ! CUFFT parameters
