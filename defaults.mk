@@ -118,7 +118,7 @@ endif
 
 ifeq ($(COMPILER_FAMILY), amd)
   FLAGS += -fopenmp
-  FFLAGS += -fdefault-real-8 -fdefault-double-8 -cpp
+  FFLAGS += -fdefault-real-8 -fdefault-double-8 -cpp -Wno-unused-command-line-argument
   F90FLAGS += -ffree-form
 
   FFLAGS +=-J$(MODDIR)
@@ -239,8 +239,8 @@ ifeq (1, $(USE_GPU))
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
-    FLAGS += -fopenmp-targets=amdgcn-amd-amdhsa --offload-arch=gfx942:xnack+
-    LIBS     := $(LIBS) -L$(AMDLLVM_HOME)/lib/llvm/lib -lomptarget -lflang_rt.hostdevice
+    FLAGS += --offload-arch=gfx942:xnack+
+    LIBS     := $(LIBS) -lflang_rt.hostdevice
   endif
 
   DEFINES  := $(DEFINES) -DUSE_GPU
