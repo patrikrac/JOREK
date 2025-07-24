@@ -45,6 +45,9 @@ module mod_elm_apply_fft_gpu
 # ifdef USE_CUFFT
         ! CUFFT parameters
         integer(c_int)   :: cufft_error      
+# elif USE_ROCFFT
+        ! ROCFFT parameters
+        integer           :: rocfft_error
 # endif
 
         integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
@@ -69,7 +72,9 @@ module mod_elm_apply_fft_gpu
 
         !$omp target data use_device_addr(in_fft, out_fft) 
 # ifdef USE_CUFFT
-        cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft ,out_fft)
+        cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
 # endif
         !$omp end target data
         
@@ -234,7 +239,9 @@ module mod_elm_apply_fft_gpu
 
         !$omp target data use_device_addr(in_fft, out_fft)
 # ifdef USE_CUFFT
-        cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft ,out_fft)
+        cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
 # endif
         !$omp end target data
         
@@ -414,7 +421,9 @@ module mod_elm_apply_fft_gpu
 
         !$omp target data use_device_addr(in_fft, out_fft)
 # ifdef USE_CUFFT
-        cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft ,out_fft)
+        cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
 # endif
         !$omp end target data
         
@@ -593,6 +602,8 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft, out_fft)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
 # endif
         !$omp end target data
         
@@ -779,7 +790,9 @@ module mod_elm_apply_fft_gpu
         
         !$omp target data use_device_addr(in_fft_rhs, out_fft_rhs)
 # ifdef USE_CUFFT
-        cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_rhs , out_fft_rhs)
+        cufft_error = cufftExecD2Z(cufft_plan_rhs, in_fft_rhs, out_fft_rhs)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_rhs, c_loc(in_fft_rhs), c_loc(out_fft_rhs), c_null_ptr)
 # endif
         !$omp end target data
         
@@ -821,7 +834,9 @@ module mod_elm_apply_fft_gpu
 
         !$omp target data use_device_addr(in_fft_rhs, out_fft_rhs)
 # ifdef USE_CUFFT
-        cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_rhs , out_fft_rhs)
+        cufft_error = cufftExecD2Z(cufft_plan_rhs, in_fft_rhs, out_fft_rhs)
+# elif USE_ROCFFT
+        rocfft_error = rocfft_execute_(rocfft_plan_rhs, c_loc(in_fft_rhs), c_loc(out_fft_rhs), c_null_ptr)
 # endif
         !$omp end target data
         
