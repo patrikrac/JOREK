@@ -201,7 +201,7 @@ use matio_module, only: save_mat_h5
 # endif
 # ifdef USE_ROCFFT
   integer                     :: rocfft_error
-  character(len=256), target  :: rocfft_version 
+  character(len=30), target  :: rocfft_version 
   integer(c_int), target      :: rocfft_size(1)
 # endif
 #endif
