@@ -118,7 +118,7 @@ endif
 
 ifeq ($(COMPILER_FAMILY), amd)
   FLAGS += -fopenmp
-  FFLAGS += -fdefault-real-8 -fdefault-double-8 -cpp -Wno-unused-command-line-argument
+  FFLAGS += -fdefault-real-8 -fdefault-double-8 -cpp
   F90FLAGS += -ffree-form
 
   FFLAGS +=-J$(MODDIR)
