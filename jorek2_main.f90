@@ -200,8 +200,9 @@ use matio_module, only: save_mat_h5
   integer(c_int)    ::  cufft_version
 # endif
 # ifdef USE_ROCFFT
-  integer           ::          rocfft_error
-  character(len=256), target :: rocfft_version 
+  integer                     :: rocfft_error
+  character(len=256), target  :: rocfft_version 
+  integer(c_int), target      :: rocfft_size(1)
 # endif
 #endif
 !======================================================
@@ -780,9 +781,9 @@ mpi_required = 0
     write(*,*) "Running ROCFFT version: ", trim(rocfft_version) !TODO: Possibly prints a lot of NULL values since it is a C-Style string and trim does not work as expected
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
-
+    rocfft_size = n_plane
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, n_plane, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
 
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
@@ -791,7 +792,7 @@ mpi_required = 0
 
     ! Plan the fft for the rhs with a smaller batchsize
     rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, n_plane, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
       call exit(1)
