@@ -78,6 +78,14 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
+        !Add debug statements to check parts of the input and result of the FFT
+     !$omp target
+        print *, "Input FFT:"
+        print *, in_fft(1,1:10)  ! Print first 10 elements for brevity
+        print *, "Output FFT:"
+        print *, out_fft(1,1:10)  ! Print first 10 elements for brevity
+     !$omp end target
+
         !$omp target teams
         !$omp distribute 
         do ife = 1,n_batch_elms
