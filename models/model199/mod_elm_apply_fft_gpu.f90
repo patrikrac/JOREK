@@ -47,7 +47,7 @@ module mod_elm_apply_fft_gpu
         integer(c_int)   :: cufft_error      
 # elif USE_ROCFFT
         ! ROCFFT parameters
-        integer           :: rocfft_error
+        integer           :: rocfft_error, hip_error
 # endif
 
         integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
@@ -75,15 +75,9 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
-        
-        !Add debug statements to check parts of the input and result of the FFT
-     !$omp target update from(in_fft, out_fft)
-        write(*,*) "Input FFT:"
-        write(*,*)  in_fft(1,1:10)  ! Print first 10 elements for brevity
-        write(*,*)  "Output FFT:"
-        write(*,*)  out_fft(1,1:10)  ! Print first 10 elements for brevity
 
         !$omp target teams
         !$omp distribute 
@@ -249,6 +243,7 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
         
@@ -431,6 +426,7 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
         
@@ -611,6 +607,7 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft, out_fft)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_elm, c_loc(in_fft), c_loc(out_fft), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
         
@@ -800,6 +797,7 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_rhs, in_fft_rhs, out_fft_rhs)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_rhs, c_loc(in_fft_rhs), c_loc(out_fft_rhs), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
         
@@ -844,6 +842,7 @@ module mod_elm_apply_fft_gpu
         cufft_error = cufftExecD2Z(cufft_plan_rhs, in_fft_rhs, out_fft_rhs)
 # elif USE_ROCFFT
         rocfft_error = rocfft_execute_(rocfft_plan_rhs, c_loc(in_fft_rhs), c_loc(out_fft_rhs), c_null_ptr)
+        hip_error = hipdevicesynchronize_()
 # endif
         !$omp end target data
         

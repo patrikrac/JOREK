@@ -239,8 +239,8 @@ ifeq (1, $(USE_GPU))
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
-    FLAGS += --offload-arch=gfx942:xnack+
-    LIBS     := $(LIBS) -lflang_rt.hostdevice
+    FLAGS += --offload-arch=gfx942
+    LIBS     := $(LIBS) -L$(AMDLLVM_HOME)/lib/llvm/lib -lomptarget -lflang_rt.hostdevice
   endif
 
   DEFINES  := $(DEFINES) -DUSE_GPU
@@ -253,7 +253,7 @@ ifeq (1, $(USE_GPU))
   else ifeq (1, $(USE_ROCFFT))
     LIBS     := $(LIBS) $(LIBROCFFT)
     DEFINES  := $(DEFINES) -DUSE_ROCFFT
-    INCLUDES := $(INCLUDES) $(INC_ROCFFT)
+    INCLUDES := $(INCLUDES) $(INC_ROCFFT) -I$(OPENMPI_HOME)/include
     ARCH := gfx942
     FLAGS += "-DHIPFORT_ARCH=\"$(ARCH)\""
   endif
