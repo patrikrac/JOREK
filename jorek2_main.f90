@@ -201,7 +201,7 @@ use matio_module, only: save_mat_h5
 # endif
 # ifdef USE_ROCFFT
   integer                     :: rocfft_error
-  character(len=30), target  :: rocfft_version 
+  character(kind=c_char, len=30), target  :: rocfft_version 
   integer(c_int), target      :: rocfft_size(1)
 # endif
 #endif
@@ -776,9 +776,9 @@ mpi_required = 0
 #ifdef USE_ROCFFT
     ! --- Initialize ROCFFT
     rocfft_error = rocfft_setup_()
-    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), 256)
+    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), len(rocfft_version))
     write(*,*) '******************************************************'
-    write(*,*) "Running ROCFFT version: ", trim(rocfft_version) !TODO: Possibly prints a lot of NULL values since it is a C-Style string and trim does not work as expected
+    write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
     rocfft_size = n_plane

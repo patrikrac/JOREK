@@ -670,10 +670,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! Second stage ===============================================
   ! Assembly into the global matrix
 #ifdef USE_GPU
-    !$omp target teams distribute map(to: element_list%element, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
-    !$omp private(ife, ielm, element, i_father, element_father, inode_father, nodes_father, inode, nodes, aux_nodes, &
-    !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
-    !$omp         i, j, k, l, a_i)
+    !$omp parallel do &
+    !!$omp target teams distribute map(to: element_list%element, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
+    !$omp                         private(ife, ielm, element, node_out, i, inode1, i_order, index_node1, index_large_i, j, index_ij, k, knode, k_order, index_node2, index_large_k, ijA_position, l, index_kl, ilarge2)
     do ife = 1, group_size(ib)
 
       ielm = local_elms_grouped(group_start_idx(ib)+ife)
@@ -693,7 +692,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       ! --- We only look at non-refined elements
       if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
         
-        !!$omp parallel do simd collapse(2) private(inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2)
         do i=1,n_vertex_max
 
           inode1 = node_out(i)
@@ -707,7 +705,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
             if ((index_node1 .ge. my_ind_min) .and. (index_node1 .le. my_ind_max)) then
 
 #ifdef USE_GPU
-              !$omp parallel do simd private(j, index_ij)
+              !!$omp parallel do private(j, index_ij)
 #endif
               do j = 1, n_var * n_tor_local
 
@@ -733,14 +731,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
                   index_large_k = n_tor_local * n_var * (index_node2 - 1)
 
-                  call locate_irn_jcn(index_node1,index_node2,my_ind_min,my_ind_max,ijA_position,a_mat)
+                  call locate_irn_jcn(index_node1, index_node2, my_ind_min, my_ind_max, ijA_position, a_mat)
 
 #ifndef USE_GPU
                   thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0  
 #endif
 
 #ifdef USE_GPU
-                  !$omp parallel do simd collapse(2) private(j, l, index_ij, index_kl, ilarge2)
+                  !!$omp parallel do simd collapse(2) private(j,l,index_ij,index_kl,ilarge2)
 #endif
                   do j = 1, n_var * n_tor_local
                     
@@ -786,7 +784,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
     end do ! Element Loop for the entire assembly process (CPU) or for the addition to the globale matrix (GPU)
 #ifdef USE_GPU
-    !$omp end target teams distribute
+    !$omp end parallel do
+    !!$omp end target teams distribute
 #else
     !$omp end do
 #endif
