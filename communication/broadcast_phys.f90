@@ -1696,6 +1696,7 @@ if (my_id .ne. 0) then
   call MPI_UNPACK(buffer,bufsize,position,catalyst_scripts,    65536,MPI_CHARACTER,MPI_COMM_WORLD,ierr)
 #endif
   
+  call MPI_UNPACK(buffer,bufsize,position,use_coloring,    1,MPI_LOGICAL,MPI_COMM_WORLD,ierr)
   call MPI_UNPACK(buffer,bufsize,position,n_color,         1,MPI_INTEGER,MPI_COMM_WORLD,ierr)
 
   ! --- Please leave this as last parameter
