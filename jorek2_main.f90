@@ -152,7 +152,6 @@ use matio_module, only: save_mat_h5
 #endif
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
-  logical                  :: use_coloring
   integer                  :: n_cpu
   character*8              :: label, itlabel
   character*14             :: fileout
@@ -693,8 +692,6 @@ mpi_required = 0
     
 #ifdef USE_GPU
   if (use_gpu) then
-    use_coloring = .true. ! Legacy setting that allowed to switch the coloring of elements off for GPU simulations.
-    
     if (use_coloring) then 
       call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
       n_color, mhd_sim%n_local_elms, a_mat)
@@ -711,7 +708,7 @@ mpi_required = 0
       call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
       n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
     endif 
-    
+
     mhd_sim%n_batch = n_color
 
     call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)

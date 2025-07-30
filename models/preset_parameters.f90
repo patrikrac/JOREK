@@ -851,7 +851,8 @@ use_sputtering     = .false.
 use_cx             = .true.
 use_marker         = .false.
 
-!===================== GPU parameters========
+!===================== GPU parameters========#
+use_coloring = .false. !< Use coloring for GPU
 n_color = 4
 
 end subroutine preset_parameters

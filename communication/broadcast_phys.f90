@@ -861,7 +861,9 @@ if (my_id .eq. 0) then
   call MPI_PACK(catalyst_scripts,65536,MPI_CHARACTER,buffer,bufsize,position,MPI_COMM_WORLD,ierr)
 #endif
 
+  call MPI_PACK(use_coloring,    1,MPI_LOGICAL,buffer,bufsize,position,MPI_COMM_WORLD,ierr)
   call MPI_PACK(n_color,         1,MPI_INTEGER,buffer,bufsize,position,MPI_COMM_WORLD,ierr)
+
 
     ! --- Please leave this as last parameter
   test_value = 42
