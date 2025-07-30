@@ -679,8 +679,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
       ! --- We only look at non-refined elements
       if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
-        
+#ifdef USE_GPU
         !$omp parallel do simd collapse(2) private(inode1, index_node1, index_large_i, index_ij, j)
+#endif
         do i=1,n_vertex_max
           do i_order = 1, n_degrees
             inode1 = node_out(i)
@@ -707,8 +708,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
             enddo
           enddo
         enddo ! n_vertex_max
-
+#ifdef USE_GPU
       !$omp parallel do simd collapse(4) private(inode1, knode, index_node1, index_node2, index_large_i, index_large_k, index_ij, index_kl, ijA_position, ilarge2, j, l)
+#endif
         do i=1,n_vertex_max
           do i_order = 1, n_degrees
               do k=1,n_vertex_max
