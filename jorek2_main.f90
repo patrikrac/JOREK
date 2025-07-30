@@ -694,22 +694,24 @@ mpi_required = 0
 #ifdef USE_GPU
   if (use_gpu) then
     use_coloring = .true. ! Legacy setting that allowed to switch the coloring of elements off for GPU simulations.
-   
-    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-    n_color, mhd_sim%n_local_elms, a_mat)
+    
+    if (use_coloring) then 
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, mhd_sim%n_local_elms, a_mat)
 
-    ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
-    call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+      ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
+      call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
-    ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
-    if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
-      write(*,*) "WARNING: Balanced group size might be too small!" 
-    endif
+      ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
+      if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
+        write(*,*) "WARNING: Balanced group size might be too small!" 
+      endif
 
-    ! Call color_elements again for optimal group balancing 
-    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-    n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
-
+      ! Call color_elements again for optimal group balancing 
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
+    endif 
+    
     mhd_sim%n_batch = n_color
 
     call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)
