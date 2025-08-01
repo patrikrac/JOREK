@@ -27,17 +27,17 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
   MPI_Comm_rank(commg, &my_id);
   MPI_Comm_size(commg, &n_cpu);
 
-  if (!my_id) {std::cout<<"Sparse matrix-vector product"<<std::endl;}
+  //if (!my_id) {std::cout<<"Sparse matrix-vector product"<<std::endl;}
 
 #ifdef USE_GPU
-  std::cout <<my_id<<" Number of devices: " << omp_get_num_devices() << std::endl;
-  std::cout <<my_id<<" Default device: " << omp_get_default_device() << std::endl;
+  //std::cout <<my_id<<" Number of devices: " << omp_get_num_devices() << std::endl;
+  //std::cout <<my_id<<" Default device: " << omp_get_default_device() << std::endl;
 #pragma omp target defaultmap(tofrom:scalar)
   offload = !omp_is_initial_device();
   int device = offload ? 0: omp_get_initial_device();
-  if (offload) {
-    printf("%d Able to use offloading!\n", my_id);
-  }
+  //if (offload) {
+  //  printf("%d Able to use offloading!\n", my_id);
+  //}
 #endif
 
   double *y_tmp = (double *)malloc(nl * sizeof(double));
