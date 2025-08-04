@@ -154,7 +154,6 @@ use matio_module, only: save_mat_h5
 #endif
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
-  logical                  :: use_coloring
   integer                  :: n_cpu
   character*8              :: label, itlabel
   character*14             :: fileout
@@ -700,22 +699,22 @@ mpi_required = 0
     
 #ifdef USE_GPU
   if (use_gpu) then
-    use_coloring = .true. ! Legacy setting that allowed to switch the coloring of elements off for GPU simulations.
-   
-    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-    n_color, mhd_sim%n_local_elms, a_mat)
+    if (use_coloring) then 
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, mhd_sim%n_local_elms, a_mat)
 
-    ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
-    call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
+      ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
+      call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
-    ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
-    if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
-      write(*,*) "WARNING: Balanced group size might be too small!" 
-    endif
+      ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
+      if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
+        write(*,*) "WARNING: Balanced group size might be too small!" 
+      endif
 
-    ! Call color_elements again for optimal group balancing 
-    call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-    n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
+      ! Call color_elements again for optimal group balancing 
+      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
+      n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
+    endif 
 
     mhd_sim%n_batch = n_color
 
@@ -729,9 +728,6 @@ mpi_required = 0
 
     call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
                           mhd_sim%element_list, use_coloring)
-
-    ! Reduce might be needed to avoid some GPU related errors (seems to be fixed. Code is kept in developement archivation for a purposes)
-    !call MPI_ALLReduce(MPI_IN_PLACE, mhd_sim%max_batch_size, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
 
     !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max) 
     !$omp target enter data map(to: a_mat) 

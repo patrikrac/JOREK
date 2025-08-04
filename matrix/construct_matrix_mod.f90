@@ -693,42 +693,50 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
         
         do i=1,n_vertex_max
-
-          inode1 = node_out(i)
-
           do i_order = 1, n_degrees
+            inode1 = node_out(i)
 
             index_node1 = node_list%node(inode1)%index(i_order)
 
             index_large_i = n_tor_local * n_var * (index_node1 - 1)
 
-            if ((index_node1 .ge. my_ind_min) .and. (index_node1 .le. my_ind_max)) then
+            if (index_node1 < my_ind_min .or. index_node1 > my_ind_max) cycle
 
 #ifdef USE_GPU
               !!$omp parallel do private(j, index_ij)
 #endif
               do j = 1, n_var * n_tor_local
 
-                index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
+              index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
 #ifdef USE_GPU
-                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
+              !$omp atomic update
+              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
 #else
-                !$omp atomic 
-                rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
-                !$omp end atomic
+              !$omp atomic 
+              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
+              !$omp end atomic
 #endif
 
-              enddo
-
+            enddo
+          enddo
+        enddo ! n_vertex_max
+#ifdef USE_GPU
+      !$omp parallel do simd collapse(4) private(inode1, knode, index_node1, index_node2, index_large_i, index_large_k, index_ij, index_kl, ijA_position, ilarge2, j, l)
+#endif
+        do i=1,n_vertex_max
+          do i_order = 1, n_degrees
               do k=1,n_vertex_max
-
-                knode = node_out(k)
-
                 do k_order = 1, n_degrees
+                  inode1 = node_out(i)
+                  knode = node_out(k)
 
+                  index_node1 = node_list%node(inode1)%index(i_order)
                   index_node2 = node_list%node(knode)%index(k_order)
+                  
+                  if (index_node1 < my_ind_min .or. index_node1 > my_ind_max) cycle
 
+                  index_large_i = n_tor_local * n_var * (index_node1 - 1)
                   index_large_k = n_tor_local * n_var * (index_node2 - 1)
 
                   call locate_irn_jcn(index_node1, index_node2, my_ind_min, my_ind_max, ijA_position, a_mat)
@@ -754,6 +762,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       a_mat%jcn(ilarge2) = index_large_k	+ l
                       
 #ifdef USE_GPU
+                      !$omp atomic update
                       a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
 #else
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
@@ -773,8 +782,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
                 enddo ! n_degrees
               enddo ! n_vertex_max
-
-            endif ! my_ind_min < index < my_ind_max
 
           enddo ! n_degrees
 
