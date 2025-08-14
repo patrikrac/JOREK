@@ -234,6 +234,7 @@ use matio_module, only: save_mat_h5
 #endif
 
   logical :: use_gpu = .false. !TODO: Move this variable somewhere else and 
+  integer :: tasks_per_gpu
   
  
   call init_expr()
@@ -290,7 +291,8 @@ mpi_required = 0
     endif
   endif
 
-  my_gpu = mod(node_rank, omp_get_num_devices())
+  tasks_per_gpu = node_size / omp_get_num_devices()
+  my_gpu = node_rank / tasks_per_gpu
 
   ! --- Set the appropriate GPU as device 
   call omp_set_default_device(my_gpu)
