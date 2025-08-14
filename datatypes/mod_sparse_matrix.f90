@@ -33,6 +33,7 @@ module mod_sparse_matrix
     integer                                      :: block_size = 1
     integer                                      :: comm = 0             !< communicator over which the matrix is distributed
     integer                                      :: ncpu = 1
+    logical                                      :: allocated = .false.
     logical                                      :: scaled = .false.
     logical                                      :: row_distributed = .false.
     logical                                      :: col_distributed = .false.

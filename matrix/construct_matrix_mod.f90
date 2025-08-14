@@ -472,19 +472,19 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 !================================================================
 #ifdef USE_GPU
 
-  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+  !!$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
 
   ! --- Memory allocation on GPU
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
+
+  if (.not. a_mat%allocated) then
+    call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.) 
+
+    !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+    a_mat%allocated = .true.
+  endif
   
-  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false.)
-  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.) 
-
-  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
-
   !--- Set the a_mat values to zero
   !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
   do i = 1, a_mat%nnz
@@ -497,9 +497,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   a_mat%device_mapped = .true. !TODO: Do somthing usefull with this flag or remove it 
 
   !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng))
-  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
-  call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
-  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
+  if (.not. rhs_vec%allocated) then 
+    call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
+    !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
+    rhs_vec%allocated = .true.
+  endif
 
   call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu =.true.)
 

@@ -199,6 +199,7 @@ module data_structure
   type type_RHS
     real(kind=8), dimension(:), pointer :: val => Null()
     integer(kind=int_all)               :: n                    !< vector length
+    logical                             :: allocated = .false.
   end type type_RHS  
   
   !> Preconditioner type  
