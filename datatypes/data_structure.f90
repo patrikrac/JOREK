@@ -149,6 +149,7 @@ module data_structure
   END TYPE type_thread_buffer
 
   TYPE type_gpu_buffer
+    logical                              :: allocated = .false.
     real*8, dimension (:,:,:,:), pointer :: ELM_p
     real*8, dimension (:,:,:,:), pointer:: ELM_n
     real*8, dimension (:,:,:,:), pointer:: ELM_k

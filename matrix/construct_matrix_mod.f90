@@ -423,7 +423,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
   ! --- n_plane, n_var have to remain the same until the end of the program.
 #ifdef USE_GPU
-  call new_gpu_buffer(n_batch_elms_max)
+  if (.not. gpu_struct%allocated) then 
+    call new_gpu_buffer(n_batch_elms_max)
+    gpu_struct%allocated = .true.
+  endif 
 #else
   call new_thread_buffers()
 #endif
@@ -931,7 +934,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   
   ! --- Free the buffers (ELM-RHS etc.) 
 #ifdef USE_GPU
-  call del_gpu_buffer()
+  !call del_gpu_buffer()
 #else
   call del_thread_buffers()
 #endif
