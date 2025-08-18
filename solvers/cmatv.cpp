@@ -8,7 +8,7 @@
 
 #include <csignal>
 
-extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, MPI_Fint *commg_){
+extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **jcn_, int **csr_, int *n_, int *nl_, int *block_size_, bool *gpu_, MPI_Fint *commg_){
 
   double *x=*x_;
   double *y=*y_;
@@ -19,6 +19,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
   const int block_size=*block_size_;
   const int n=*n_;
   const int nl = *nl_;
+  bool gpu = *gpu_;
   bool offload = false;
 
   int my_id;
@@ -29,7 +30,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 
 #ifdef USE_GPU
 #pragma omp target defaultmap(tofrom:scalar)
-  offload = !omp_is_initial_device();
+  offload = !omp_is_initial_device() && gpu;
 #endif
 
   double *y_tmp = (double *)malloc(nl * sizeof(double));

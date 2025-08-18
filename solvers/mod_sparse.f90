@@ -237,11 +237,19 @@ module mod_sparse
 # endif
 
 # ifdef USE_GPU
-      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map)
+      if (solver%gpu .and. .not. a_mat%device_mapped) then
+            !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+      endif
+
+      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map) if(solver%gpu)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
 # ifdef USE_GPU
       !$omp end target data
+
+      if (solver%gpu .and. .not. a_mat%device_mapped) then
+            !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+      endif
 # endif
 
 # ifdef USE_ADVANCED_TIMING

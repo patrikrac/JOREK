@@ -818,6 +818,10 @@ mpi_required = 0
 
   call solver%setup() ! set sparse solver parameters
 
+#ifdef USE_GPU
+  solver%gpu = .true.
+#endif
+
   call tr_print_memsize("BeforeTimeStepping")
   call r3_info_print (-2, -2, 'INITIALIZATION')    ! timing
 
