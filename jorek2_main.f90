@@ -203,6 +203,7 @@ use matio_module, only: save_mat_h5
   character(kind=c_char, len=30), target  :: rocfft_version 
   integer(c_int), target      :: rocfft_size(1)
   type(c_ptr)                 :: rocfft_description
+  integer(c_int), target      :: rocfft_gpus(1)
 # endif
 #endif
 !======================================================
@@ -781,7 +782,8 @@ mpi_required = 0
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
     rocfft_error = rocfft_plan_description_create_(rocfft_description)
-    rocfft_error = rocfft_plan_description_set_devices(rocfft_description, [my_gpu], 1)
+    rocfft_gpus = my_gpu
+    rocfft_error = rocfft_plan_description_set_devices_(rocfft_description, c_loc(rocfft_gpus), 1)
 
     rocfft_size = n_plane
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
