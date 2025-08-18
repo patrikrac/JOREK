@@ -63,6 +63,7 @@ module mod_sparse_data
 
     integer                     :: library = pastix                    !< solver library (default=pastix)
 
+    logical                     :: gpu     = .false.                   !< Perform the solution of the linear system on the device
     logical                     :: verbose = .true.                    !< flag for logfile printout
 
   contains

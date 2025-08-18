@@ -27,17 +27,9 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
   MPI_Comm_rank(commg, &my_id);
   MPI_Comm_size(commg, &n_cpu);
 
-  //if (!my_id) {std::cout<<"Sparse matrix-vector product"<<std::endl;}
-
 #ifdef USE_GPU
-  //std::cout <<my_id<<" Number of devices: " << omp_get_num_devices() << std::endl;
-  //std::cout <<my_id<<" Default device: " << omp_get_default_device() << std::endl;
 #pragma omp target defaultmap(tofrom:scalar)
   offload = !omp_is_initial_device();
-  int device = offload ? 0: omp_get_initial_device();
-  //if (offload) {
-  //  printf("%d Able to use offloading!\n", my_id);
-  //}
 #endif
 
   double *y_tmp = (double *)malloc(nl * sizeof(double));
@@ -47,7 +39,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 
 #ifdef USE_GPU
   if (offload){
-    if (!my_id){std::cout<<"Using GPU"<<std::endl;}
+    //if (!my_id){std::cout<<"Using GPU"<<std::endl;}
 #pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:nl])
 #pragma omp target teams distribute
     for (int i = 0; i < nl; ++i) {
@@ -64,7 +56,7 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
   }
 #endif
   if (!offload){
-    if (!my_id){std::cout<<"Using CPU"<<std::endl;}
+    //if (!my_id){std::cout<<"Using CPU"<<std::endl;}
 #pragma omp parallel for
     for (int i = 0; i < nl; ++i) {
       y_tmp[i] = 0.0;

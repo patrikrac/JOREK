@@ -59,20 +59,7 @@ module mod_sparse
     integer                  :: tag = -1   !< tag for log file output
     character(len=13)        :: fname
     
-    integer :: ib, k
-    integer(kind=c_int), dimension(:), pointer   :: idum => Null()
-
-    integer :: nr, n_block
-    integer(kind=int_all) nnz
-    integer(kind=c_int), dimension(:), pointer   :: iptr => Null()
-    integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
-    real(kind=c_double), dimension(:), pointer   :: val => Null()
-    integer(kind=int_all), dimension(:), pointer :: csr_map => Null()
-
 #ifdef USE_GPU
-    INTEGER(KIND=C_SIZE_T) :: dst_offset, src_offset
-    INTEGER(KIND=C_INT)    :: err
-    real(kind=8) :: DUMMY_REAL (1:1)
     integer :: device_id
 #endif
 
@@ -111,13 +98,13 @@ module mod_sparse
       endif
 
 #ifdef USE_GPU
-      if (verbose) write(*,*) "WARNING Solving the system directly on leads to large memory transfers."
-      ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
-      !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
-      !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
-
-      ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+      if (solver%gpu) write(*,*) "WARNING: Direct solution on the GPU not supported. Proceeding on CPU..."
+      if (a_mat%device_mapped) then
+            write(*,*) "WARNING: Solving the system directly leads to large memory transfers."
+            ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
+            !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+            !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+      endif
 #endif
 
       if (solver%library.eq.mumps) then
@@ -129,12 +116,20 @@ module mod_sparse
       elseif (solver%library.eq.strumpack) then
 #ifdef USE_STRUMPACK
         if (verbose) write(*,*) "Using STRUMPACK solver"
+# ifdef USE_GPU
+      ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+# endif
         solver%spss%equilibrium = solver%equilibrium
         call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
 #endif
       elseif (solver%library.eq.pastix) then
 #if (defined USE_PASTIX) || (defined USE_PASTIX6)
         if (verbose) write(*,*) "Using PaStiX solver"
+# ifdef USE_GPU
+      ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+# endif
         solver%ptss%equilibrium = solver%equilibrium
         solver%ptss%refine = .true.
         call solve_pastix_all(solver%ptss, a_mat, rhs_vec, solver%solve_only, tag)
@@ -233,13 +228,13 @@ module mod_sparse
         call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
       endif
 
-#ifdef USE_GPU
+# ifdef USE_GPU
       !$omp target update from(rhs_vec%val)
-#endif
+# endif
 
-#ifdef USE_ADVANCED_TIMING
+# ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_solve_tot_0)
-#endif
+# endif
 
 # ifdef USE_GPU
       !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map)
@@ -249,12 +244,12 @@ module mod_sparse
       !$omp end target data
 # endif
 
-#ifdef USE_ADVANCED_TIMING
+# ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_solve_tot_1); call clck_ldiff(t_solve_tot_0, t_solve_tot_1, t_solve_tot)
-#endif
+# endif
 
-#endif
-
+#endif 
+ 
 #ifdef USE_ADVANCED_TIMING
       t_solve_it = t_solve_tot / solver%iter_gmres
       write(1011, '(4F12.6)', ADVANCE='NO') t_pc_extract, t_pc_factor, t_solve_tot, t_solve_it

@@ -252,23 +252,13 @@ module mod_preconditioner
     type(type_RHS)     :: rhs_vec
     type(type_PRECOND) :: pc
 
-    integer(kind=int_all) :: i, i1
-
-    real*8, pointer :: val(:)
-    real*8, pointer :: pc_val(:)
-    integer, pointer :: pc_row_index(:)
-
-    i1 = pc%rhs%n
-
-    ! val => rhs_vec%val
-    ! pc_row_index => pc%row_index
-    ! pc_val => pc%rhs%val
+    integer(kind=int_all) :: i
 
 #ifdef USE_GPU
     !$omp target update from(rhs_vec%val)
 #endif
 
-    do i=1, i1
+    do i=1, pc%rhs%n
       pc%rhs%val(i) = rhs_vec%val(pc%row_index(i))
     enddo
 
