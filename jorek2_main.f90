@@ -202,8 +202,6 @@ use matio_module, only: save_mat_h5
   integer                     :: rocfft_error
   character(kind=c_char, len=30), target  :: rocfft_version 
   integer(c_int), target      :: rocfft_size(1)
-  type(c_ptr)                 :: rocfft_description
-  integer(c_int), target      :: rocfft_gpus(1)
 # endif
 #endif
 !======================================================
@@ -781,13 +779,10 @@ mpi_required = 0
     write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
-    rocfft_error = rocfft_plan_description_create_(rocfft_description)
-    rocfft_gpus = my_gpu
-    rocfft_error = rocfft_plan_description_set_devices_(rocfft_description, c_loc(rocfft_gpus), 1)
 
     rocfft_size = n_plane
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, rocfft_description)
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
 
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
@@ -796,7 +791,7 @@ mpi_required = 0
 
     ! Plan the fft for the rhs with a smaller batchsize
     rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, rocfft_description)
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
       call exit(1)
