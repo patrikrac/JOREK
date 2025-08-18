@@ -50,7 +50,7 @@ module mod_elm_apply_fft_gpu
         integer           :: rocfft_error, hip_error
 # endif
 
-        integer           :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
+        integer :: index_fft !< Dummy variable to store the index in the large batch for the more involved routines
         integer :: ife, i, j, mp, k, m, ik, im, index_k, index_m, l, index
         logical :: perform_fft !< Avoid unnecessary FFTs   
         
@@ -58,7 +58,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data map(alloc: in_fft, out_fft, in_fft_rhs, out_fft_rhs)
 
         ! Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(4) 
+        !$omp target teams distribute parallel do collapse(4) map(to: ELM_p)
         do ife = 1,n_batch_elms
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
@@ -79,7 +79,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
 
-        !$omp target teams
+        !$omp target teams map(to: ELM)
         !$omp distribute 
         do ife = 1,n_batch_elms
 
@@ -223,7 +223,7 @@ module mod_elm_apply_fft_gpu
         perform_fft = .false.
 
         ! Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(4) map(tofrom: perform_fft) shared(perform_fft)
+        !$omp target teams distribute parallel do collapse(4) map(to: ELM_n) map(tofrom: perform_fft) shared(perform_fft)
         do ife = 1,n_batch_elms
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
@@ -247,7 +247,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
-        !$omp target teams
+        !$omp target teams map(to: ELM)
         !$omp distribute 
         do ife = 1,n_batch_elms
 
@@ -406,7 +406,7 @@ module mod_elm_apply_fft_gpu
         perform_fft = .false.
 
         !Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(4) map(tofrom: perform_fft) shared(perform_fft)
+        !$omp target teams distribute parallel do collapse(4) map(to: ELM_k) map(tofrom: perform_fft) shared(perform_fft)
         do ife = 1,n_batch_elms
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
@@ -430,7 +430,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
-        !$omp target teams
+        !$omp target teams map(to: ELM)
         !$omp distribute  
         do ife = 1,n_batch_elms
             
@@ -587,7 +587,7 @@ module mod_elm_apply_fft_gpu
         perform_fft = .false.
         
         ! Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(4) map(tofrom: perform_fft) shared(perform_fft)
+        !$omp target teams distribute parallel do collapse(4) map(to: ELM_kn) map(tofrom: perform_fft) shared(perform_fft)
         do ife = 1,n_batch_elms
             do i=1,n_vertex_max*n_var*n_degrees
                 do j=1, n_vertex_max*n_var*n_degrees
@@ -611,7 +611,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
-        !$omp target teams
+        !$omp target teams map(to: ELM)
         !$omp distribute 
         do ife = 1,n_batch_elms
 
@@ -769,7 +769,7 @@ module mod_elm_apply_fft_gpu
         !$omp end target teams 
         endif
         
-        !$omp target teams distribute parallel do collapse(3)
+        !$omp target teams distribute parallel do collapse(3) map(to: ELM)
         do ife = 1,n_batch_elms
             do i = 1, n_tor*n_vertex_max*n_degrees*n_var
             do j = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -782,7 +782,7 @@ module mod_elm_apply_fft_gpu
         !ELM = 0.5d0 * ELM
         
         !Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(3)
+        !$omp target teams distribute parallel do collapse(3) map(to: RHS_p)
         do ife = 1,n_batch_elms
             do j=1, n_vertex_max*n_var*n_degrees
                 do mp=1,n_plane
@@ -801,7 +801,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
-        !$omp target teams distribute parallel do collapse(2) private(index_fft, k, index)
+        !$omp target teams distribute parallel do collapse(2) map(to: RHS) private(index_fft, k, index)
         do ife = 1,n_batch_elms
             do j=1, n_vertex_max*n_var*n_degrees
         
@@ -827,7 +827,7 @@ module mod_elm_apply_fft_gpu
     
         
         ! Prepare the input to the cufft routine
-        !$omp target teams distribute parallel do collapse(3)
+        !$omp target teams distribute parallel do collapse(3) map(to: RHS_k)
         do ife = 1,n_batch_elms
             do j=1, n_vertex_max*n_var*n_degrees
             do mp=1,n_plane
@@ -846,7 +846,7 @@ module mod_elm_apply_fft_gpu
 # endif
         !$omp end target data
         
-        !$omp target teams distribute parallel do collapse(2) private(index_fft, k, index)
+        !$omp target teams distribute parallel do collapse(2) map(to: RHS) private(index_fft, k, index)
         do ife = 1,n_batch_elms
             do j=1, n_vertex_max*n_var*n_degrees
             
