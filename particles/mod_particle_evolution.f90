@@ -383,6 +383,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     integer                       :: ierr
 #endif
 
+    integer                       :: warp_to_remove
+
 #ifdef USE_COUNTERS
     !> jumps counter
     integer, allocatable  :: jumps_counter(:)
@@ -485,7 +487,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     allocate(p_q(last_particle_alive_idx))
 
     !> Breaks the evolution in n_sort stage, and at each stage it orders the particles by i_elm to improve data locality
-    n_sort = 1 !10
+    n_sort = 10 !10
 
     do s=1,n_sort
 
@@ -493,7 +495,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !> Start timing the sorting section
     start_time = MPI_WTIME()
 
-    call sort_indices_by_i_elm_warped(sorted_indices, particles)
+    call sort_indices_by_i_elm_warped(sorted_indices, particles, last_particle_alive_idx)
 
     !> End timing the sorting section
     end_time = MPI_WTIME()
@@ -501,6 +503,22 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     if (sim%my_id .eq. 0) then
         write(*,"(A,3f10.3,A)") , "Time taken for ordering (min/mean/max): ", tot_time, " seconds"
     endif
+
+    !if (sim%my_id .eq. 0) then
+    !  do j=1,128
+    !    write(*,*) "sorted_indices(",j,") = ", sorted_indices(j), " i_elm = ", particles(sorted_indices(j))%i_elm
+    !  enddo
+    !endif
+
+    !remove last 500 warps (bad warps)
+    warp_to_remove = 1000
+    if (sim%my_id .eq. 0) then
+      write(*,*) "INFO: Removing last ", warp_to_remove, " warps (", warp_to_remove*32, " particles) from the evolution"
+      write(*,*) "INFO: Percentage of particles removed: ", real(warp_to_remove*32,8)/real(last_particle_alive_idx,8)*100.d0, " %"
+    endif
+
+    last_particle_alive_idx = (last_particle_alive_idx/32 - warp_to_remove)*32
+
 
 #endif
 
@@ -614,7 +632,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
           v_Pperp = gamma_m * v_perp**2 / 2.d0 * MU_ZERO
           v_jPhi  = - real(p_q(j), 8) * EL_CHG * cylindrical_velocity(3) * p_x(1,j) * MU_ZERO
               
-              
+
           do n=1,n_degrees
             do m=1,n_vertex_max
               proj_factor = HH(m,n) * fields%element_list%element(p_i_elm(j))%size(m,n) * p_weight(j)
@@ -649,6 +667,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
           prev_elm = p_i_elm(j)
 #endif
 
+
 #ifdef CALC_EBPSIU_ENHANCED
           call volume_preserving_push_jorek_gpu_SoA_enhanced(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j),  nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, node_list_gpu, &
                         fields%element_list, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
@@ -658,7 +677,6 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
                         fields%element_list, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
                         group_mass, sim_time, tstep_part_adj, ifail)
 #endif
-
 
 
 #ifdef USE_COUNTERS
