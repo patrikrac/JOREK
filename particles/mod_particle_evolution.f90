@@ -369,10 +369,12 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !> enhanced calc_EBpsiU
     integer, allocatable          :: elm_vertex(:,:)
     real*8,  allocatable          :: elm_size(:,:,:)
+    integer, allocatable          :: elm_neighbours(:,:)
     real*8,  allocatable          :: nodes_x(:,:,:,:)
     real*8,  allocatable          :: nodes_values(:,:,:,:) !< Variable values and derivatives (contiguous)
     real*8,  allocatable          :: nodes_deltas(:,:,:,:) !< Change of variable values and derivatives in last timestep (contiguous)
 #endif
+    integer                       :: n_elements, n_nodes
     
     !> sorting 
     integer                       :: n_sort, s !< Multiple sorting
@@ -429,6 +431,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     group_mass      = sim%groups(group_num)%mass
     sim_time        = sim%time
     num_particles   = size(sim%groups(group_num)%particles,1)
+    n_elements      = sim%fields%element_list%n_elements
+    n_nodes         = sim%fields%node_list%n_nodes
     
     !> last particle alive index, used to avoid copying the whole array
     !> if the particles are not sorted, then the last particle alive index is the number of particles
@@ -446,19 +450,21 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     call make_deep_copy_node_list_to_gpu(sim%fields%node_list, node_list_gpu)
 
 #ifdef CALC_EBPSIU_ENHANCED
-    allocate(elm_vertex(sim%fields%element_list%n_elements, n_vertex_max))
-    allocate(elm_size(n_vertex_max, n_degrees,sim%fields%element_list%n_elements))
+    allocate(elm_vertex(n_elements, n_vertex_max))
+    allocate(elm_size(n_elements,n_vertex_max, n_degrees))
+    allocate(elm_neighbours(n_elements, n_vertex_max)) 
     ! copy the element vertex and element size into elm_vertex and elm_size
-    do j = 1,sim%fields%element_list%n_elements
+    do j = 1,n_elements
       elm_vertex(j,:) = sim%fields%element_list%element(j)%vertex(:)
-      elm_size(:,:,j) = sim%fields%element_list%element(j)%size(:,:)
+      elm_size(j,:,:) = sim%fields%element_list%element(j)%size(:,:)
+      elm_neighbours(j,:) = sim%fields%element_list%element(j)%neighbours(:)
     enddo
 
-    allocate(nodes_x(n_coord_tor,n_degrees,n_dim,sim%fields%node_list%n_nodes))
-    allocate(nodes_values(n_tor,n_degrees,n_var,sim%fields%node_list%n_nodes))
-    allocate(nodes_deltas(n_tor,n_degrees,n_var,sim%fields%node_list%n_nodes))
+    allocate(nodes_x(n_coord_tor,n_degrees,n_dim,n_nodes))
+    allocate(nodes_values(n_tor,n_degrees,n_var,n_nodes))
+    allocate(nodes_deltas(n_tor,n_degrees,n_var,n_nodes))
     ! copy the node x,values and deltas into nodes_x, nodes_values, nodes_deltas
-    do j = 1,sim%fields%node_list%n_nodes
+    do j = 1,n_nodes
       nodes_x(:,:,:,j)       = sim%fields%node_list%node(j)%x(:,:,:)
       nodes_values(:,:,:,j)  = sim%fields%node_list%node(j)%values(:,:,:)
       nodes_deltas(:,:,:,j)  = sim%fields%node_list%node(j)%deltas(:,:,:)
@@ -487,7 +493,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     allocate(p_q(last_particle_alive_idx))
 
     !> Breaks the evolution in n_sort stage, and at each stage it orders the particles by i_elm to improve data locality
-    n_sort = 10 !10
+    n_sort = 1 !10
 
     do s=1,n_sort
 
@@ -511,13 +517,13 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !endif
 
     !remove last 500 warps (bad warps)
-    warp_to_remove = 1000
-    if (sim%my_id .eq. 0) then
-      write(*,*) "INFO: Removing last ", warp_to_remove, " warps (", warp_to_remove*32, " particles) from the evolution"
-      write(*,*) "INFO: Percentage of particles removed: ", real(warp_to_remove*32,8)/real(last_particle_alive_idx,8)*100.d0, " %"
-    endif
-
-    last_particle_alive_idx = (last_particle_alive_idx/32 - warp_to_remove)*32
+    !warp_to_remove = 1000
+    !if (sim%my_id .eq. 0) then
+    !  write(*,*) "INFO: Removing last ", warp_to_remove, " warps (", warp_to_remove*32, " particles) from the evolution"
+    !  write(*,*) "INFO: Percentage of particles removed: ", real(warp_to_remove*32,8)/real(last_particle_alive_idx,8)*100.d0, " %"
+    !endif
+!
+    !last_particle_alive_idx = (last_particle_alive_idx/32 - warp_to_remove)*32
 
 
 #endif
@@ -559,7 +565,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
       !$omp map(to: fields, fields%element_list, sim_time, node_list_gpu, node_list_gpu%node,               &
       !$omp         group_mass, tstep_part_adj, nstep_particles, P_par_idx_kin, P_perp_idx_kin,             &
 #ifdef CALC_EBPSIU_ENHANCED
-      !$omp         elm_vertex, elm_size, nodes_x, nodes_values, nodes_deltas,                              &
+      !$omp         elm_vertex, elm_size, elm_neighbours,                             &
+      !$omp         nodes_x, nodes_values, nodes_deltas,                              &
 #endif
       !$omp         j_phi_idx_kin, p_weight, p_q)                                  
 
@@ -572,7 +579,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
       !$omp        jumps_counter, v_par_counter, v_perp_counter,                    &
 #endif
 #ifdef CALC_EBPSIU_ENHANCED
-      !$omp        elm_vertex, elm_size, nodes_x, nodes_values, nodes_deltas,       &
+      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,                &
+      !$omp        nodes_x, nodes_values, nodes_deltas,                             &
 #endif
       !$omp        last_particle_alive_idx, n_sort)                                 &
       !$omp private(ifail, j, k)                                                    &
