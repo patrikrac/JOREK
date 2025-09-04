@@ -53,11 +53,11 @@ pure subroutine calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, n
   use mod_interp,      only: sincosperiod_moivre
 
   ! Routine parameters
-  real*8,  allocatable, intent(in)  :: nodes_x(:,:,:,:)       ! node coordinates (SoA)
-  real*8,  allocatable, intent(in)  :: nodes_values(:,:,:,:)  ! variable values (SoA)
-  real*8,  allocatable, intent(in)  :: nodes_deltas(:,:,:,:)  ! variable deltas (SoA)
-  integer, allocatable, intent(in)  :: elm_vertex(:,:)        ! element vertices
-  real*8, allocatable, intent(in)   :: elm_size(:,:,:)        ! element scaling factors
+  real*8,  allocatable, intent(in)  :: nodes_x(:,:,:,:)       
+  real*8,  allocatable, intent(in)  :: nodes_values(:,:,:,:)  
+  real*8,  allocatable, intent(in)  :: nodes_deltas(:,:,:,:)  
+  integer, allocatable, intent(in)  :: elm_vertex(:,:)      
+  real*8, allocatable, intent(in)   :: elm_size(:,:,:)
   real*8, intent(in)  :: time_now, time_prev, time, phi
   logical, intent(in) :: static, flag_zero_dpsidt
   integer, intent(in) :: i_elm
@@ -94,25 +94,25 @@ pure subroutine calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, n
     iv = elm_vertex(i_elm,kv)
 
     do kf = 1, n_degrees
-      v  = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(kv,kf,i_elm), HZ)
+      v  = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), HZ)
       P(1)   = P(1)   + v  * H(kf, kv)
       P_s(1) = P_s(1) + v  * H_s(kf, kv)
       P_t(1) = P_t(1) + v  * H_t(kf, kv)
 
-      vp     = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(kv,kf,i_elm), dHZ)
+      vp     = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), dHZ)
       P_phi(1) = P_phi(1) + vp * H(kf, kv)
 
-      v  = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(kv,kf,i_elm), HZ)
+      v  = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), HZ)
       P(2)   = P(2)   + v  * H(kf, kv)
       P_s(2) = P_s(2) + v  * H_s(kf, kv)
       P_t(2) = P_t(2) + v  * H_t(kf, kv)
 
-      vp     = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(kv,kf,i_elm), dHZ)
+      vp     = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), dHZ)
       P_phi(2) = P_phi(2) + vp * H(kf, kv)
     enddo
 
-    xR(:,kv) = nodes_x(1,:,1,iv) * elm_size(kv,:,i_elm)
-    xZ(:,kv) = nodes_x(1,:,2,iv) * elm_size(kv,:,i_elm)
+    xR(:,kv) = nodes_x(1,:,1,iv) * elm_size(i_elm,kv,1)
+    xZ(:,kv) = nodes_x(1,:,2,iv) * elm_size(i_elm,kv,2)
   enddo
 
   R   = sum(xR*H);   R_s = sum(xR*H_s);   R_t = sum(xR*H_t)
@@ -126,20 +126,20 @@ pure subroutine calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, n
       iv = elm_vertex(i_elm,kv)
 
       do kf = 1, n_degrees
-        v  = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(kv,kf,i_elm), HZ)
+        v  = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), HZ)
         Pd(1)   = Pd(1)   + v  * H(kf, kv)
         Pd_s(1) = Pd_s(1) + v  * H_s(kf, kv)
         Pd_t(1) = Pd_t(1) + v  * H_t(kf, kv)
 
-        vp      = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(kv,kf,i_elm), dHZ)
+        vp      = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), dHZ)
         Pd_phi(1) = Pd_phi(1) + vp * H(kf, kv)
 
-        v  = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(kv,kf,i_elm), HZ)
+        v  = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), HZ)
         Pd(2)   = Pd(2)   + v  * H(kf, kv)
         Pd_s(2) = Pd_s(2) + v  * H_s(kf, kv)
         Pd_t(2) = Pd_t(2) + v  * H_t(kf, kv)
 
-        vp      = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(kv,kf,i_elm), dHZ)
+        vp      = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), dHZ)
         Pd_phi(2) = Pd_phi(2) + vp * H(kf, kv)
       enddo
     enddo

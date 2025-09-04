@@ -556,41 +556,42 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #ifdef USE_GPU
       !> TODO: the optimal way would be to allocate the SoA structures in the main, and update them before and after
       !>       the kernel execution. 
-      !$omp target data                                                                                     &
+      !$omp target data                                                     &
 #ifdef USE_COUNTERS
-      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm, jumps_counter, v_par_counter, v_perp_counter)&
+      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm,
+      !$omp            jumps_counter, v_par_counter, v_perp_counter)        &
 #else 
-      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm)                                              &
+      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm)              &
 #endif
-      !$omp map(to: fields, fields%element_list, sim_time, node_list_gpu, node_list_gpu%node,               &
-      !$omp         group_mass, tstep_part_adj, nstep_particles, P_par_idx_kin, P_perp_idx_kin,             &
+      !$omp map(to: fields, sim_time, group_mass, tstep_part_adj,           &
+      !$omp          nstep_particles, P_par_idx_kin, P_perp_idx_kin,        &
 #ifdef CALC_EBPSIU_ENHANCED
-      !$omp         elm_vertex, elm_size, elm_neighbours,                             &
-      !$omp         nodes_x, nodes_values, nodes_deltas,                              &
+      !$omp         elm_vertex, elm_size, elm_neighbours,                   &
+      !$omp         nodes_x, nodes_values, nodes_deltas,                    &
 #endif
       !$omp         j_phi_idx_kin, p_weight, p_q)                                  
 
-      !$omp target teams distribute parallel do default(none)                       &
-      !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                          &
-      !$omp        fields, node_list_gpu,feedback_rhs,                              &
-      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,           & 
-      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,                    &
+      !$omp target teams distribute parallel do default(none)               &
+      !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                  &
+      !$omp        fields, feedback_rhs,                                    &
+      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,   & 
+      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,            &
 #ifdef USE_COUNTERS
-      !$omp        jumps_counter, v_par_counter, v_perp_counter,                    &
+      !$omp        jumps_counter, v_par_counter, v_perp_counter,            &
 #endif
 #ifdef CALC_EBPSIU_ENHANCED
-      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,                &
-      !$omp        nodes_x, nodes_values, nodes_deltas,                             &
+      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,        &
+      !$omp        nodes_x, nodes_values, nodes_deltas,                     &
 #endif
-      !$omp        last_particle_alive_idx, n_sort)                                 &
-      !$omp private(ifail, j, k)                                                    &
-      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                               &
-      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,                   &
-      !$omp         cylindrical_velocity, gamma_m, proj_factor,                     &
+      !$omp        last_particle_alive_idx, n_sort)                         &
+      !$omp private(ifail, j, k)                                            &
+      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                       &
+      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,           &
+      !$omp         cylindrical_velocity, gamma_m, proj_factor,             &
 #ifdef USE_COUNTERS
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor, prev_elm)                 &
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor, prev_elm)         &
 #else
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                           &
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                   &
 #endif
       !$omp device(sim%gpu_id)                                                                    
 #endif
@@ -677,9 +678,9 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 
 
 #ifdef CALC_EBPSIU_ENHANCED
-          call volume_preserving_push_jorek_gpu_SoA_enhanced(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j),  nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, node_list_gpu, &
-                        fields%element_list, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
-                        group_mass, sim_time, tstep_part_adj, ifail)
+          call volume_preserving_push_jorek_gpu_SoA_enhanced(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j),  nodes_x, nodes_values, nodes_deltas, &
+                        elm_vertex, elm_size, elm_neighbours, n_elements, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
+                        group_mass, sim_time, tstep_part_adj, ifail, E, B)
 #else
           call volume_preserving_push_jorek_gpu_SoA(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j), node_list_gpu, &
                         fields%element_list, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &

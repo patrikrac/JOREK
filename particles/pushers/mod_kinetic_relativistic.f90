@@ -101,14 +101,15 @@ end subroutine volume_preserving_second_half_step_jorek
 !---------------------------------------------------------------------------
 !> This subroutine integrates a relativistic particle trajectory in JOREK
 !> fields using the Volume Preserving Algorithm (VPA)
-subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q,nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, node_list, element_list, time_now, time_prev, static, flag_zero_dpsidt, &
-                                                mass, time, timestep, ifail)
+subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q, nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, elm_neighbours, n_elements, &
+                                              time_now, time_prev, static, flag_zero_dpsidt, &
+                                              mass, time, timestep, ifail, E_old, B_old)
   ! load functions
   use mod_coordinate_transforms, only: cartesian_to_cylindrical
   use mod_coordinate_transforms, only: cylindrical_to_cartesian
   use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
   use mod_fields
-  use mod_find_rz_nearby, only: find_RZ_nearby_gpu
+  use mod_find_rz_nearby, only: find_RZ_nearby_gpu_enhanced
   use mod_fields_linear, only: jorek_fields_interp_linear, &
        calc_EBpsiU_linear_gpu_inlined, calc_EBpsiU_linear_gpu_inlined_enhanced
   use data_structure, only: type_node_list_gpu, type_element_list
@@ -125,16 +126,17 @@ subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q,node
   ! declare input variables
   real(kind=8),intent(in) :: mass, time, timestep
   real*8,  allocatable     ,intent(in)  :: nodes_x(:,:,:,:)
-  real*8,  allocatable     ,intent(in)  :: nodes_values(:,:,:,:) !< Variable values and derivatives (contiguous)
-  real*8,  allocatable     ,intent(in)  :: nodes_deltas(:,:,:,:) !< Change of variable values and derivatives in last timestep (contiguous)
-  integer, allocatable     ,intent(in)  :: elm_vertex(:,:) !> SoA
+  real*8,  allocatable     ,intent(in)  :: nodes_values(:,:,:,:)
+  real*8,  allocatable     ,intent(in)  :: nodes_deltas(:,:,:,:)
+  integer, allocatable     ,intent(in)  :: elm_vertex(:,:)
   real*8,  allocatable     ,intent(in)  :: elm_size(:,:,:) ! element scaling factors
-  type (type_node_list_gpu),intent(in)  :: node_list 
-  type (type_element_list), intent(in)  :: element_list
+  integer, allocatable     ,intent(in)  :: elm_neighbours(:,:)
+  integer, intent(in)    :: n_elements
   real*8,                   intent(in)  :: time_now 
   real*8,                   intent(in)  :: time_prev 
   logical,                  intent(in)  :: static
   logical,                  intent(in)  :: flag_zero_dpsidt
+  real*8,dimension(3),      intent(in)  :: E_old, B_old !< previous E and B fields (for time interpolation)
 
   ! declare internal variables
   real(kind=8) :: psi, U
@@ -174,7 +176,7 @@ subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q,node
   half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
   ! find the (i_elm,s,t) coordinates
 
-  call find_RZ_nearby_gpu(node_list, element_list, x(1),&
+  call find_RZ_nearby_gpu_enhanced(nodes_x, elm_size, elm_vertex, elm_neighbours, n_elements, x(1),&
        x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
        st(1),st(2), i_elm, ifail)
 
@@ -221,7 +223,7 @@ subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q,node
   half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
   ! find the (i_elm,s,t) coordinates
 
-  call find_RZ_nearby_gpu(node_list, element_list, x(1),&
+  call find_RZ_nearby_gpu_enhanced(nodes_x, elm_size, elm_vertex, elm_neighbours, n_elements, x(1),&
        x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
        st(1),st(2), i_elm, ifail)
 

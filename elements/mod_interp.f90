@@ -21,6 +21,7 @@ public :: interp_PRZ_combined !< same as interp, but for any variable, including
 !> TODO: make multiple versions of interp_PRZ_1
 public :: interp_PRZ_1_gpu !< GPU version of interp_PRZ_1
 public :: interp_RZP_1_gpu !< GPU version of interp_RZP_1
+public :: interp_RZP_1_gpu_enhanced !< GPU version of interp_RZP_1, enhanced
 
 interface interp
   module procedure interp_2,interp_1,interp_0_single_harmonic
@@ -1295,6 +1296,60 @@ pure subroutine interp_RZP_0(node_list,element_list,i_elm,s,t,phi,R,Z)
     end do
   end do
 end subroutine interp_RZP_0
+
+pure subroutine interp_RZP_1_gpu_enhanced(nodes_x,elm_vertex,elm_size,i_elm,s,t,phi,R,R_s,R_t,R_p,Z,Z_s,Z_t,Z_p)
+  real*8,  allocatable, intent(in)  :: nodes_x(:,:,:,:)       ! node coordinates (SoA)
+  integer, allocatable, intent(in)  :: elm_vertex(:,:)        ! element vertices
+  real*8, allocatable, intent(in)   :: elm_size(:,:,:)        ! element scaling factors
+  integer,                  intent(in)  :: i_elm
+  real*8,                   intent(in)  :: s,t,phi
+  real*8,                   intent(out) :: R, R_s, R_t, R_p, Z, Z_s, Z_t, Z_p
+
+  ! --- Local variables
+  real*8  :: G(4,n_degrees), G_s(4,n_degrees), G_t(4,n_degrees)
+  real*8  :: HZ_coord(n_coord_tor), HZ_coord_p(n_coord_tor), HZ_coord_pp(n_coord_tor)
+  real*8  :: xx1, xx2, ss
+  integer :: kv, iv, kf, i_tor
+
+  #ifdef USE_GPU
+  !$omp declare target
+  #endif
+
+  ! Get toroidal and poloidal basis functions in (s, t, phi)
+  call basisfunctions(s,t,G,G_s,G_t)
+  HZ_coord(1)      = 1.d0
+  HZ_coord_p(1)    = 0.d0
+  do i_tor=1,(n_coord_tor-1)/2
+    HZ_coord(2*i_tor)        = + cos(mode_coord(2*i_tor)  *phi)
+    HZ_coord_p(2*i_tor)      = - float(mode_coord(2*i_tor))      * sin(mode_coord(2*i_tor)  *phi)
+    HZ_coord(2*i_tor+1)      = - sin(mode_coord(2*i_tor+1)*phi)
+    HZ_coord_p(2*i_tor+1)    = - float(mode_coord(2*i_tor+1))    * cos(mode_coord(2*i_tor+1)*phi)
+  enddo
+
+  R = 0.d0; R_s = 0.d0; R_t = 0.d0; R_p = 0.d0
+  Z = 0.d0; Z_s = 0.d0; Z_t = 0.d0; Z_p = 0.d0
+
+  do kv = 1,n_vertex_max  ! 4 vertices
+    iv = elm_vertex(i_elm,kv)  ! the node number
+    do kf = 1, n_degrees       ! 4 basis functions
+      ss  = elm_size(i_elm,kv,kf)
+      do i_tor=1, n_coord_tor
+        xx1 = nodes_x(i_tor,kf,1,iv)
+        xx2 = nodes_x(i_tor,kf,2,iv)
+        
+        R    = R    + xx1 * ss * G(kv,kf)    * HZ_coord(i_tor)
+        R_s  = R_s  + xx1 * ss * G_s(kv,kf)  * HZ_coord(i_tor)
+        R_t  = R_t  + xx1 * ss * G_t(kv,kf)  * HZ_coord(i_tor)
+        R_p  = R_p  + xx1 * ss * G(kv,kf)    * HZ_coord_p(i_tor)
+
+        Z    = Z    + xx2 * ss * G(kv,kf)    * HZ_coord(i_tor)
+        Z_s  = Z_s  + xx2 * ss * G_s(kv,kf)  * HZ_coord(i_tor)
+        Z_t  = Z_t  + xx2 * ss * G_t(kv,kf)  * HZ_coord(i_tor)
+        Z_p  = Z_p  + xx2 * ss * G(kv,kf)    * HZ_coord_p(i_tor)
+      end do
+    end do
+  end do
+end subroutine interp_RZP_1_gpu_enhanced
 
 pure subroutine interp_RZP_1_gpu(node_list,element_list,i_elm,s,t,phi,R,R_s,R_t,R_p,Z,Z_s,Z_t,Z_p)
 type (type_node_list_gpu),    intent(in)  :: node_list
