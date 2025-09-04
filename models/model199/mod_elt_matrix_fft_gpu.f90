@@ -172,7 +172,7 @@ module mod_elt_matrix_fft_gpu
 #endif  
 
 #ifdef USE_GPU  
-      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:)) device(device_num) 
+      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:)) device(device_num) nowait
 #endif
       do ife = 1,n_batch_elms
         do i = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -187,7 +187,7 @@ module mod_elt_matrix_fft_gpu
 #endif
         
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:)) device(device_num)
+      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:)) device(device_num) nowait
 #endif 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
@@ -209,7 +209,7 @@ module mod_elt_matrix_fft_gpu
     
 #ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(5) map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num) 
+      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num) nowait
 #endif
       do ife = 1,n_batch_elms
         do ms=1, n_gauss
@@ -228,6 +228,11 @@ module mod_elt_matrix_fft_gpu
       enddo
 #ifdef USE_GPU
       !$omp end target teams distribute parallel do
+#endif
+
+#ifdef USE_GPU
+  !Wait for the previous target data region to complete
+  !$omp taskwait
 #endif
 
 #ifdef USE_GPU
