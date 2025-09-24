@@ -46,6 +46,7 @@ contains
     real*8,allocatable :: feedback_rhs(:,:,:,:,:)
 #ifdef USE_RHS_INV
     real*8,allocatable :: feedback_rhs_inv(:,:,:,:,:)
+    integer :: n, m, i_elm, i_tor
 #endif
     type (type_node_list),         pointer :: feedback_nodelist
     type (type_element_list),      pointer :: feedback_element_list
@@ -74,7 +75,7 @@ contains
     feedback_rhs       = 0.d0
 
 #ifdef USE_RHS_INV
-    allocate(feedback_rhs_inv(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+    allocate(feedback_rhs_inv(8, n_tor, n_vertex_max, n_order+1, sim%fields%element_list%n_elements), source=0.d0)
 #endif
 
     !> count number of particles in system
@@ -122,7 +123,18 @@ contains
 #ifdef USE_RHS_INV
     !feedback_rhs = reshape(feedback_rhs_inv, (/n_degrees, n_vertex_max, sim%fields%element_list%n_elements, n_tor, 3/), order=(/3,5,4,2,1/))
     start_time = MPI_WTIME()
-    feedback_rhs = reshape(feedback_rhs_inv, (/n_degrees, n_vertex_max, sim%fields%element_list%n_elements, n_tor, 8/), order=(/1,2,4,5,3/))
+    ! feedback_rhs_inv(8, n_tor, n_vertex_max, n_order+1, sim%fields%element_list%n_elements)
+    do n=1,n_degrees
+      do m=1,n_vertex_max
+        do i_elm=1,sim%fields%element_list%n_elements
+          do i_tor=1,n_tor
+            feedback_rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(P_par_idx_kin,i_tor,i_elm,m,n)
+            feedback_rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(P_perp_idx_kin,i_tor,i_elm,m,n)
+            feedback_rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(j_Phi_idx_kin,i_tor,i_elm,m,n)
+          enddo
+        enddo
+      enddo
+    enddo
     end_time = MPI_WTIME()
     tot_time = mpi_minmeanmax(end_time-start_time)
     if (sim%my_id .eq. 0) then
