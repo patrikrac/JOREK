@@ -358,7 +358,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !> RE specific variables
     real*8    :: n_norm, rho_norm
     real*8    :: HZ(n_tor), HH(4,4), HH_s(4,4), HH_t(4,4)
-    real*8    :: v_n, v_jR, v_jZ, v_jPhi, v_Ppar, v_Pperp
+    real*8    :: v_jPhi, v_Ppar, v_Pperp
 
     real*8    :: E(3), B(3), B_norm2(3), psi, U
     real*8    :: cylindrical_velocity(3), cylindrical_momentum(3)
@@ -367,26 +367,19 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     real*8    :: group_mass, sim_time
     integer   :: num_particles
     type(type_node_list_gpu) :: node_list_gpu
-    !> SoA
-    real*8, allocatable           :: p_x(:,:)   !< particle position in real space
-    real*8, allocatable           :: p_p(:,:)   !< particle momentum in real space
-    real*8, allocatable           :: p_st(:,:)  !< particle position in the element
-    real*8, allocatable           :: p_weight(:) !< particle weight (i.e. number of particles)
-    integer, allocatable          :: p_i_elm(:) !< index in element_list. Negative indices indicate lost particles on the edge of - that element.
-    integer, allocatable          :: p_i_life(:) !< particle lifetime index (i.e. is this still the same particle?)
-    real*8, allocatable           :: p_t_birth(:) !< birth time of this particle
-    integer(kind=1),allocatable   :: p_q(:) !< charge [e]
 
-#ifdef CALC_EBPSIU_ENHANCED
+    !> SoA
+    real*8, allocatable           :: p_x(:,:), p_p(:,:), p_st(:,:), p_weight(:)
+    integer, allocatable          :: p_i_elm(:) 
+    integer(kind=1),allocatable   :: p_q(:) 
+
     !> enhanced calc_EBpsiU
-    integer, allocatable          :: elm_vertex(:,:)
+#ifdef CALC_EBPSIU_ENHANCED
+    real*8,  allocatable          :: nodes_x(:,:,:,:), nodes_values(:,:,:,:), nodes_deltas(:,:,:,:)
+    integer, allocatable          :: elm_vertex(:,:), elm_neighbours(:,:)
     real*8,  allocatable          :: elm_size(:,:,:)
-    integer, allocatable          :: elm_neighbours(:,:)
-    real*8,  allocatable          :: nodes_x(:,:,:,:)
-    real*8,  allocatable          :: nodes_values(:,:,:,:) !< Variable values and derivatives (contiguous)
-    real*8,  allocatable          :: nodes_deltas(:,:,:,:) !< Change of variable values and derivatives in last timestep (contiguous)
-#endif
     integer                       :: n_elements, n_nodes
+#endif
     
     !> sorting 
     integer                       :: n_sort, s !< Multiple sorting
@@ -422,7 +415,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
       write(*,*) 'INFO: REs evolution executed on     : GPU'
       write(*,*) 'INFO: kernel                        : evolve_REs_gpu_SoA'
       write(*,*) 'INFO: number of timesteps           : ', nstep_particles
-      write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
+      write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8.d0/(1024*1024) , ' MB'
       write(*,*) 'INFO: feedback_rhs shape            : (', size(feedback_rhs,1), ',', size(feedback_rhs,2), ',', size(feedback_rhs,3), ',', size(feedback_rhs,4), ',', size(feedback_rhs,5),')' 
 #ifdef USE_ORDERING
       write(*,*) 'INFO: using particle ordering'
@@ -486,14 +479,9 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     select type (particles => sim%groups(group_num)%particles)
     type is (particle_kinetic_relativistic)
 
-
 #ifdef USE_ORDERING
-    !> copy the particles data to the SoA data structures
-    !> it can be parallelized with omp
-    !> Reorder particles by i_elm before launching the kernel
     allocate(sorted_indices(size(particles,1)))
 #endif
-
 
     !> allocate the SoA data structures
     !> TODO: move them in the main and update them before the kernel execution
@@ -656,18 +644,18 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 
           do n=1,n_degrees
             do m=1,n_vertex_max
-              proj_factor = HH(m,n) * fields%element_list%element(p_i_elm(j))%size(m,n) * p_weight(j)
+              proj_factor = HH(m,n) * elm_size(p_i_elm(j),m,n) * p_weight(j)
 
               do i_tor = 1,n_tor
 #ifdef USE_RHS_INV
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar*proj_factor
+                feedback_rhs(P_par_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(P_par_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_Ppar*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Pperp*proj_factor
+                feedback_rhs(P_perp_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(P_perp_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_Pperp*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),j_phi_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),j_phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi*proj_factor
+                feedback_rhs(j_phi_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(j_phi_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_jPhi*proj_factor
                 !$omp end atomic
 #else
                 !$omp atomic update
