@@ -75,7 +75,7 @@ contains
     feedback_rhs       = 0.d0
 
 #ifdef USE_RHS_INV
-    allocate(feedback_rhs_inv(8, n_tor, n_vertex_max, n_order+1, sim%fields%element_list%n_elements), source=0.d0)
+    allocate(feedback_rhs_inv(sim%fields%element_list%n_elements,8, n_tor, n_vertex_max, n_order+1), source=0.d0)
 #endif
 
     !> count number of particles in system
@@ -112,7 +112,7 @@ contains
     end_time = MPI_WTIME()
     tot_time = mpi_minmeanmax(end_time-start_time)
     if (sim%my_id .eq. 0) then
-        write(*,"(A,3f10.3,A)") , "Time taken for coupling scheme  finished in (min/mean/max): ", tot_time, " seconds"
+        write(*,"(A,3f10.3,A)") , "Time taken for coupling scheme finished in (min/mean/max): ", tot_time, " seconds"
     endif
 
 #ifdef USE_GPU_TEST
@@ -128,9 +128,9 @@ contains
       do m=1,n_vertex_max
         do i_elm=1,sim%fields%element_list%n_elements
           do i_tor=1,n_tor
-            feedback_rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(P_par_idx_kin,i_tor,i_elm,m,n)
-            feedback_rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(P_perp_idx_kin,i_tor,i_elm,m,n)
-            feedback_rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(j_Phi_idx_kin,i_tor,i_elm,m,n)
+            feedback_rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n)
+            feedback_rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n)
+            feedback_rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n)
           enddo
         enddo
       enddo
@@ -449,20 +449,22 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !> -----------------------------------------
     if (sim%my_id .eq. 0) write(*,*) 'INFO: Preparing GPU data structures...'
 
+#ifndef CALC_EBPSIU_ENHANCED
     !> allocate node_list_gpu
     call init_node_list_gpu(node_list_gpu, sim%fields%node_list%n_nodes, sim%fields%node_list%n_dof)
     !> copy the node_list to the node_list_gpu
     call make_deep_copy_node_list_to_gpu(sim%fields%node_list, node_list_gpu)
+#endif
 
 #ifdef CALC_EBPSIU_ENHANCED
-    allocate(elm_vertex(n_elements, n_vertex_max))
-    allocate(elm_size(n_elements,n_vertex_max, n_degrees))
-    allocate(elm_neighbours(n_elements, n_vertex_max)) 
+    allocate(elm_vertex(n_vertex_max, n_elements))
+    allocate(elm_size(n_vertex_max, n_degrees, n_elements))
+    allocate(elm_neighbours(n_vertex_max, n_elements))
     ! copy the element vertex and element size into elm_vertex and elm_size
     do j = 1,n_elements
-      elm_vertex(j,:) = sim%fields%element_list%element(j)%vertex(:)
-      elm_size(j,:,:) = sim%fields%element_list%element(j)%size(:,:)
-      elm_neighbours(j,:) = sim%fields%element_list%element(j)%neighbours(:)
+      elm_vertex(:,j) = sim%fields%element_list%element(j)%vertex(:)
+      elm_size(:,:,j) = sim%fields%element_list%element(j)%size(:,:)
+      elm_neighbours(:,j) = sim%fields%element_list%element(j)%neighbours(:)
     enddo
 
     allocate(nodes_x(n_coord_tor,n_degrees,n_dim,n_nodes))
@@ -501,7 +503,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     !> Start timing the sorting section
     start_time = MPI_WTIME()
 
-    call sort_indices_by_i_elm_warped(sorted_indices, particles, last_particle_alive_idx)
+    !call sort_indices_by_i_elm_warped(sorted_indices, particles, last_particle_alive_idx)
+    call sort_indices_by_i_elm(sorted_indices, particles)
 
     !> End timing the sorting section
     end_time = MPI_WTIME()
@@ -568,6 +571,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #ifdef CALC_EBPSIU_ENHANCED
       !$omp         elm_vertex, elm_size, elm_neighbours,                   &
       !$omp         nodes_x, nodes_values, nodes_deltas,                    &
+#else
+      !$omp         fields%element_list, node_list_gpu, node_list_gpu%node, &
 #endif
       !$omp         j_phi_idx_kin, p_weight, p_q)                                  
 
@@ -582,6 +587,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #ifdef CALC_EBPSIU_ENHANCED
       !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,        &
       !$omp        nodes_x, nodes_values, nodes_deltas,                     &
+#else
+      !$omp        node_list_gpu,                                           &
 #endif
       !$omp        last_particle_alive_idx, n_sort)                         &
       !$omp private(ifail, j, k)                                            &
@@ -649,13 +656,13 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
               do i_tor = 1,n_tor
 #ifdef USE_RHS_INV
                 !$omp atomic update
-                feedback_rhs(P_par_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(P_par_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_Ppar*proj_factor
+                feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(P_perp_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(P_perp_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_Pperp*proj_factor
+                feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Pperp*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(j_phi_idx_kin,i_tor,m,n,p_i_elm(j)) =  feedback_rhs(j_phi_idx_kin,i_tor,m,n,p_i_elm(j)) + HZ(i_tor)*v_jPhi*proj_factor
+                feedback_rhs(p_i_elm(j),j_Phi_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),j_Phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi*proj_factor
                 !$omp end atomic
 #else
                 !$omp atomic update
