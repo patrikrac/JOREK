@@ -1330,9 +1330,9 @@ pure subroutine interp_RZP_1_gpu_enhanced(nodes_x,elm_vertex,elm_size,i_elm,s,t,
   Z = 0.d0; Z_s = 0.d0; Z_t = 0.d0; Z_p = 0.d0
 
   do kv = 1,n_vertex_max  ! 4 vertices
-    iv = elm_vertex(i_elm,kv)  ! the node number
+    iv = elm_vertex(kv,i_elm)  ! the node number
     do kf = 1, n_degrees       ! 4 basis functions
-      ss  = elm_size(i_elm,kv,kf)
+      ss  = elm_size(kv,kf,i_elm)
       do i_tor=1, n_coord_tor
         xx1 = nodes_x(i_tor,kf,1,iv)
         xx2 = nodes_x(i_tor,kf,2,iv)
