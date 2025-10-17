@@ -107,19 +107,6 @@ module mod_elt_matrix_fft_gpu
 
       real*8  :: wgauss_copy(n_gauss)
 
-      ! Querry the device number
-      integer :: device_num
-      integer :: i_device_num
-
-#ifdef USE_GPU
-      i_device_num = omp_get_initial_device()
-      device_num = omp_get_default_device()
-#endif
-
-#ifdef GPU_DEBUG
-      write(*,*) "Initial device number ", i_device_num
-      write(*,*) "Using device number ", device_num
-#endif
 
       if (present(element_opt)) element = element_opt
       if (present(nodes_opt)) nodes = nodes_opt
@@ -139,40 +126,16 @@ module mod_elt_matrix_fft_gpu
 
       wgauss_copy = Wgauss
 
-#ifdef GPU_DEBUG
-      print *, "local_elms present: ", omp_target_is_present(c_loc(local_elms), device_num)
-      print *, "element_list present: ", omp_target_is_present(c_loc(element_list), device_num)
-      print *, "element_list%element present: ", omp_target_is_present(c_loc(element_list%element), device_num)
-      print *, "node_list present: ", omp_target_is_present(c_loc(node_list), device_num)
-      print *, "node_list%node present: ", omp_target_is_present(c_loc(node_list%node), device_num)
-      print *, "aux_node_list present: ", omp_target_is_present(c_loc(aux_node_list), device_num)
-      print *, "aux_node_list%node present: ", omp_target_is_present(c_loc(aux_node_list%node), device_num)
-
-      print *, "Z_xpoint present: ", omp_target_is_present(c_loc(Z_xpoint), device_num)
-
-      !Check if ELM, RHS and ELM_*, RHS_* is present on the device
-      print *, "ELM present: ", omp_target_is_present(c_loc(ELM), device_num)
-      print *, "RHS present: ", omp_target_is_present(c_loc(RHS), device_num)
-      print *, "ELM_p present: ", omp_target_is_present(c_loc(ELM_p), device_num)   
-      print *, "ELM_n present: ", omp_target_is_present(c_loc(ELM_n), device_num)
-      print *, "ELM_k present: ", omp_target_is_present(c_loc(ELM_k), device_num)
-      print *, "ELM_kn present: ", omp_target_is_present(c_loc(ELM_kn), device_num)
-      print *, "RHS_p present: ", omp_target_is_present(c_loc(RHS_p), device_num)
-      print *, "RHS_k present: ", omp_target_is_present(c_loc(RHS_k), device_num)
-
-      print *, "H present:", omp_target_is_present(c_loc(H), device_num)
-#endif
-
 #ifdef USE_GPU
     !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-    !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:)) device(device_num)
+    !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
 #endif  
 
 #ifdef USE_GPU  
-      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:)) device(device_num) nowait
+      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:))
 #endif
       do ife = 1,n_batch_elms
         do i = 1, n_tor*n_vertex_max*n_degrees*n_var
@@ -187,7 +150,7 @@ module mod_elt_matrix_fft_gpu
 #endif
         
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:)) device(device_num) nowait
+      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:))
 #endif 
       do ife = 1,n_batch_elms
         do mp = 1, n_plane
@@ -209,7 +172,7 @@ module mod_elt_matrix_fft_gpu
     
 #ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(5) map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num) nowait
+      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
 #endif
       do ife = 1,n_batch_elms
         do ms=1, n_gauss
@@ -230,17 +193,13 @@ module mod_elt_matrix_fft_gpu
       !$omp end target teams distribute parallel do
 #endif
 
-#ifdef USE_GPU
-  !Wait for the previous target data region to complete
-  !$omp taskwait
-#endif
 
 #ifdef USE_GPU
       !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in) &
       !$omp                               map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
       !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
       !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
-      !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:)) device(device_num)
+      !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:))
 #endif
       do ife = 1, n_batch_elms
 
@@ -351,7 +310,7 @@ module mod_elt_matrix_fft_gpu
     
       !changes deltas for variable time steps
 #ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num)
+      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
 #endif
       do ife = 1,n_batch_elms
         do i = 1,n_plane
@@ -393,7 +352,7 @@ module mod_elt_matrix_fft_gpu
   !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
   !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
   !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
-  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6) device(device_num)
+  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6)
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane          
