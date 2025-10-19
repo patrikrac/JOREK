@@ -18,7 +18,7 @@ module mod_particle_evolution
 
     implicit none
     private
-    public :: evolve_particle_group, evolve_REs, evolve_REs_gpu_SoA
+    public :: evolve_particle_group, evolve_REs, evolve_REs_gpu
 contains
 
   !> For each particle group, this function does the following:
@@ -415,8 +415,10 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     group_mass      = sim%groups(group_num)%mass
     sim_time        = sim%time
     num_particles   = size(sim%groups(group_num)%particles,1)
+#ifdef CALC_EBPSIU_ENHANCED
     n_elements      = sim%fields%element_list%n_elements
     n_nodes         = sim%fields%node_list%n_nodes
+#endif
     
     !> last particle alive index, used to avoid copying the whole array
     !> if the particles are not sorted, then the last particle alive index is the number of particles
@@ -630,7 +632,11 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 
           do n=1,n_degrees
             do m=1,n_vertex_max
+#ifdef CALC_EBPSIU_ENHANCED
               proj_factor = HH(m,n) * elm_size(p_i_elm(j),m,n) * p_weight(j)
+#else
+              proj_factor = HH(m,n) * fields%element_list%element(p_i_elm(j))%size(m,n) * p_weight(j)
+#endif
 
               do i_tor = 1,n_tor
 #ifdef USE_RHS_INV
