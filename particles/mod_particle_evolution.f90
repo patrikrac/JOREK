@@ -96,9 +96,9 @@ contains
       case ('rep')
 #ifdef USE_GPU
 #ifdef USE_RHS_INV
-      call evolve_REs_gpu_SoA(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj)
 #else
-      call evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #endif
 #else
       call evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj)
@@ -307,29 +307,8 @@ contains
     
   end subroutine evolve_REs
 
-  !> Parallelization strategies to handle the feedback accumulation:
-  !> 1) Subdivide the particles into small batches and execute the loop over the batches sequentially. 
-  !>    Inside a batch the feedback_rhs array is replicated among the threads, and the accumulation is done completely in parallel.
-  !>    This new data structure has the following structure: (n_particles_batch, n_aux, n_tor, n_vertex_max, n_degrees +1, i_elm) in order to maximize the memory access efficiency.
-  !>    a) The batch data structure is resident in the GPU memory and accumulated FULLY in parallel inside a batch, but sequentially between batches. NO ATOMIC
-  !>    b) A final reduction is required to collapse the first dimension of the batch data structure.
-  !>    c) If inside a batch the particles start from the same element, a coalesced access to the feedback_rhs array can be achieved. Please note that this does not mean that 
-  !>       coalesced access to the feedback_rhs array is always achieved, since the particles may move to different elements during the evolution.
-  !>    d) Dimensional analysis: 16 poloidal dofs * 10^2 elements * 10 toroidal modes * 3 aux * 8 Bytes = 3.84*10^5 B = 384 kB per particle. Using a batch size of 10^5 particles, 
-  !>       the total memory footprint is 38.4 GB, which is still acceptable for the GPU memory. We can avoid to launch 10^7/10^5 = 100 batches, which is a lot of overhead, by cycling 
-  !>       over the batches, INSIDE THE KERNEL. 
-  !>    e) Is 10^5 particles per batch too small to occupy the GPU?
-  !>
-  !> 2) Same as 1, but now the feedback_rhs array is not replicated for the number of the particles in a batch, but for the number of batches. Each batch
-  !>    is processed in parallel, and the feedback_rhs array is accumulated in parallel between batches. Inside the batch, the accumulation still needs to be done with ATOMIC operations.
-  !>    At the end of the kernel, a final reduction is required to collapse the first dimension.
-  !>    a) Coalesced access to the feedback_rhs array may not be possible, since now we want to avoid the particles to start from the same element.
-  !>    b) To avoid cuncurrent access to the feedback_rhs array, we may want to put particles belonging to the same element in different batches. Please note that this does not mean that 
-  !>       cuncurrent access to the feedback_rhs array is not possible, since the particles may move to different elements during the evolution.
-  !>    c) Dimensional analysis: 16 poloidal dofs * 10^2 elements * 10 toroidal modes * 3 aux * 8 Bytes = 3.84*10^5 B = 384 kB per batch -> we can launch a thread for each particle!
 
-!> This kernel uses SoA (Structure of Arrays) data structure to store the particles.
-subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -576,31 +555,31 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #endif
       !$omp         j_phi_idx_kin, p_weight, p_q)                                  
 
-      !$omp target teams distribute parallel do default(none)               &
-      !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                  &
-      !$omp        fields, feedback_rhs,                                    &
-      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,   & 
-      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,            &
+      !$omp target teams distribute parallel do device(sim%gpu_id) default(none)  &
+      !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                        &
+      !$omp        fields, feedback_rhs,                                          &
+      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,         & 
+      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,                  &
 #ifdef USE_COUNTERS
-      !$omp        jumps_counter, v_par_counter, v_perp_counter,            &
+      !$omp        jumps_counter, v_par_counter, v_perp_counter,                  &
 #endif
 #ifdef CALC_EBPSIU_ENHANCED
-      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,        &
-      !$omp        nodes_x, nodes_values, nodes_deltas,                     &
+      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,              &
+      !$omp        nodes_x, nodes_values, nodes_deltas,                           &
 #else
-      !$omp        node_list_gpu,                                           &
+      !$omp        node_list_gpu,                                                 &
 #endif
-      !$omp        last_particle_alive_idx, n_sort)                         &
-      !$omp private(ifail, j, k)                                            &
-      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                       &
-      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,           &
-      !$omp         cylindrical_velocity, gamma_m, proj_factor,             &
+      !$omp        last_particle_alive_idx, n_sort)                               &
+      !$omp private(ifail, j, k)                                                  &
+      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                             &
+      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,                 &
+      !$omp         cylindrical_velocity, gamma_m, proj_factor,                   &
 #ifdef USE_COUNTERS
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor, prev_elm)         &
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor, prev_elm)               &
 #else
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                   &
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                         &
 #endif
-      !$omp device(sim%gpu_id)                                                                    
+      !$omp                                                                    
 #endif
       do j=1, last_particle_alive_idx
         do k=1,nstep_particles/n_sort
@@ -684,6 +663,8 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #endif
 
 
+!#ifdef ENABLE
+
 #ifdef CALC_EBPSIU_ENHANCED
           call volume_preserving_push_jorek_gpu_SoA_enhanced(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j),  nodes_x, nodes_values, nodes_deltas, &
                         elm_vertex, elm_size, elm_neighbours, n_elements, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
@@ -694,6 +675,7 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
                         group_mass, sim_time, tstep_part_adj, ifail)
 #endif
 
+!#endif
 
 #ifdef USE_COUNTERS
           if (prev_elm /= p_i_elm(j)) then
@@ -745,8 +727,6 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 
     !> ------------------CLEANING---------------------
 
-    !> deallocate the node_list_gpu
-    call dealloc_node_list_gpu(node_list_gpu)
 
     !> deallocate SoA data structures
     deallocate(p_x);      deallocate(p_p);      deallocate(p_st)
@@ -758,13 +738,16 @@ subroutine evolve_REs_gpu_SoA(sim, group_num, feedback_rhs, rng, tstep_part_adj)
      !> deallocate SoA 
      deallocate(elm_vertex);  deallocate(elm_size)
      deallocate(nodes_x);     deallocate(nodes_values); deallocate(nodes_deltas);
+#else
+    !> deallocate node_list_gpu
+    call dealloc_node_list_gpu(node_list_gpu)
 #endif
 #ifdef USE_COUNTERS
     !> deallocate counters
     deallocate(jumps_counter); deallocate(v_par_counter); deallocate(v_counter)
 #endif
 
-  end subroutine evolve_REs_gpu_SoA
+  end subroutine evolve_REs_gpu
 
 
   !> Internal function for gathering the feedback rhs values when using the ncs or ics coupling scheme
