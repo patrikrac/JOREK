@@ -20,7 +20,7 @@ contains
     use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
     USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
     use mod_boundary_matrix_open, only : boundary_matrix_open
-    use mod_elt_matrix_fft_gpu,   only : element_matrix_fft_kern
+    use mod_elt_matrix_fft,   only : element_matrix_fft
     use mpi_mod
 
     ! --- Routine parameters
@@ -64,7 +64,7 @@ contains
     !.or. (unified_element_matrix) ) then
     ! (use the FFT element matrix construction or the unified one in case it has been combined
     ! for the respective model)
-    call element_matrix_fft_kern(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
+    call element_matrix_fft(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
       R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,                &
       thread_struct(omp_tid)%ELM_p, thread_struct(omp_tid)%ELM_n, thread_struct(omp_tid)%ELM_k,  &
       thread_struct(omp_tid)%ELM_kn, thread_struct(omp_tid)%RHS_p, thread_struct(omp_tid)%RHS_k, &
@@ -285,7 +285,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   use mod_boundary_matrix_open
   use mod_elt_matrix
   use mod_elt_matrix_fft
-  use mod_elt_matrix_fft_gpu
   use mpi_mod
   use mod_boundary_conditions, only : boundary_conditions
   use mod_fix_axis_nodes, only : fix_nodes_on_axis
@@ -615,7 +614,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! First stage ========================================================
   ! Compute the element matrices
 #ifdef USE_GPU
-    call element_matrix_fft_kern(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
+    call element_matrix_fft(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
       gpu_struct%ELM, gpu_struct%RHS, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, gpu_struct%RHS_p, gpu_struct%RHS_k, &
       gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st,   &
       gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, a_mat%i_tor_min, a_mat%i_tor_max, &
