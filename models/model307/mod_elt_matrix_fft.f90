@@ -19,18 +19,21 @@ use data_structure
 use gauss
 use basis_at_gaussian
 use phys_module
+use mod_coupling_settings
 use pellet_module
 use diffusivities, only: get_dperp, get_zkperp
 use equil_info, only : get_psi_n
 use corr_neg
 use mod_bootstrap_functions
+use mod_atomic_coeff_deuterium, only: rec_rate_to_kinetic
 use mod_sources
+use coupling_variables
 
 implicit none
 
 type (type_element)        :: element
 type (type_node)           :: nodes(n_vertex_max)
-type (type_node), optional :: aux_nodes(n_vertex_max)
+type (type_node), optional :: aux_nodes(n_vertex_max) 
 
 #define DIM0 n_tor*n_vertex_max*n_degrees*n_var
 
@@ -49,7 +52,7 @@ real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2), dj_dp
 real*8     :: Bgrad_rho_star,     Bgrad_rho,     Bgrad_T_star,  Bgrad_T, BB2
 real*8     :: Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, BB2_psi
 real*8     :: Bgrad_rho_rho_n, Bgrad_T_T_n, Bgrad_rho_k_star, Bgrad_T_k_star, ZKpar_T, dZKpar_dT
-real*8     :: D_prof, ZK_prof, psi_norm, theta, zeta, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y
+real*8     :: D_prof, D_par_local, ZK_prof, psi_norm, theta, zeta, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y
 real*8     :: rhs_ij(n_var), rhs_ij_k(n_var)
 real*8     :: amat(n_var,n_var), amat_k(n_var,n_var), amat_n(n_var,n_var), amat_kn(n_var,n_var)
 
@@ -68,7 +71,7 @@ real*8     :: rho, rho_x, rho_y, rho_s, rho_t, rho_p, rho_hat, rho_x_hat, rho_y_
 real*8     :: T, T_x, T_y, T_s, T_t, T_p, T_ss, T_st, T_tt, T_xx, T_xy, T_yy
 real*8     :: Ti0, Ti0_x, Ti0_y, Te0, Te0_x, Te0_y
 real*8     :: zTi, zTi_x, zTi_y, zTe, zTe_x, zTe_y, zn_x, zn_y
-real*8	   :: Jb_0 , Jb, dn0x, dn0y, dn0p
+real*8     :: Jb_0 , Jb, dn0x, dn0y, dn0p
 real*8     :: Vpar, Vpar_x, Vpar_y, Vpar_p, Vpar_s, Vpar_t, Vpar_ss, Vpar_st, Vpar_tt, Vpar_xx, Vpar_yy, Vpar_xy
 real*8     :: P0, P0_s, P0_t, P0_x, P0_y, P0_p, P0_ss, P0_st, P0_tt, P0_xx, P0_xy, P0_yy
 real*8     :: P0_x_rho, P0_xx_rho, P0_y_rho, P0_yy_rho, P0_xy_rho
@@ -89,7 +92,7 @@ real*8     :: dT_dpsi(n_gauss,n_gauss),dT_dz,dT_dpsi2,dT_dz2,dT_dpsi_dz,dT_dpsi3
 logical    :: xpoint2, use_fft
 real*8     :: Btheta2, epsil, Btheta2_psi
 real*8, dimension(n_gauss,n_gauss)    :: amu_neo_prof, aki_neo_prof
-real*8     :: aux_rho0, aux_T0, aux_Vpar0
+real*8     :: aux_rho0, aux_E0, aux_mom_par0
 real*8     :: aux_P0, aux_P0_s,  aux_P0_t, aux_P0_p, aux_q0, aux_jx0, aux_jy0, aux_jz0, aux_jz0_pcs 
 
 !Full pressure tensor terms 
@@ -106,6 +109,23 @@ real*8     :: aux_BdivPI,aux_BB2
 real*8     :: t_norm
 ! Temporary variables serving the SPI module
 integer    :: spi_i
+!==================================
+ ! Atomic physics coefficients:
+!   -Ionization
+real*8     :: Sion_T, dSion_dT                                ! Ionization rate and its derivative wrt. temperature
+!real*8     :: coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss ! Ionization rate parameters
+real*8     :: ksi_ion_norm                                          ! Ionization energy
+!   -Recombination
+real*8     :: Srec_T, dSrec_dT                                ! Recombination rate and its derivative wrt. temperature
+!   -Radiation from injected gas/impurities	
+!real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) radiation rate and its derivative wrt. temperature	
+real*8     :: LradDcont_T, dLradDcont_dT                      ! Continuum (Brem.) radiation rate and its derivative wrt. T
+real*8     :: LradDcont_corr, dLradDcont_dT_corr              ! LradDcont_T corrected for potential extra counting of dielectronic cascade energy loss
+                                                              ! (see mod_atomic_coeff_deuterium for more details)
+real*8     :: T_rad                                           ! Temperature used in radiation rate	
+!real*8     :: coef_rad_1                                      ! Radiation rate parameters	
+real*8     :: ne_SI                                           ! Electron density used in radiation rate        
+!==================================
 
 real*8     :: in_fft(1:n_plane)
 complex*16 :: out_fft(1:n_plane)
@@ -133,16 +153,9 @@ real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_g, eq_s, eq_t
 real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_p
 real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_ss, eq_st, eq_tt
 real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: delta_g, delta_s, delta_t
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p ! make allocatable?
+real*8, dimension(n_plane,n_aux_var,n_gauss,n_gauss) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p ! make allocatable?
 
 real*8, dimension(n_tor,n_plane) :: HHZ, HHZ_p, HHZ_pp
-
-
-if (.not. present(aux_nodes)) then
-  do i=1,4
-    aux_nodes(i)%values(:,:,:) = 0.d0
-  enddo
-endif
 
 ELM_p = 0.d0
 ELM_n = 0.d0
@@ -218,7 +231,7 @@ dV_dz_source    = 0.d0
 eq_zne          = 0.d0
 eq_zTe          = 0.d0  
 
-aux_rho0  = 0.d0; aux_T0    = 0.d0; aux_Vpar0 = 0.d0
+aux_rho0  = 0.d0; aux_E0    = 0.d0; aux_mom_par0 = 0.d0
 aux_P0    = 0.d0; aux_P0_s  = 0.d0; aux_P0_t  = 0.d0; aux_P0_p  = 0.d0
 aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_pcs = 0.d0
 aux_divPIR_perp = 0.d0; aux_divPIZ_perp=0.d0; aux_divPIp_perp=0.d0;
@@ -264,22 +277,27 @@ do i=1,n_vertex_max
               eq_ss(mp,k,ms,mt) = eq_ss(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
               eq_st(mp,k,ms,mt) = eq_st(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
               eq_tt(mp,k,ms,mt) = eq_tt(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
-              
-              if ( present(aux_nodes)) then
-                eq_aux_g(mp,k,ms,mt) =  eq_aux_g(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                eq_aux_s(mp,k,ms,mt) =  eq_aux_s(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                eq_aux_t(mp,k,ms,mt) =  eq_aux_t(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-                eq_aux_p(mp,k,ms,mt) =  eq_aux_p(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ_p(in,mp)
-              endif
 
               delta_g(mp,k,ms,mt) = delta_g(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
               delta_s(mp,k,ms,mt) = delta_s(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
               delta_t(mp,k,ms,mt) = delta_t(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
             enddo
-
           enddo
-
         enddo
+
+        if ( present(aux_nodes)) then
+          do k=1,n_aux_var
+            do in=1,n_tor
+              do mp=1,n_plane
+                  eq_aux_g(mp,k,ms,mt) =  eq_aux_g(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
+                  eq_aux_s(mp,k,ms,mt) =  eq_aux_s(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
+                  eq_aux_t(mp,k,ms,mt) =  eq_aux_t(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
+                  eq_aux_p(mp,k,ms,mt) =  eq_aux_p(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ_p(in,mp)
+              enddo
+            enddo
+          enddo
+        endif
+
 
       enddo
     enddo
@@ -434,21 +452,21 @@ do i=1,n_vertex_max
           Vpar0_st = eq_st(mp,7,ms,mt)
           Vpar0_tt = eq_tt(mp,7,ms,mt)
 
-          if (use_ncs) then
-            aux_rho0  = eq_aux_g(mp,1,ms,mt)
-            aux_T0    = eq_aux_g(mp,2,ms,mt)
-            aux_Vpar0 = eq_aux_g(mp,3,ms,mt)
+          if (use_ncs .or. use_ics) then
+            if (use_ncs) aux_rho0     = eq_aux_g(mp,rho_idx_kin,ms,mt)
+            aux_E0       = eq_aux_g(mp,E_idx_kin,ms,mt)
+            aux_mom_par0 = eq_aux_g(mp,mom_par_idx_kin,ms,mt)
           end if
 
-          if (use_ccs) then
+          if (use_epc) then
             aux_q0    = eq_aux_g(mp,4,ms,mt)
             aux_jx0   = eq_aux_g(mp,5,ms,mt)
             aux_jy0   = eq_aux_g(mp,6,ms,mt)
             aux_jz0   = eq_aux_g(mp,7,ms,mt)
-          elseif (use_pcs) then
+          elseif (use_epp) then
             aux_P0      = eq_aux_g(mp,1,ms,mt)
             aux_jz0_pcs = 0.d0 !eq_aux_g(mp,5,ms,mt)
-          elseif(use_pcs_full) then 
+          elseif(use_epf) then 
             aux_PIRR    = eq_aux_g(mp,1,ms,mt);
             aux_PIRR_s  = eq_aux_s(mp,1,ms,mt);
             aux_PIRR_t  = eq_aux_t(mp,1,ms,mt);
@@ -747,8 +765,9 @@ do i=1,n_vertex_max
             Jb = 0.d0
           endif
 
-          D_prof  = get_dperp (psi_norm)
-          ZK_prof = get_zkperp(psi_norm)
+          D_prof      = get_dperp (psi_norm)
+          D_par_local = D_par
+          ZK_prof     = get_zkperp(psi_norm)
 
           ! --- Increase diffusivity if very small density/temperature
           if (xpoint2) then
@@ -775,6 +794,27 @@ do i=1,n_vertex_max
                                 source_pellet, source_volume)
           endif
 
+		  ksi_ion_norm = central_density * 1.d20 * ksi_ion
+		  !> Recombination amount per gauss point per element for kinetic particles
+		  if (use_ncs .and. use_kin_recomb_global) then
+        call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr,gamma)  
+        
+        ! --- Transform derivatives on Te to derivatives in total T	
+        dSrec_dT           = dSrec_dT      / 2.d0	
+        dLradDcont_dT      = dLradDcont_dT / 2.d0
+        dLradDcont_dT_corr = dLradDcont_dT_corr / 2.d0
+        
+		  else 
+			Sion_T             = 0.d0
+			dSion_dT           = 0.d0
+			Srec_T             = 0.d0
+			dSrec_dT           = 0.d0
+			LradDcont_T        = 0.d0
+			dLradDcont_dT      = 0.d0
+      LradDcont_corr     = 0.d0
+      dLradDcont_dT_corr = 0.d0
+		  endif		  
+		  
 
           do im=n_tor_start, n_tor_end
 
@@ -905,7 +945,7 @@ do i=1,n_vertex_max
             rhs_ij(5)  = v * BigR * (particle_source(ms,mt) + source_pellet + aux_rho0)           * xjac * tstep &
                        + v * BigR**2 * ( r0_s * u0_t - r0_t * u0_s)                                      * tstep &
                        + v * 2.d0 * BigR * r0 * u0_y                                              * xjac * tstep &
-                       - (D_par-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho                 * xjac * tstep &
+                       - (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho                 * xjac * tstep &
                        - D_prof * BigR  * (v_x*r0_x + v_y*r0_y                                  ) * xjac * tstep &
                        - v * F0 / BigR * Vpar0 * r0_p                                             * xjac * tstep &
                        - v * Vpar0 * (r0_s * ps0_t - r0_t * ps0_s)                                       * tstep &
@@ -914,6 +954,8 @@ do i=1,n_vertex_max
 
                        + v * 2.d0 * tauIC * p0_y * BigR                                           * xjac * tstep &
                        
+             - v * r0_corr * r0_corr  * BigR * Srec_T                                   * xjac * tstep &
+
                        + zeta * v * delta_g(mp,5,ms,mt) * BigR                                    * xjac         &
 
                        - D_perp_num * (v_xx + v_x/Bigr + v_yy)*(r0_xx + r0_x/Bigr + r0_yy) * BigR * xjac * tstep &
@@ -925,7 +967,7 @@ do i=1,n_vertex_max
                                  * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * tstep * tstep
 
 
-            rhs_ij_k(5) = - (D_par-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho            * xjac * tstep &
+            rhs_ij_k(5) = - (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho            * xjac * tstep &
                           - D_prof * BigR  * (                  v_p*r0_p /BigR**2 )               * xjac * tstep &
 
                        - TG_num5 * 0.25d0 / BigR * vpar0**2 &
@@ -936,13 +978,13 @@ do i=1,n_vertex_max
             !#  equation 6   (energy equation)                                                                 #
             !###################################################################################################
 
-            rhs_ij(6) =  v * BigR * (heat_source(ms,mt) + aux_T0)                         * xjac * tstep &
-			+implicit_heat_source*(gamma-1.d0)*v*(0.5d0*T_min_neg + 0.5d0*T_min_neg*exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) ) -min(T0,T_min_neg))* xjac*tstep*BigR    &
+            rhs_ij(6) =  v * BigR * (heat_source(ms,mt) + aux_E0)                         * xjac * tstep &
+      +implicit_heat_source*(gamma-1.d0)*v*(0.5d0*T_min_neg + 0.5d0*T_min_neg*exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) ) -min(T0,T_min_neg))* xjac*tstep*BigR    &
 
+                    + (gamma-1.d0)*0.5d0 * v * (particle_source(ms,mt) + source_pellet + aux_rho0) * vpar0**2 * BB2 * BigR * xjac * tstep &
+                    + (gamma-1.d0)*0.5d0 * v * (particle_source(ms,mt) + source_pellet + aux_rho0) * vv2            * BigR * xjac * tstep &
 
-!!!! terms not in 303 but 500!
-                    + 0.5d0 * v * (particle_source(ms,mt) + source_pellet + aux_rho0) * vpar0**2 * BB2 * BigR * xjac * tstep &
-                    - v * aux_Vpar0 * vpar0 * BigR                                     * xjac * tstep &
+                    - (gamma-1.d0)*v * aux_mom_par0 * vpar0 * BigR                                     * xjac * tstep &
 !!!!
             
                        + v * r0 * BigR**2 * ( T0_s * u0_t - T0_t * u0_s)                         * tstep &
@@ -967,6 +1009,9 @@ do i=1,n_vertex_max
                        - ZK_par_num * (v_ps0_x  * ps0_y - v_ps0_y  * ps0_x) &
                                     * (T0_ps0_x * ps0_y - T0_ps0_y * ps0_x)               * xjac * tstep  &
 
+            - v * BigR * r0_corr * r0_corr  * LradDcont_corr                       * xjac * tstep  & !< includes gamma-1
+            - (gamma-1.d0)* v * 0.5d0 *T0 * BigR * r0_corr * r0_corr  * Srec_T     * xjac * tstep  & ! 
+                  
                        - TG_num6 * 0.25d0 * BigR**3 * T0 * (r0_x * u0_y - r0_y * u0_x)         &
                                           * ( v_x * u0_y - v_y * u0_x) * xjac * tstep * tstep  &
                        - TG_num6 * 0.25d0 * BigR**3 * r0 * (T0_x * u0_y - T0_y * u0_x)         &
@@ -979,8 +1024,8 @@ do i=1,n_vertex_max
                                  * r0 * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                         &
                                  * ( v_x * ps0_y -  v_y * ps0_x                        ) * xjac * tstep * tstep  &
 
-                       + zeta * v * r0 * delta_g(mp,6,ms,mt) * BigR                       * xjac &
-                       + zeta * v * T0 * delta_g(mp,5,ms,mt) * BigR                       * xjac
+                       + zeta * v * r0_corr * delta_g(mp,6,ms,mt) * BigR                       * xjac &
+                       + zeta * v * T0_corr * delta_g(mp,5,ms,mt) * BigR                       * xjac
 
 
             rhs_ij_k(6) = - (ZKpar_T-ZK_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_T * xjac * tstep &
@@ -1003,7 +1048,7 @@ do i=1,n_vertex_max
                       ! - v * F0 / BigR * aux_P0_p                                          * xjac * tstep &
                       ! + aux_P0 * (v_s * ps0_t - v_t * ps0_s)                                     * tstep &
 
-                      + v * BigR * aux_Vpar0                                              * xjac * tstep &
+                      + v * BigR * aux_mom_par0                                              * xjac * tstep &
                       + v * aux_q0 * F0**2 / BigR * u0_p                                  * xjac * tstep &
                       + v * aux_q0 * F0 * (u0_s * ps0_t - u0_t * ps0_s)                          * tstep &
 
@@ -1245,7 +1290,7 @@ do i=1,n_vertex_max
                                       
                             + TG_num2 * 0.25d0 * r0_hat * BigR**3 * (w0_x * u0_y - w0_y * u0_x)     &
                                       * ( v_x * u_y - v_y * u_x)   * xjac * theta * tstep * tstep
-                     
+                    
                   if ( NEO ) then
                     amat(2,2) = amat(2,2) &
                               - amu_neo_prof(ms,mt)*BB2/((Btheta2+epsil)**2) * (ps0_x*v_x + ps0_y*v_y) * r0 *(ps0_x*u_x + ps0_y*u_y) &
@@ -1323,14 +1368,14 @@ do i=1,n_vertex_max
                   !#  equation 3   (current definition)                                                              #
                   !###################################################################################################
 
-                  amat(3,3) = v * zj / BigR * xjac                                
+                  amat(3,3) = v * zj / BigR * xjac
                   amat(3,1) = (v_x * psi_x + v_y * psi_y ) / BigR * xjac         
 
                   !###################################################################################################
                   !#  equation 4   (vorticity definition)                                                            #
                   !###################################################################################################
 
-                  amat(4,4) =  v * w * BigR * xjac                                
+                  amat(4,4) =  v * w * BigR * xjac
                   amat(4,2) = (v_x * u_x + v_y * u_y) * BigR * xjac              
 
                   !###################################################################################################
@@ -1338,9 +1383,9 @@ do i=1,n_vertex_max
                   !###################################################################################################
 
 
-                  amat(5,1) =-(D_par-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * Bgrad_rho     * xjac * theta * tstep &
-                            + (D_par-D_prof) * BigR / BB2             * Bgrad_rho_star_psi * Bgrad_rho     * xjac * theta * tstep &
-                            + (D_par-D_prof) * BigR / BB2             * Bgrad_rho_star     * Bgrad_rho_psi * xjac * theta * tstep &
+                  amat(5,1) =-(D_par_local-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * Bgrad_rho     * xjac * theta * tstep &
+                            + (D_par_local-D_prof) * BigR / BB2             * Bgrad_rho_star_psi * Bgrad_rho     * xjac * theta * tstep &
+                            + (D_par_local-D_prof) * BigR / BB2             * Bgrad_rho_star     * Bgrad_rho_psi * xjac * theta * tstep &
                             + v * Vpar0 * (r0_s * psi_t - r0_t * psi_s)                                           * theta * tstep &
                             + v * r0 * (vpar0_s * psi_t - vpar0_t * psi_s)                                        * theta * tstep &
  
@@ -1352,8 +1397,8 @@ do i=1,n_vertex_max
                                       * ( v_x * psi_y -  v_y * psi_x                   ) * xjac * theta * tstep * tstep
 
 
-                  amat_k(5,1) = - (D_par-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * Bgrad_rho     * xjac * theta * tstep &
-                                + (D_par-D_prof) * BigR / BB2             * Bgrad_rho_k_star * Bgrad_rho_psi * xjac * theta * tstep &
+                  amat_k(5,1) = - (D_par_local-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * Bgrad_rho     * xjac * theta * tstep &
+                                + (D_par_local-D_prof) * BigR / BB2             * Bgrad_rho_k_star * Bgrad_rho_psi * xjac * theta * tstep &
 
                               + TG_num5 * 0.25d0 / BigR * vpar0**2                                                            &
                                       * (r0_x * psi_y - r0_y * psi_x)                                                         &
@@ -1370,7 +1415,7 @@ do i=1,n_vertex_max
                   amat(5,5) = v * rho * BigR * (1.d0 + zeta)                                            * xjac   &
                           - v * BigR**2 * ( rho_s * u0_t - rho_t * u0_s)                                       * theta * tstep &
                           - v * 2.d0 * BigR * rho * u0_y                                                * xjac * theta * tstep &
-                          + (D_par-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho                * xjac * theta * tstep &
+                          + (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho                * xjac * theta * tstep &
                           + D_prof * BigR  * (v_x*rho_x + v_y*rho_y )                                   * xjac * theta * tstep &
                           + v * Vpar0 * (rho_s * ps0_t - rho_t * ps0_s)                                        * theta * tstep &
                           + v * rho * (vpar0_s * ps0_t - vpar0_t * ps0_s)                                      * theta * tstep &
@@ -1378,6 +1423,10 @@ do i=1,n_vertex_max
 
                           - v * 2.d0 * tauIC * (rho_y * T0 + rho*T0_y) * BigR                           * xjac * theta * tstep &
 
+           !-----------------------------Recombination to kinetic particles
+                  + v * rho * 2.d0 * r0_corr * BigR * Srec_T * xjac * theta * tstep &
+          !-------------------------------              
+              
                           + D_perp_num * (v_xx + v_x/BigR + v_yy)*(rho_xx + rho_x/BigR + rho_yy)  * BigR * xjac * theta * tstep &
 
                           + TG_num5 * 0.25d0 * BigR**3 * (rho_x * u0_y - rho_y * u0_x)                                &
@@ -1387,28 +1436,32 @@ do i=1,n_vertex_max
                                     * (rho_x * ps0_y - rho_y * ps0_x )                             &
                                     * ( v_x * ps0_y -  v_y * ps0_x   ) * xjac * theta * tstep * tstep
 
-                  amat_k(5,5) = + (D_par-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho          * xjac * theta * tstep &
+                  amat_k(5,5) = + (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho          * xjac * theta * tstep &
  
                          + TG_num5 * 0.25d0 / BigR * vpar0**2                                                        &
                                     * (rho_x * ps0_y - rho_y * ps0_x                  )                              &
                                     * (                              + F0 / BigR * v_p) * xjac * theta * tstep * tstep
 
-                  amat_n(5,5) = + (D_par-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rho_rho_n        * xjac * theta * tstep &
+                  amat_n(5,5) = + (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rho_rho_n        * xjac * theta * tstep &
                               + v * F0 / BigR * Vpar0 * rho_p                                             * xjac * theta * tstep &
 
                           + TG_num5 * 0.25d0 / BigR * vpar0**2                                                        &
                                     * (                              + F0 / BigR * rho_p)                             &
                                     * ( v_x * ps0_y -  v_y * ps0_x                      ) * xjac * theta * tstep * tstep
 
-                  amat_kn(5,5) = + (D_par-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n       * xjac * theta * tstep &
+                  amat_kn(5,5) = + (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n       * xjac * theta * tstep &
                                  + D_prof * BigR  * ( v_p*rho_p /BigR**2 )                                * xjac * theta * tstep &
 
                           + TG_num5 * 0.25d0 / BigR * vpar0**2                                                        &
                                     * ( + F0 / BigR * rho_p)                                                          &
                                     * ( + F0 / BigR * v_p) * xjac * theta * tstep * tstep
 
-                  amat(5,6) = - v * 2.d0 * tauIC * (T_y * r0 + T*r0_y) * BigR                             * xjac * theta * tstep
+                  amat(5,6) = - v * 2.d0 * tauIC * (T_y * r0 + T*r0_y) * BigR                             * xjac * theta * tstep &
 
+!-----------------------------Recombination to kinetic particles  
+                      + v * BigR * r0_corr * r0_corr *  dSrec_dT * T                            * xjac * theta * tstep  
+          
+          
                   amat(5,7) = + v * F0 / BigR * Vpar * r0_p                                               * xjac * theta * tstep &
                               + v * Vpar * (r0_s * ps0_t - r0_t * ps0_s)                                         * theta * tstep &
                               + v * r0 * (vpar_s * ps0_t - vpar_t * ps0_s)                                       * theta * tstep &
@@ -1482,6 +1535,9 @@ do i=1,n_vertex_max
                               - v * T0 * BigR**2 * ( r0_x * u_y - r0_y * u_x)           * xjac * theta * tstep &
                               - v * r0 * 2.d0* GAMMA * BigR * T0 * u_y                  * xjac * theta * tstep &
 
+                              - v * BigR**3 * (GAMMA - 1.) * (u_x * u0_x + u_y * u0_y)  &
+                              * (particle_source(ms,mt) + source_pellet + aux_rho0)     * xjac * theta * tstep &
+
                          + TG_num6 * 0.25d0 * BigR**2 * T0* (r0_x * u_y - r0_y * u_x)                &
                                             * ( v_x * u0_y - v_y * u0_x) * xjac * theta*tstep*tstep  &
                          + TG_num6 * 0.25d0 * BigR**2 * r0* (T0_x * u_y - T0_y * u_x)                &
@@ -1493,53 +1549,55 @@ do i=1,n_vertex_max
 
                   amat(6,3) = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0/(BigR**2.d0) * BigR * xjac * theta * tstep
 
-                  amat(6,5) = v * rho * T0   * BigR * xjac * (1.d0 + zeta)     &
+                  amat(6,5) = v * rho * T0_corr   * BigR * xjac * (1.d0 + zeta)     &
                             - v * rho * BigR**2 * ( T0_s * u0_t - T0_t * u0_s)                          * theta * tstep &
-                            - v * T0  * BigR**2 * ( rho_s * u0_t - rho_t * u0_s)                        * theta * tstep &
-                            - v * rho * 2.d0* GAMMA * BigR * T0 * u0_y                           * xjac * theta * tstep &
+                            - v * T0_corr  * BigR**2 * ( rho_s * u0_t - rho_t * u0_s)                        * theta * tstep &
+                            - v * rho * 2.d0* GAMMA * BigR * T0_corr * u0_y                           * xjac * theta * tstep &
                             + v * rho * F0 / BigR * Vpar0 * T0_p                                 * xjac * theta * tstep &
 
                             + v * rho * Vpar0 * (T0_s  * ps0_t - T0_t * ps0_s)                          * theta * tstep &
-                            + v * T0  * Vpar0 * (rho_s * ps0_t - rho_t * ps0_s)                         * theta * tstep & 
+                            + v * T0_corr  * Vpar0 * (rho_s * ps0_t - rho_t * ps0_s)                         * theta * tstep & 
 
-                            + v * rho * GAMMA * T0 * (vpar0_s * ps0_t - vpar0_t * ps0_s)        * theta * tstep &
-                            + v * rho * GAMMA * T0 * F0 / BigR * vpar0_p                 * xjac * theta * tstep &
+                            + v * rho * GAMMA * T0_corr * (vpar0_s * ps0_t - vpar0_t * ps0_s)        * theta * tstep &
+                            + v * rho * GAMMA * T0_corr * F0 / BigR * vpar0_p                 * xjac * theta * tstep &
 
-                         + TG_num6 * 0.25d0 * BigR**2 * T0* (rho_x * u0_y - rho_y * u0_x)      &
+              + v * BigR * rho * 2d0 * r0_corr * LradDcont_corr                * xjac * theta * tstep &
+              + (gamma-1.d0)*v * BigR * rho * r0_corr * Srec_T * T0            * xjac * theta * tstep & !
+              
+                         + TG_num6 * 0.25d0 * BigR**2 * T0_corr* (rho_x * u0_y - rho_y * u0_x)      &
                                    * ( v_x * u0_y - v_y * u0_x) * xjac * theta*tstep*tstep     &
                          + TG_num6 * 0.25d0 * BigR**2 * rho * (T0_x * u0_y - T0_y * u0_x)      &
                                    * ( v_x * u0_y - v_y * u0_x) * xjac* theta*tstep*tstep      &
                          + TG_num6 * 0.25d0 / BigR * vpar0**2                                  &
-                                   * T0 * (rho_x * ps0_y - rho_y * ps0_x )                     &
+                                   * T0_corr * (rho_x * ps0_y - rho_y * ps0_x )                     &
                                    * ( v_x * ps0_y -  v_y * ps0_x ) * xjac * theta * tstep * tstep&
                          + TG_num6 * 0.25d0 / BigR * vpar0**2 &
                                    * rho * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                    &
                                    * ( v_x * ps0_y -  v_y * ps0_x ) * xjac * theta * tstep * tstep
 
-                  amat_n(6,5) = + v * T0  * F0 / BigR * Vpar0 * rho_p                * xjac * theta * tstep    &
+                  amat_n(6,5) = + v * T0_corr  * F0 / BigR * Vpar0 * rho_p                * xjac * theta * tstep    &
 
                          + TG_num6 * 0.25d0 / BigR * vpar0**2 &
-                                   * T0 * (                              + F0 / BigR * rho_p)                  &
+                                   * T0_corr * (                              + F0 / BigR * rho_p)                  &
                                    * ( v_x * ps0_y -  v_y * ps0_x                  ) * xjac * theta * tstep * tstep
 
                   amat_k(6,5) = + TG_num6 * 0.25d0 / BigR * vpar0**2 &
-                                   * T0 * (rho_x * ps0_y - rho_y * ps0_x                    )                  &
+                                   * T0_corr * (rho_x * ps0_y - rho_y * ps0_x                    )                  &
                                    * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep&
                               + TG_num6 * 0.25d0 / BigR * vpar0**2 &
                                    * rho * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                    &
                                    * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep
 
                   amat_kn(6,5) = + TG_num6 * 0.25d0 / BigR * vpar0**2                &
-                                   * T0 * (+ F0 / BigR * rho_p)                      &
+                                   * T0_corr * (+ F0 / BigR * rho_p)                      &
                                    * (     + F0 / BigR * v_p) * xjac * theta * tstep * tstep
 
 
                   amat(6,6) = v * r0_corr * T   * BigR * xjac * (1.d0 + zeta)     &
                             - v * r0 * BigR**2 * ( T_s  * u0_t - T_t  * u0_s)               * theta * tstep &
                             - v * T  * BigR**2 * ( r0_s * u0_t - r0_t * u0_s)               * theta * tstep &
-							
-							-implicit_heat_source*(gamma-1.d0)*v*(exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) ) -1.d0)*T* xjac*theta*tstep*BigR &
-
+              
+              -implicit_heat_source*(gamma-1.d0)*v*(exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) ) -1.d0)*T* xjac*theta*tstep*BigR &
 
                             - v * r0 * 2.d0* GAMMA * BigR * T * u0_y                 * xjac * theta * tstep &
 
@@ -1560,6 +1618,9 @@ do i=1,n_vertex_max
 
                             -v * T * (gamma-1.d0) * deta_dT_ohm * (zj0 / BigR)**2.d0 * BigR * xjac * theta * tstep &
 
+                            + v * BigR * T * r0_corr * r0_corr  * dLradDcont_dT_corr                       * xjac * theta * tstep &
+							              + (gamma-1.d0)*v * BigR *0.5d0 * T * r0_corr * r0_corr * (Srec_T +T0*dSrec_dT) * xjac * theta * tstep & 
+							
                             + TG_num6 * 0.25d0 * BigR**2 * T* (r0_x * u0_y - r0_y * u0_x)         &
                                       * ( v_x * u0_y - v_y * u0_x) * xjac * theta * tstep * tstep &
                             + TG_num6 * 0.25d0 * BigR**2 * r0* (T_x * u0_y - T_y * u0_x)          &
@@ -1602,8 +1663,8 @@ do i=1,n_vertex_max
 
                             + v * r0 * GAMMA * T0 * (vpar_s * ps0_t - vpar_t * ps0_s)       * theta * tstep        &
 
-                            - v * (particle_source(ms,mt) + source_pellet + aux_rho0) * vpar0 * vpar * BB2 * BigR * xjac * theta * tstep &
-                            + v * aux_Vpar0 * vpar * BigR * xjac * theta * tstep &
+                            - (gamma-1.d0)*v * (particle_source(ms,mt) + source_pellet + aux_rho0) * vpar0 * vpar * BB2 * BigR * xjac * theta * tstep &
+                            + (gamma-1.d0)*v * aux_mom_par0 * vpar * BigR * xjac * theta * tstep &
 
   
                             + TG_num6 * 0.25d0 / BigR * 2.d0 * vpar0*vpar &

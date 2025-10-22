@@ -47,6 +47,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 Ti_0, Ti_1, Ti_coef,                                &
                 Te_0, Te_1, Te_coef, TiTe_ratio,                    &
                 FF_0,  FF_1,  FF_coef,                              &
+                Phi_0,  Phi_1,  Phi_coef,                           &
                 ZK_par, ZK_par_max, ZK_perp, D_par, D_perp,         &
                 particlesource, tauIC,                              &
                 heatsource, heatsource_i, heatsource_e,             &
@@ -62,13 +63,15 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 ellip,tria_u,tria_l,quad_u,quad_l,                  &
                 xampl,xwidth,xsig,xtheta,xshift,xleft, xpoint,      &
                 xcase, D_perp_file, ZK_perp_file,                   &
-                rho_file, T_file, ffprime_file, rot_file, domm_file,&
+                rho_file, T_file, ffprime_file,                     &
+                rot_file, domm_file, phi_file,                      &
                 normalized_velocity_profile,                        &
                 freeboundary_equil, freeboundary,  freeb_change_indices, &
                 resistive_wall,                                     &
                 wall_resistivity, wall_resistivity_fact,            &
                 bc_natural_open,                                    &
                 use_mumps_eq, use_pastix_eq, use_strumpack_eq,      &
+                use_mumps_prj, use_pastix_prj, use_strumpack_prj,   &
                 use_mumps, mumps_ordering,                          &
                 use_BLR_compression, epsilon_BLR, just_in_time_BLR, &
                 use_pastix, use_murge, use_murge_element, use_wsmp, &
@@ -100,7 +103,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 V_0,V_1,V_coef, output_bnd_elements,                &
                 wall_file,                                          &
                 n_limiter, R_limiter, Z_limiter,                    &
-                first_target_point, last_target_point,		    &
+                first_target_point, last_target_point,              &
                 NEO, neo_file, aki_neo_const, amu_neo_const,        &
                 time_evol_scheme, corr_neg_temp_coef,               &
                 corr_neg_dens_coef, D_prof_neg, ZK_prof_neg,        &
@@ -121,7 +124,10 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 autodistribute_modes, modes_per_family,             &
                 mode_families_modes, n_mode_families,               &
                 weights_per_family, autodistribute_ranks,           &
-                ranks_per_family
+                ranks_per_family,                                   &
+                use_manual_random_seed, manual_seed,                &
+                use_fixed_rng_value, fixed_rng_value                                
+
                 
 namelist /dommcoef/  R_domm, dcoef
 
@@ -150,6 +156,13 @@ if (my_id .eq. 0) then
     read(5,in1)
   endif
 
+
+  if ( ( n_tor .eq. 1 ) .and. freeboundary .and. (.not. freeboundary_equil) ) then
+    write(*,*) 'WARNING: The parameter freeboundary is automatically changed to .false. since n_tor==1 and freeboundary_equil is .false.'
+    freeboundary= .false.
+  end if
+
+  
  !==============================R_Z_psi_bnd==========================
    if ( (n_boundary.ne.0) .and. (R_Z_psi_bnd_file /= 'none') ) then
  ! --- Open the file.
@@ -188,6 +201,7 @@ if (my_id .eq. 0) then
   
   if (sum(nstep_n) .gt. 0) then
     nstep = sum(nstep_n)
+    tstep = tstep_n(1)
   else
     tstep_n    = 0.d0
     tstep_n(1) = tstep

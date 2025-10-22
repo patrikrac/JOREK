@@ -7,31 +7,49 @@ module data_structure
   use gauss
   use ISO_C_BINDING, ONLY : C_INT, C_DOUBLE
   use mod_sparse_matrix, only: type_SP_MATRIX
-
-  
   implicit none
 
   type type_node                                  !< type definition of a node (i.e. a vertex)
-    real*8     :: x(n_coord_tor,n_degrees,n_dim)        !< x,y,z coordinates of points and additional nodal geometry
-    real*8     :: values(n_tor,n_degrees,n_var)   !< Variable values and derivatives
-    real*8     :: deltas(n_tor,n_degrees,n_var)   !< Change of variable values and derivatives in last timestep
+  
+  real*8     :: x(n_coord_tor,n_degrees,n_dim)        !< x,y,z coordinates of points and additional nodal geometry
+  real*8     :: values(n_tor, n_degrees, n_var_max) !< Variable values and derivatives (contiguous)
+  real*8     :: deltas(n_tor, n_degrees, n_var_max) !< Change of variable values and derivatives in last timestep (contiguous)
 #if STELLARATOR_MODEL
-    real*8     :: r_tor_eq(n_degrees)                     !< radial coordinate from GVEC (square root of normalised toroidal flux)
+  real*8     :: r_tor_eq(n_degrees)                     !< radial coordinate from GVEC (square root of normalised toroidal flux)
 #if JOREK_MODEL == 180
-    real*8     :: pressure(n_degrees)                     !< scalar pressure from GVEC
-    real*8     :: j_field(n_coord_tor,n_degrees,n_dim+1)  !< current density R, Z, phi components from GVEC
-    real*8     :: b_field(n_coord_tor,n_degrees,n_dim+1)  !< magnetic field  R, Z, phi components from GVEC
+  real*8     :: pressure(n_degrees)                     !< scalar pressure from GVEC
+  real*8     :: j_field(n_coord_tor,n_degrees,n_dim+1)  !< current density R, Z, phi components from GVEC
+  real*8     :: b_field(n_coord_tor,n_degrees,n_dim+1)  !< magnetic field  R, Z, phi components from GVEC
 #endif
 #ifndef USE_DOMM
-    real*8     :: chi_correction(n_coord_tor,n_degrees)   !< correction to the vacuum magnetic field
+  real*8     :: chi_correction(n_coord_tor,n_degrees)   !< correction to the vacuum magnetic field
 #endif 
-    real*8     :: j_source(n_tor,n_degrees)               !< Current source in a stellarator
+  real*8     :: j_source(n_tor,n_degrees)               !< Current source in a stellarator
 #elif fullmhd
-    real*8     :: psi_eq(n_degrees)               !< equilibrium flux at the nodes
-    real*8     :: Fprof_eq(n_degrees)             !< equilibrium profile R*B_phi at the nodes
+  real*8     :: psi_eq(n_degrees)               !< equilibrium flux at the nodes
+  real*8     :: Fprof_eq(n_degrees)             !< equilibrium profile R*B_phi at the nodes
 #elif altcs
-    real*8     :: psi_eq(n_degrees)               !< equilibrium flux at the nodes
+  real*8     :: psi_eq(n_degrees)               !< equilibrium flux at the nodes
 #endif
+  integer    :: index(n_degrees)                !< index in the main matrix
+  integer    :: boundary                        !< = 1, 2 or 3 for boundary nodes.
+                                                !< For wall-aligned grids, check routine update_boundary_types_final
+                                                !< in grids/grid_utils/update_boundary_types.f90
+  integer    :: boundary_index                  !< index of the boundary node 
+  logical    :: axis_node                       !< Flag nodes that are on the axis (and can/need-to-be be stabilised)
+  integer    :: axis_dof                        !< which dof to enforce to zero
+  integer    :: parents(2)                      !< Parent nodes (used if node is constrained)"refinement"
+  integer    :: parent_elem                     !< which element do parent nodes belong to ? "refinement"
+  real*8     :: ref_lambda, ref_mu              !< Local coordinates of node inside the parent element. "refinement"
+  logical    :: constrained                     !< Constrained node or not..."refinement"
+  
+end type type_node
+
+  type type_node_gpu                             !< type definition of a node without allocatable arrays (for GPU)
+    real*8     :: x(n_coord_tor,n_degrees,n_dim)        !< x,y,z coordinates of points and additional nodal geometry
+    !> TODO: are we sure about n_var?
+    real*8     :: values(n_tor, n_degrees, n_var) !< Variable values and derivatives (contiguous)
+    real*8     :: deltas(n_tor, n_degrees, n_var) !< Change of variable values and derivatives in last timestep (contiguous)
     integer    :: index(n_degrees)                !< index in the main matrix
     integer    :: boundary                        !< = 1, 2 or 3 for boundary nodes.
                                                   !< For wall-aligned grids, check routine update_boundary_types_final
@@ -43,13 +61,12 @@ module data_structure
     integer    :: parent_elem                     !< which element do parent nodes belong to ? "refinement"
     real*8     :: ref_lambda, ref_mu              !< Local coordinates of node inside the parent element. "refinement"
     logical    :: constrained                     !< Constrained node or not..."refinement"
-    
-  end type type_node
+  end type type_node_gpu  
 
-  type type_node_list                             !< type definition of a list of nodes
-    integer            :: n_nodes                 !< the number of nodes in the list
-    integer            :: n_dof                   !< the total number of degrees of freedom
-    type (type_node)   :: node(n_nodes_max)       !< an allocatable list of nodes
+  type type_node_list                                                        !< type definition of a list of nodes
+    integer                                       :: n_nodes                 !< the number of nodes in the list
+    integer                                       :: n_dof                   !< the total number of degrees of freedom
+    type (type_node), dimension(:), allocatable   :: node                    !< an allocatable list of nodes
     
   end type type_node_list
 
@@ -198,6 +215,7 @@ module data_structure
   type type_RHS
     real(kind=8), dimension(:), pointer :: val => Null()
     integer(kind=int_all)               :: n                    !< vector length
+    integer                             :: nrhs = 1             !< number of right hand sides, used only when %.projection. is set to .true. in the associated SP_SOLVER object
   end type type_RHS  
   
   !> Preconditioner type  
@@ -220,8 +238,8 @@ module data_structure
     integer, dimension(:,:), pointer             :: mode_families_modes => Null() !< Toroidal modes which belong to each mode family
     
     integer, dimension(:), pointer               :: rank_range => Null()          !< range of MPI ranks which belong to mode families
-    integer                                      :: my_id, n_cpu, comm    
-    integer                                      :: my_id_n, n_cpu_n, MPI_COMM_N
+    integer                                      :: my_id, n_mpi, comm    
+    integer                                      :: my_id_n, n_mpi_n, MPI_COMM_N
     integer                                      :: my_id_master, n_masters, MPI_COMM_MASTER, MPI_COMM_TRANS, MPI_GROUP_WORLD, MPI_GROUP_MASTER
 ! the following variables are used in PC distribution (they are set only once to save computation time)
     integer, dimension(:,:), pointer             :: send_counts => Null()         !< number of entries sent to each other MPI ranks (PC distribution)
@@ -249,6 +267,89 @@ module data_structure
   TYPE(type_gpu_buffer)                            ,public :: gpu_struct
   
 contains
+
+  !> wrapper function for correctly initializing a node object
+  subroutine init_node(node, n_values)
+    implicit none
+    type(type_node), intent(inout)    :: node       !< the node to be initialized
+    integer, intent(in)               :: n_values   !< number of values to be stored in node
+    
+    !if (allocated(node%values)) deallocate(node%values)
+    !if (allocated(node%deltas)) deallocate(node%deltas)
+
+    !allocate(node%values(n_tor, n_degrees, n_values))
+    !allocate(node%deltas(n_tor, n_degrees, n_values))
+
+  end subroutine init_node
+
+  !> wrapper function for correct initializing a node_list object
+  subroutine init_node_list(node_list, n_nodes, n_dof, n_values)
+    implicit none
+    type(type_node_list), intent(inout)  :: node_list
+    integer, intent(in)                  :: n_nodes
+    integer, intent(in)                  :: n_dof
+    integer, intent(in)                  :: n_values
+    integer                              :: i
+
+    node_list%n_nodes = n_nodes
+    node_list%n_dof = n_dof
+    
+    if (allocated(node_list%node)) call dealloc_node_list(node_list)
+    allocate(node_list%node(n_nodes))
+
+    !do i=1, n_nodes
+    !  call init_node(node_list%node(i), n_values)
+    !enddo
+
+  end subroutine init_node_list
+
+
+  !> wrapper function for correctly deallocating a node object
+  subroutine dealloc_node(node)
+    implicit none
+    type(type_node), intent(inout)    :: node       !< the node to have its values array deallocated
+
+    !if (allocated(node%values)) then
+    !  deallocate(node%values)
+    !  deallocate(node%deltas)
+    !endif
+
+  end subroutine dealloc_node
+
+  !> wrapper function for correct deallocating a node_list object
+  subroutine dealloc_node_list(node_list)
+    implicit none
+    type(type_node_list), intent(inout)  :: node_list
+
+    deallocate(node_list%node)
+
+  end subroutine dealloc_node_list
+
+  !> creates a deep copy of a node
+  subroutine make_deep_copy_node(node_to_copy, node_copied_to)
+    implicit none
+    type(type_node), intent(in)      :: node_to_copy
+    type(type_node), intent(inout)   :: node_copied_to
+
+    !call init_node(node_copied_to, size(node_to_copy%values, 3))
+
+    node_copied_to = node_to_copy
+    !node_copied_to%values = node_to_copy%values
+    !node_copied_to%deltas = node_to_copy%deltas
+
+  end subroutine make_deep_copy_node
+
+  subroutine make_deep_copy_node_list(node_list_to_copy, node_list_copied_to)
+    implicit none
+    type(type_node_list), intent(in)      :: node_list_to_copy
+    type(type_node_list), intent(inout)   :: node_list_copied_to
+    integer                               :: i
+
+    do i=1, node_list_to_copy%n_nodes
+      call make_deep_copy_node(node_list_to_copy%node(i), node_list_copied_to%node(i))
+    enddo
+
+  end subroutine make_deep_copy_node_list
 
   subroutine init_threads()
 #ifdef _OPENMP

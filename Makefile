@@ -66,6 +66,7 @@ DIRS := diagnostics				\
 	particles/examples			\
 	particles/diagnostics			\
 	particles/tests				\
+	particles/initialisers      \
 	particles/postprocessors		\
 	particles/postprocessors/spectra	\
 	particles/postprocessors/lights		\
@@ -86,7 +87,6 @@ DIRS := diagnostics				\
 	diagnostics/new_diag			\
 	diagnostics/postproc			\
 	tools					\
-	tools/rng				\
 	tools/fruit				\
 	tools/tests				\
 	non_regression_tests/unit_tests		\

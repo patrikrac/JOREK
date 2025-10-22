@@ -33,4 +33,15 @@ module constants
   integer, parameter :: DOUBLE_NULL           = 3
   integer, parameter :: SYMMETRIC_XPOINT      = 100  ! Used for grid construction purposes; do not use as value for xcase in the input file!
 
+#ifdef USE_GPU
+  ! declare constants for do_interp_PRZ_1 
+  !$omp declare target (MASS_PROTON, MU_ZERO)
+
+  ! declare constants for evolve_REs
+  !$omp declare target (EL_CHG)
+
+  ! declare constants for volume_preserving_first_half_step_jorek
+  !$omp declare target (ATOMIC_MASS_UNIT,SPEED_OF_LIGHT)
+#endif
+
 end module constants

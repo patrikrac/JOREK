@@ -27,10 +27,10 @@ implicit none
 real*8, intent(out) :: density_tot, density_in, density_out,  pressure, pressure_in, pressure_out
 real*8, intent(out) :: kin_par_tot, kin_par_in, kin_par_out, mom_par_tot, mom_par_in, mom_par_out
 
-type (type_node_list)    :: node_list
-type (type_element_list) :: element_list
-type (type_element)      :: element
-type (type_node)         :: nodes(n_vertex_max)
+type (type_node_list)         :: node_list
+type (type_element_list)      :: element_list
+type (type_element)           :: element
+type (type_node), allocatable :: nodes(:) ! Make it allocatable to fix nvfortran bug when entering in the parallel region
 
 real*8  :: x_g(n_gauss,n_gauss),        x_s(n_gauss,n_gauss),        x_t(n_gauss,n_gauss)
 real*8  :: y_g(n_gauss,n_gauss),        y_s(n_gauss,n_gauss),        y_t(n_gauss,n_gauss)
@@ -44,7 +44,7 @@ real*8  :: dn_dpsi,dn_dz,dn_dpsi2,dn_dz2,dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dps
 real*8  :: dT_dpsi,dT_dz,dT_dpsi2,dT_dz2,dT_dpsi_dz,dT_dpsi3,dT_dpsi_dz2, dT_dpsi2_dz
 
 integer :: i, j, k, in, ms, mt, mp, iv, inode, ife, n_elements, ifail
-integer :: ierr, n_cpu, my_id, ife_delta, ife_min, ife_max, omp_nthreads, omp_tid
+integer :: ierr, n_mpi, my_id, ife_delta, ife_min, ife_max, omp_nthreads, omp_tid
 real*8  :: beta_p, beta_n, beta_t, aminor
 real*8  :: xjac, BigR, wst, P_int, C_intern, zj0, ps0, r0, T0, Te0, Vol, Volume, Area, Bgeo, psi_limit
 real*8  :: r0_corr, T0_corr
@@ -67,16 +67,16 @@ integer    :: spi_i, i_inj
 real*8,dimension(n_var),intent(out) :: varminout,varmaxout
 real*8,dimension(n_var) :: varmin,varmax
 
-call MPI_COMM_SIZE(MPI_COMM_WORLD, n_cpu, ierr) ! number of MPI procs
+call MPI_COMM_SIZE(MPI_COMM_WORLD, n_mpi, ierr) ! number of MPI procs
 
-n_cpu = max(n_cpu,1)
+n_mpi = max(n_mpi,1)
 
 if (my_id .eq. 0) then
   write(*,*) '***************************************'
   write(*,*) '* Integrals  (3D)                     *'
   write(*,*) '***************************************'
   write(*,*) ' n_plane : ',n_plane
-  write(*,*) ' n_cpu   : ',n_cpu
+  write(*,*) ' n_mpi   : ',n_mpi
 endif
 
 wgauss_copy = wgauss
@@ -110,6 +110,8 @@ VP_tot   = 0.d0
 VK_tot   = 0.d0
 VM_tot   = 0.d0
 J2_tot   = 0.d0
+TVP_int  = 0.d0
+TVP_ext  = 0.d0
 TVP_tot  = 0.d0
 
 local_pellet_particles = 0.d0
@@ -131,14 +133,17 @@ gradP_psi_max = 0.d0
 
 psi_limit = ES%psi_bnd
 
-ife_delta = ceiling(float(element_list%n_elements) / n_cpu)
+ife_delta = ceiling(float(element_list%n_elements) / n_mpi)
 ife_min   =      my_id     * ife_delta + 1
 ife_max   = min((my_id +1) * ife_delta, element_list%n_elements)
 
 !> Initialise the minimum of all variables
-varmin = 1.e50; varmax = -1.e50; varminout = 1.e50; varmaxout = -1.e50;
+varmin(:) = 1.d50; varmax(:) = -1.d50; varminout(:) = 1.d50; varmaxout(:) = -1.d50;
 
-!$omp parallel default(none)                                                                   &
+!> Allocate the nodes array before the parallel region
+allocate(nodes(n_vertex_max))
+
+!$omp parallel default(none)                                                                   &                                                                  
 !$omp   shared(element_list,node_list, H, H_s, H_t, HZ, HZ_p, ife_min, ife_max, xpoint, xcase, &
 !$omp          ES, my_id, use_pellet, psi_limit, delta_phi,                                    &
 !$omp          D_tot, D_int, D_Ext, P_tot, P_int, P_ext, Vol, C_intern, C_ext, VP_ext, VP_int, &
@@ -158,7 +163,7 @@ varmin = 1.e50; varmax = -1.e50; varminout = 1.e50; varmaxout = -1.e50;
 !$omp          ns_radius_ratio, ns_radius_min, spi_shard_file,                                 &
 #endif
 !$omp          wgauss_copy,varmin,varmax)                                                      &
-!$omp   private(ife,iv,inode,element,nodes,i,j, k,in, mp, ms, mt, spi_i,i_inj,                 &
+!$omp   private(ife,iv,inode,element,i,j, k,in, mp, ms, mt, spi_i,i_inj,                 &
 !$omp           x_g, y_g, x_s, y_s, x_t, y_t, xjac, eq_g, eq_s, eq_t, eq_p,                    &
 !$omp           wst, BigR, r0, T0, Te0, zj0, ps0, dTdx, dTdy, drhodx, drhody, dpsidx, dpsidy, dudx, dudy,  &
 !$omp           dpdx, dpdy, grad_P, grad_psi, grad_P_psi,gradP_max, gradP_psi_max, phi,        &
@@ -170,10 +175,11 @@ varmin = 1.e50; varmax = -1.e50; varminout = 1.e50; varmaxout = -1.e50;
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
 !$omp           rn0, source_neutral, source_neutral_drift, source_neutral_arr, source_neutral_drift_arr, &
 #endif
-!$omp           omp_nthreads,omp_tid)
+!$omp           omp_nthreads,omp_tid)                                                          &
+!$omp   private(nodes)
 
 
-#ifdef OPENMP
+#ifdef _OPENMP
 omp_nthreads = omp_get_num_threads()
 omp_tid      = omp_get_thread_num()
 #else
@@ -196,7 +202,8 @@ do ife = ife_min, ife_max
 
   do iv = 1, n_vertex_max
     inode     = element%vertex(iv)
-    nodes(iv) = node_list%node(inode)
+    call make_deep_copy_node(node_list%node(inode), nodes(iv))
+    ! nodes(iv) = node_list%node(inode)
   enddo
 
   x_g(:,:)    = 0.d0; x_s(:,:)    = 0.d0; x_t(:,:)    = 0.d0;
@@ -438,10 +445,14 @@ do ife = ife_min, ife_max
       enddo
     enddo
   enddo
-
+  do i = 1, n_vertex_max
+    call dealloc_node(nodes(i))
+  enddo
 enddo
 !$omp end do
 !$omp end parallel
+
+deallocate(nodes)
 
 call MPI_AllReduce(D_int,density_in,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(D_ext,density_out,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
@@ -528,7 +539,9 @@ if (my_id .eq. 0) then
   endif
 
   write(*,'(A,3e14.6,A)') ' Time : ',xt,xt*t_norm,t_norm, ' [s]'
-  write(*,'(A,4e14.6)')   ' Integrals_3D, PELLET : ',pellet_volume, total_pellet_volume, total_pellet_particles, total_plasma_particles
+  if(use_pellet) then
+    write(*,'(A,4e14.6)')   ' Integrals_3D, PELLET : ',pellet_volume, total_pellet_volume, total_pellet_particles, total_plasma_particles
+  end if
   write(*,'(A,2e14.6,A)') ' Volume   : ',xt,volume,' [m^3]'
   write(*,'(A,4e14.6,A)') ' density  (total/in/out) : ',xt,density_tot,  density_in,  density_out,' [10^20/m^3]'
   write(*,'(A,4e14.6,A)') ' pressure (total/in/out) : ',xt,pressure/1.d6, pressure_in/1.d6, pressure_out/1.d6,' [MJ]'

@@ -1,0 +1,106 @@
+# --- Select physics model
+MODEL             = model600
+
+# --- Compiler and options
+
+# Intel Compilers
+# FC  = mpiifx
+# CC = mpiicx #mpiicx
+# CXX = mpiicpx #mpiicpx
+
+# NVHPC Compilers
+FC = mpifort
+CC = mpicc
+CXX = mpic++
+
+# Intel Flags
+# FLAGS += -O2 -mcmodel=medium
+# EXTRA_FLAGS += -lstdc++
+# FLAGS += -diag-disable 8889 -traceback -diag-disable remark
+
+
+# NVHPC Flags
+FLAGS += -noswitcherror
+FLAGS += -O2 -mcmodel=medium
+FLAGS += -traceback 
+
+DEFINES += -DUSE_R3_INFO
+
+# --- Various switches
+USE_PASTIX             ?= 0
+USE_PASTIX6            ?= 0
+USE_PASTIX_MURGE        = 0
+USE_COMPLEX_PRECOND     = 0
+USE_STRUMPACK           = 1
+USE_HDF5                = 1
+USE_FFTW                = 1
+USE_MUMPS              ?= 0
+USE_DIRECT_CONSTRUCTION = 0
+USE_BLOCK               = 1
+USE_BICGSTAB            = 0
+USE_NEWTON              = 0
+
+# --- Offloading related switches (need to be selected according to the specific architecture)
+USE_GPU 				        = 1
+USE_CUFFT               = 1
+USE_ROCFFT				      = 0
+
+
+#DEFINES += -DTEST_CORE
+#DEFINES += -DINTSIZE64
+#DEFINES += -DUSEMKL
+#DEFINES += -DSINGLEPC
+#DEFINES += -DSAVEMATRIX
+#DEFINES += -DTESTMATRIX
+DEFINES += -DUSE_ADVANCED_TIMING
+
+#LIBS += -liomp5
+LIBS += -lpthread -lm -ldl
+
+
+LIBDIR = /pitagora/home/userexternal/prac0000/libs/nvhpc
+
+LIBLAPACK   = -L$(NETLIB_SCALAPACK_LIB) -lscalapack $(OPENBLAS_LIB)/libopenblas.a
+
+ifeq (1, $(USE_MUMPS))
+  # --- MUMPS
+endif
+
+ifeq (1, $(USE_PASTIX))
+endif
+
+ifeq (1, $(USE_STRUMPACK))
+  # METIS	  
+  LIB_METIS = -L$(METIS_LIB) -lmetis
+  INC_METIS = -I$(METIS_INCLUDE)
+
+  # PARMETIS
+  LIB_PARMETIS = -L$(PARMETIS_LIB) -lparmetis
+  INC_PARMETIS = -I$(PARMETIS_INCLUDE)
+  
+  STRUMPACKLIB = -L$(LIBDIR)/STRUMPACK/install/lib64 -lstrumpack $(LIB_PARMETIS) $(LIB_METIS) $(LIBLAPACK)
+  STRUMPACKINC = -I$(LIBDIR)/STRUMPACK/install/include $(INC_PARMETIS) $(INC_METIS)
+ 
+  DEFINES += -DNEWSPK
+endif
+
+# --- FFTW Library
+#FFTW_HOME = $(FFTW_ROOT)
+LIBFFTW   = -L$(FFTW_LIB) -lfftw3_mpi -lfftw3
+INC_FFTW  = -I$(FFTW_INC)
+
+# --- CuFFT Library
+ifeq (1, $(USE_CUFFT))
+  LIBCUFFT		= -L${NVHPC_HOME}/math_libs/lib64/ -lcufft -cuda
+  INC_CUFFT     = -I${NVHPC_HOME}/math_libs/include/
+endif
+
+# --- HDF5 Library
+HDF5INCLUDE = $(HDF5_INC)
+HDF5LIB     = $(HDF5_LIB)/libhdf5_hl_fortran.a \
+              $(HDF5_LIB)/libhdf5_fortran.a \
+              $(HDF5_LIB)/libhdf5_hl_f90cstub.a \
+              $(HDF5_LIB)/libhdf5_f90cstub.a \
+              $(HDF5_LIB)/libhdf5_hl.a \
+              $(HDF5_LIB)/libhdf5_tools.a \
+              $(HDF5_LIB)/libhdf5.a $(ZLIB_NG_LIB)/libz.so -ldl 

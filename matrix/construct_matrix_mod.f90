@@ -18,11 +18,11 @@ contains
     ! --- Modules
     use mod_parameters,           only : n_tor, jorek_model, n_vertex_max, n_degrees, unified_element_matrix
     use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
-    USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
+    USE data_structure,           only : type_element, type_node, type_node_list, thread_struct, make_deep_copy_node, init_node
     use mod_boundary_matrix_open, only : boundary_matrix_open
     use mod_elt_matrix_fft,   only : element_matrix_fft
     use mpi_mod
-
+	
     ! --- Routine parameters
     type (type_element),              intent(inout)  :: element
     type (type_node),                 intent(inout)  :: nodes(n_vertex_max)
@@ -83,82 +83,83 @@ contains
 
     ! --- Apply sheath boundary conditions at the targets
     if (bc_natural_open) then
-    ! --- Loop over the 4 nodes
-    do iv = 1, n_vertex_max
-      
-      iv2  = mod(iv, n_vertex_max) + 1
-      iv3 = mod(iv2, n_vertex_max) + 1
-      iv4 = mod(iv3, n_vertex_max) + 1
-      
-      inode1 = element%vertex(iv)
-      inode2 = element%vertex(iv2)
-      inode3 = element%vertex(iv3)
-      inode4 = element%vertex(iv4)
-      
-      bnd1 = node_list%node(inode1)%boundary
-      bnd2 = node_list%node(inode2)%boundary
-      
-      ! --- carry on only if on boundary
-      if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
-      
-      nodes(1) = node_list%node(inode1)
-      nodes(2) = node_list%node(inode2)
-      nodes(3) = node_list%node(inode3)
-      nodes(4) = node_list%node(inode4)
-      vertex    = (/ iv, iv2 /)
-      
-      if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
-        side1 = 0                  ; side2 = 0
-        if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
-        if (bnd1 .eq.11) side1 = 2 ; if (bnd2 .eq.11) side2 = 2
-        if (bnd1 .eq. 5) side1 = 3 ; if (bnd2 .eq. 5) side2 = 3
-        if (bnd1 .eq.15) side1 = 3 ; if (bnd2 .eq.15) side2 = 3
-        if (bnd1 .eq. 2) side1 = 3 ; if (bnd2 .eq. 2) side2 = 3
-        if (bnd1 .eq.12) side1 = 2 ; if (bnd2 .eq.12) side2 = 2
-        if (bnd1 .eq. 4) side1 = 2 ; if (bnd2 .eq. 4) side2 = 2
-        direction(1) = 1
-        if     ( (side1 .eq. 2) .or. (side2 .eq. 2) ) then
-          direction(2) = 2
-          if (n_order .ge. 5) direction(3) = 5
-        elseif ( (side1 .eq. 3) .or. (side2 .eq. 3) ) then
-          direction(2) = 3
-          if (n_order .ge. 5) direction(3) = 6
-        endif
-        ! --- This should never happen, but just in case...
-        if (     ((side1 .eq. 2) .and. (side2 .eq. 3)) &
-            .or. ((side1 .eq. 3) .and. (side2 .eq. 2)) ) then
-          write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element incoherent ',&
-                              inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
-          cycle
-        endif
-      else
-        ! --- The target has boundary 1 or 3
-        direction(1) = 1
-        if (     (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 3))  ) &
-            .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 9))  ) &
-            .or. (  ((bnd1 .eq. 4) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 9))  ) &
-            .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 4)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 1))  ) ) then
-          
-          direction(2) = 2
-          if (n_order .ge. 5) direction(3) = 5
-          
-        elseif (  ((bnd1 .eq. 5) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 5) .or. (bnd2 .eq. 9)) ) then
-          
-          direction(2) = 3
-          if (n_order .ge. 5) direction(3) = 6
-          
-        elseif (  ((bnd1 .eq. 2) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 2) .or. (bnd2 .eq. 3)) ) then
-          
-          direction(2) = 3
-          if (n_order .ge. 5) direction(3) = 6
-          
-        else
-          write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
-                              inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
-          cycle
-        endif
-      endif
+      ! --- Loop over the 4 nodes
+      do iv = 1, n_vertex_max
         
+        iv2  = mod(iv, n_vertex_max) + 1
+        iv3 = mod(iv2, n_vertex_max) + 1
+        iv4 = mod(iv3, n_vertex_max) + 1
+        
+        inode1 = element%vertex(iv)
+        inode2 = element%vertex(iv2)
+        inode3 = element%vertex(iv3)
+        inode4 = element%vertex(iv4)
+        
+        bnd1 = node_list%node(inode1)%boundary
+        bnd2 = node_list%node(inode2)%boundary
+        
+        ! --- carry on only if on boundary
+        if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
+        
+        call make_deep_copy_node(node_list%node(inode1), nodes(1))
+        call make_deep_copy_node(node_list%node(inode2), nodes(2))
+        call make_deep_copy_node(node_list%node(inode3), nodes(3))
+        call make_deep_copy_node(node_list%node(inode4), nodes(4))
+
+        vertex    = (/ iv, iv2 /)
+        
+        if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
+          side1 = 0                  ; side2 = 0
+          if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
+          if (bnd1 .eq.11) side1 = 2 ; if (bnd2 .eq.11) side2 = 2
+          if (bnd1 .eq. 5) side1 = 3 ; if (bnd2 .eq. 5) side2 = 3
+          if (bnd1 .eq.15) side1 = 3 ; if (bnd2 .eq.15) side2 = 3
+          if (bnd1 .eq. 2) side1 = 3 ; if (bnd2 .eq. 2) side2 = 3
+          if (bnd1 .eq.12) side1 = 2 ; if (bnd2 .eq.12) side2 = 2
+          if (bnd1 .eq. 4) side1 = 2 ; if (bnd2 .eq. 4) side2 = 2
+          direction(1) = 1
+          if     ( (side1 .eq. 2) .or. (side2 .eq. 2) ) then
+            direction(2) = 2
+            if (n_order .ge. 5) direction(3) = 5
+          elseif ( (side1 .eq. 3) .or. (side2 .eq. 3) ) then
+            direction(2) = 3
+            if (n_order .ge. 5) direction(3) = 6
+          endif
+          ! --- This should never happen, but just in case...
+          if (     ((side1 .eq. 2) .and. (side2 .eq. 3)) &
+              .or. ((side1 .eq. 3) .and. (side2 .eq. 2)) ) then
+            write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element incoherent ',&
+                               inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
+            cycle
+          endif
+        else
+          ! --- The target has boundary 1 or 3
+          direction(1) = 1
+          if (     (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 3))  ) &
+              .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 9))  ) &
+              .or. (  ((bnd1 .eq. 4) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 9))  ) &
+              .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 4)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 1))  ) ) then
+            
+            direction(2) = 2
+            if (n_order .ge. 5) direction(3) = 5
+            
+          elseif (  ((bnd1 .eq. 5) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 5) .or. (bnd2 .eq. 9)) ) then
+            
+            direction(2) = 3
+            if (n_order .ge. 5) direction(3) = 6
+            
+          elseif (  ((bnd1 .eq. 2) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 2) .or. (bnd2 .eq. 3)) ) then
+            
+            direction(2) = 3
+            if (n_order .ge. 5) direction(3) = 6
+            
+          else
+            write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
+                               inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
+            cycle
+          endif
+        endif
+          
 
       ! --- Build matrix elements for boundary
       call boundary_matrix_open(vertex, direction, element, nodes, & 
@@ -324,6 +325,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     
   !--- Internal variables
   type (type_element)               :: element
+  ! Make it allocatable to fix nvfortran bug when entering in the parallel region
   type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
   type (type_element)               :: element_father
   type (type_node)                  :: nodes_father(n_vertex_max)
@@ -342,7 +344,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: omp_nthreads, omp_tid, n_tor_local
   integer                           :: node_out(n_vertex_max)
 #ifdef USE_GPU
-  integer                           :: node_out_batch(n_vertex_max, n_batch_elms_max)
+  integer                           :: node_out_batch(n_vertex_max,n_batch_elms_max)
 #endif
   integer                           :: i_father, inode_father, ios
   integer                           :: ilarge_vp, in, ivertex, iorder, ivar, itor, jvertex, jorder, jvar, jtor
@@ -354,20 +356,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: comm, ierr, counts
 
   !--- Added internal variables
-  integer                           :: a_i
-
   double precision                  :: start_time, end_time
-
-  type(c_ptr)                       :: a_irn, a_jcn, a_val, rhs_local_C !-- Temporary solution, memory operations on device should be capsuled
   real*8                            :: r8
-
-  ! Direct pointers to amat
-  integer, dimension(:), pointer :: irn, jcn
-  real*8, dimension(:), pointer :: val, rhs_val
-
-  !Direct pointers to ELM and RHS
-  real*8, dimension(:,:,:), pointer :: ELM
-  real*8, dimension(:,:), pointer :: RHS
 
   !Device number
   integer :: device_num
@@ -458,7 +448,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 !================================================================
 #ifdef USE_GPU
 
-  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+  !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
 
   ! --- Memory allocation on GPU
   if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
@@ -469,10 +459,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
   call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.) 
 
-  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz)) device(device_num)
+  !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
 
   !--- Set the a_mat values to zero
-  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:)) device(device_num)
+  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
   do i = 1, a_mat%nnz
     a_mat%irn(i) = 0
     a_mat%jcn(i) = 0
@@ -480,17 +470,17 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   enddo
   !$omp end target teams distribute parallel do
 
-  a_mat%device_mapped = .true. !TODO: Do somthing usefull with this flag or remove it 
+  a_mat%device_mapped = .true.
 
-  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng)) device(device_num)
+  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng))
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
   call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
-  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng)) device(device_num)
+  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
 
   call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu =.true.)
 
   !--- Set the rhs_vec and rhs_local values to zero
-  !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:)) device(device_num)
+  !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:))
   do i = 1, a_mat%ng
     rhs_vec%val(i) = 0.0d0
     rhs_local(i)   = 0.0d0
@@ -525,7 +515,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 #endif
 
-
 #ifndef USE_GPU
   ! --- Declare shared and private variables for CPU omp threading
   !$omp parallel default(none) &
@@ -534,13 +523,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp          a_mat, rhs_local, rhs_vec,                                                               &
   !$omp          R_xpoint,my_id,bc_natural_open,bc_natural_flux,refinement,thread_struct,n_tor_fft_thresh,     &
   !$omp          difference_found,rhs_problem,elm_problem, treat_axis) &
-  !$omp   private(ife,ielm,iv,inode,element,nodes, aux_nodes, i,inode1,i_order,index_node1, n_tor_local,   &
+  !$omp   private(ife,ielm,iv,inode,element, i,inode1,i_order,index_node1, n_tor_local,   &
   !$omp           index_large_i,j,index_ij,k,knode,k_order,index_node2,index_large_k,ijA_position,         &
   !$omp           l,index_kl,ilarge2,iv2,vertex,direction,inode2,omp_nthreads,omp_tid,                     &
-  !$omp           i_father,element_father, nodes_father, inode_father, node_out, ivertex, iorder,          &
+  !$omp           i_father,element_father, inode_father, node_out, ivertex, iorder,          &
   !$omp           ivar, itor, jvertex, jorder, jvar, jtor, random_element, n_var_reduced, v1, v2, im,      &
   !$omp           index_ij_model400_e, index_kl_model400_e,  tmp_rhs, tmp_elm, tmp_elm_v2_8,    &
-  !$omp           i_v, i_harm                                                                              )
+  !$omp           i_v, i_harm                                                                              ) &
+  !$omp   firstprivate(nodes, aux_nodes, nodes_father)
 
 ! --- omp id (not used in case of GPU acceleration)
 # ifdef _OPENMP
@@ -592,21 +582,21 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
         i_father = element_list%element(ielm)%father
 
-        if (i_father .ne. 0) then
-          element_father = element_list%element(i_father)
-          do iv = 1, n_vertex_max
-            inode_father=element_father%vertex(iv)
-            nodes_father(iv) = node_list%node(inode_father)
-          enddo
-        endif
+      if (i_father .ne. 0) then
+      element_father = element_list%element(i_father)
+      do iv = 1, n_vertex_max
+        inode_father = element_father%vertex(iv)
+        call make_deep_copy_node(node_list%node(inode_father), nodes_father(iv))
+      enddo
+     endif
 
-      else
-        
-        do iv = 1, n_vertex_max
-          inode   = element%vertex(iv)
-          nodes(iv) = node_list%node(inode)
-          aux_nodes(iv) = aux_node_list%node(inode)
-        enddo
+    else
+       
+      do iv = 1, n_vertex_max
+        inode   = element%vertex(iv)
+        call make_deep_copy_node(node_list%node(inode), nodes(iv))
+        call make_deep_copy_node(aux_node_list%node(inode), aux_nodes(iv))
+      enddo
 
       endif
 #endif
@@ -652,14 +642,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
 
-
   ! Second stage ===============================================
   ! Assembly into the global matrix
 #ifdef USE_GPU
-    !$omp target teams distribute map(to: element_list%element, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
+    !$omp target teams distribute map(to: element_list%element, node_list%node, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
     !$omp private(ife, ielm, element, i_father, element_father, inode_father, nodes_father, inode, nodes, aux_nodes, &
     !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
-    !$omp         i, j, k, l, a_i)
+    !$omp         i, i_order, j, k, k_order, l)
     do ife = 1, group_size(ib)
 
       ielm = local_elms_grouped(group_start_idx(ib)+ife)
@@ -696,8 +685,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
               index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
 #ifdef USE_GPU
+              !if (gpu_struct%RHS(index_ij,ife) /= gpu_struct%RHS(index_ij,ife)) then
+              !  write(*,*) "NaN detected in RHS on GPU at element ", ielm, " index_ij ", index_ij
+              !end if
               !$omp atomic update
-              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij, ife) 
+              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij,ife) 
 #else
               !$omp atomic 
               rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
@@ -744,9 +736,12 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       a_mat%irn(ilarge2) = index_large_i	+ j
                       a_mat%jcn(ilarge2) = index_large_k	+ l
                       
-#ifdef USE_GPU
+#ifdef USE_GPU 
+                      ! if (gpu_struct%ELM(index_ij,index_kl,ife) /= gpu_struct%ELM(index_ij,index_kl,ife)) then
+                      !   write(*,*) "NaN detected in ELM on GPU at element ", ielm, " index_ij ", index_ij, " index_kl ", index_kl
+                      ! end if
                       !$omp atomic update
-                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
+                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl,ife)
 #else
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
                         thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
@@ -772,20 +767,19 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
         
       end if
 
-    end do ! Element Loop for the entire assembly process (CPU) or for the addition to the globale matrix (GPU)
+    end do ! Element Loop for the entire assembly process (CPU) or for the addition to the global matrix (GPU)
 #ifdef USE_GPU
     !$omp end target teams distribute
 #else
     !$omp end do
 #endif
-
   enddo !< n_batch
 
 #ifndef USE_GPU
   !$omp end parallel
 #endif
 
-!TODO: Reintroduce memory tracking
+ 
   ! --- Memory tracking
 #ifdef USE_GPU
   !call tr_vnorms_device("cm_A_bef_bc", a_mat%val, a_mat%nnz)
@@ -794,7 +788,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
   ! --- Apply boundary conditions.
-  call boundary_conditions(my_id, node_list, element_list,  bnd_node_list, local_elms_grouped, n_local_elms, group_start_idx, group_size, n_batch, &
+  call boundary_conditions(my_id, node_list, element_list, bnd_node_list, local_elms_grouped, n_local_elms, group_start_idx, group_size, n_batch, &
                            my_ind_min, my_ind_max, rhs_local, xpoint2, xcase2, R_axis, Z_axis,        & 
                            psi_axis, psi_bnd, R_xpoint, Z_xpoint, psi_xpoint, a_mat)
 

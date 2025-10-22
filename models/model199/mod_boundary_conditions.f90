@@ -87,7 +87,7 @@ contains
 
 #ifdef USE_GPU
     !$omp target update to(group_start_idx(ib))
-    !$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+    !$omp target teams distribute parallel do map(to: node_list%node, a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
     !$omp                       private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
 #endif
     do i=1,  group_size(ib)

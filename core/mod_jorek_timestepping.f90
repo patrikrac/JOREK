@@ -14,7 +14,7 @@ use equil_info
 implicit none
 
 private
-public jorek_timestep_action, new_jorek_timestep_action
+public jorek_timestep_action, new_jorek_timestep_action, get_tstep_n
 
 #ifdef USE_FFTW
   include 'fftw3.f03'
@@ -24,7 +24,7 @@ type, extends(action) :: jorek_timestep_action
   integer                                       :: istep !< index in timestep size array from namelist (not jorek timestep number!)
     !< MPI settings
   integer                                       :: my_id = 0
-  integer                                       :: n_cpu = 1  
+  integer                                       :: n_mpi = 1  
 
   logical                                       :: setup_done = .false. !< have we set up the solvers etc?
 #ifdef USE_FFTW
@@ -74,7 +74,7 @@ contains
 function new_jorek_timestep_action(auxiliary_node_list) result(new)
   type(jorek_timestep_action) :: new
   type(type_node_list), intent(in), target,  optional :: auxiliary_node_list
-!  if (present(auxiliary_node_list)) new%auxiliary_node_list => auxiliary_node_list
+  if (present(auxiliary_node_list)) new%auxiliary_node_list => auxiliary_node_list
   new%istep = 1
   new%name = "JOREK timestep"
   new%log = .true.
@@ -112,7 +112,7 @@ subroutine setup_solvers(this, sim)
   integer :: inode, ierr, i, block_size, n_masters
 
   write(*,*) 'setting up the solvers'
-  call tr_meminit(sim%my_id, sim%n_cpu)
+  call tr_meminit(sim%my_id, sim%n_mpi)
   call tr_resetfile()
 
   ! Initialize clock
@@ -144,7 +144,7 @@ subroutine setup_solvers(this, sim)
   call log_parameters(sim%my_id)
 
   ! Warn on doing stupid stuff
-  call sanity_checks(sim%my_id, sim%n_cpu, 7, 7) ! #### the 7, 7 is just a dummy that needs to be removed later on; the sanity_checks should anyway not be part of setup_solvers in the end (to be addressed in a separate pull request) @TODO
+  call sanity_checks(sim%my_id, sim%n_mpi, 7, 7) ! #### the 7, 7 is just a dummy that needs to be removed later on; the sanity_checks should anyway not be part of setup_solvers in the end (to be addressed in a separate pull request) @TODO
 
   ! Initialise the boundary element and node list
   if (sim%my_id .eq. 0) then
@@ -199,17 +199,18 @@ subroutine setup_solvers(this, sim)
 #endif
 
   !***********************************************************************
-  !*              distribute nodes and elements over cpu's               *
+  !*              distribute nodes and elements over mpi's               *
   !***********************************************************************
-  index_size  = sim%n_cpu
+  index_size  = sim%n_mpi
   id_elements = sim%my_id
 
   call tr_allocatep(this%local_elms,1,sim%fields%element_list%n_elements,"local_elms",CAT_FEM)
 
+
   this%a_mat%comm = MPI_COMM_WORLD
   
   this%mhd_sim%my_id         = sim%my_id
-  this%mhd_sim%n_cpu         = sim%n_cpu
+  this%mhd_sim%n_mpi         = sim%n_mpi
   this%mhd_sim%freeboundary  = freeboundary
   this%mhd_sim%restart       = restart
 
@@ -222,7 +223,7 @@ subroutine setup_solvers(this, sim)
     
   this%mhd_sim%sr_n_tor      = sr%n_tor  
   
-  call distribute_nodes_elements(id_elements, this%mhd_sim%n_cpu, index_size, this%mhd_sim%node_list, this%mhd_sim%element_list, .false., this%mhd_sim%local_elms, & 
+  call distribute_nodes_elements(id_elements, this%mhd_sim%n_mpi, index_size, this%mhd_sim%node_list, this%mhd_sim%element_list, .false., this%mhd_sim%local_elms, & 
                                    this%mhd_sim%n_local_elms, this%mhd_sim%restart, this%mhd_sim%freeboundary, this%a_mat)
 
   call update_deltas(this%mhd_sim%node_list,this%deltas)
@@ -235,7 +236,10 @@ subroutine setup_solvers(this, sim)
   call this%solver%setup()
   this%setup_done = .true.
 
-  if (.not. associated(aux_node_list)) allocate(aux_node_list) ! information of particle moments is stored in aux_list
+  if (.not. associated(aux_node_list)) then 
+    allocate(aux_node_list) ! information of particle moments is stored in aux_list
+    call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
+  endif
 
 end subroutine setup_solvers
 
@@ -254,6 +258,7 @@ subroutine do_jorek_timestep(this, sim, ev)
   use mod_live_data_core,      only: write_live_data_all
   use tr_module,               only: tr_print_memsize, tr_resetfile
   use mod_export_restart
+  use mod_import_restart,      only: rst_file_ind_fmt
   use construct_matrix_mod
   use pellet_module
   use vacuum
@@ -381,7 +386,18 @@ subroutine do_jorek_timestep(this, sim, ev)
   call clck_time(t0)
   if (this%solver%step_success) then  
 
-    ! TODO add if use_pellet
+    if (use_pellet) then
+      pellet_volume = total_pellet_volume
+      call update_pellet(sim%my_id, sim%fields%node_list, sim%fields%element_list)
+
+      if (sim%my_id == 0) then
+        xtime_pellet_R(index_now)         = pellet_R
+        xtime_pellet_Z(index_now)         = pellet_Z
+        xtime_pellet_psi(index_now)       = pellet_psi
+        xtime_pellet_particles(index_now) = pellet_particles
+        xtime_phys_ablation(index_now)    = phys_ablation
+      endif
+    endif
 
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
     if (using_spi) then
@@ -414,7 +430,6 @@ subroutine do_jorek_timestep(this, sim, ev)
     ! This is a change from jorek2_main, where these quantities are calculated using the old xpoint and axis data
     call update_equil_state(sim%my_id,sim%fields%node_list, sim%fields%element_list, bnd_elm_list, xpoint, xcase)
     this%es = ES
-
     call energy(W_mag, W_kin)
     
 !    call integrals(sim%fields%node_list, sim%fields%element_list,                                                         &
@@ -436,7 +451,7 @@ subroutine do_jorek_timestep(this, sim, ev)
     mindelta = minval(this%deltas%val(1:this%deltas%n)); maxdelta = maxval(this%deltas%val(1:this%deltas%n));
     
     ! --- Output some information about the current timestep
-    130 format(1x,a,i5.5,a,es10.3,a)
+    130 format(1x,a,i6.6,a,es10.3,a)
     131 format(1x,a,2(2(es10.2,' ...',es10.2,',')))
     132 format(1x,'-------------------------------------------------------------------')
     133 format(1x,a,2(es10.2,' at ',i10,','))
@@ -471,7 +486,8 @@ subroutine do_jorek_timestep(this, sim, ev)
   
   endif ! myid = 0
 
-  call int3d_new(sim%my_id, sim%fields%node_list, sim%fields%element_list, bnd_node_list, bnd_elm_list, exprs_all_int, res, 1)
+
+  call int3d_new(sim%my_id, sim%fields%node_list, sim%fields%element_list, bnd_node_list, bnd_elm_list, exprs_all_int, res, 1, aux_node_list=this%auxiliary_node_list)
 
   if (sim%my_id .eq. 0 ) then
     ! --- Output energies and growth_rates to text files during the code run
@@ -495,7 +511,7 @@ subroutine do_jorek_timestep(this, sim, ev)
   
   ! --- Write a restart file every nout timesteps
   if ( (sim%my_id == 0) .and. (mod(index_now,nout) == 0) ) then
-    write(fileout,'(A5,i5.5)') 'jorek',index_now
+    write(fileout,rst_file_ind_fmt(1)) 'jorek',index_now
     call export_restart(sim%fields%node_list, sim%fields%element_list, fileout, aux_node_list)
   endif
   

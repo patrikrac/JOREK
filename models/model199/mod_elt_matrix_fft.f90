@@ -45,7 +45,7 @@ module mod_elt_matrix_fft
       logical                 , intent(in) :: harmonic_matrix
     
       ! Local parameters
-      type (type_element)        :: element
+      type (type_element)               :: element
       type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
       type (type_element)               :: element_father
       type (type_node)                  :: nodes_father(n_vertex_max)
@@ -54,12 +54,12 @@ module mod_elt_matrix_fft
       integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
       integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, kl1, kl2, kl3, kl4, kl5, kl6
       real*8     :: wst, xjac, xjac_x, xjac_y, xjac_s, xjac_t, BigR, r2, phi, eps_cyl
-      real*8     :: current_source(n_gauss,n_gauss, n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms)
+      real*8     :: current_source(n_gauss,n_gauss,n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms)
       real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2), dj_dpsi, dj_dz
       real*8     :: Bgrad_rho_star,     Bgrad_rho,     Bgrad_T_star,  Bgrad_T, BB2
       real*8     :: Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, BB2_psi
       real*8     :: Bgrad_rho_rho_n, Bgrad_T_T_n, Bgrad_rho_k_star, Bgrad_T_k_star
-      real*8     :: D_prof, ZK_prof, psi_norm
+      real*8     :: D_prof, D_par_local, ZK_prof, psi_norm
       real*8     :: rhs_ij_1,   rhs_ij_2,   rhs_ij_3,   rhs_ij_4,   rhs_ij_5,   rhs_ij_6
       real*8     :: rhs_ij_5_k, rhs_ij_6_k
       real*8     :: rhs_stab_1, rhs_stab_2, rhs_stab_3, rhs_stab_4, rhs_stab_5, rhs_stab_6
@@ -127,7 +127,7 @@ module mod_elt_matrix_fft
       wgauss_copy = Wgauss
 
 #ifdef USE_GPU
-    !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss, :n_batch_elms), particle_source(:n_gauss,:n_gauss, :n_batch_elms), heat_source(:n_gauss,:n_gauss, :n_batch_elms), &
+    !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss,:n_batch_elms), particle_source(:n_gauss,:n_gauss,:n_batch_elms), heat_source(:n_gauss,:n_gauss,:n_batch_elms), &
     !$omp                   gamma, theta, zeta) &
     !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
     !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
@@ -342,7 +342,7 @@ module mod_elt_matrix_fft
   !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
   !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
   !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
-  !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, ZK_prof, &
+  !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, D_par_local, ZK_prof, &
   !$omp                               index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
   !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
   !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
@@ -525,6 +525,7 @@ module mod_elt_matrix_fft
               psi_norm = get_psi_n(ps0, y_g(ms,mt, ife))
     
               D_prof  = get_dperp (psi_norm)
+              D_par_local = D_par
               ZK_prof = get_zkperp(psi_norm)
     
               ! --- Increase diffusivity if very small density/temperature
@@ -599,7 +600,7 @@ module mod_elt_matrix_fft
               rhs_ij_5   = v * BigR * particle_source(ms,mt,ife)                                        * xjac * tstep &
               + v * BigR**2 * ( r0_s * u0_t - r0_t * u0_s)                                      * tstep &
               + v * 2.d0 * BigR * r0 * u0_y                                              * xjac * tstep &
-              - (D_par-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho                 * xjac * tstep &
+              - (D_par_local-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho                 * xjac * tstep &
               - D_prof * BigR  * (v_x*r0_x + v_y*r0_y                                  ) * xjac * tstep &
               + zeta * v * delta_g(mp,5,ms,mt,ife) * BigR                                    * xjac 
 
@@ -853,6 +854,7 @@ module mod_elt_matrix_fft
 #ifdef USE_GPU
   !$omp end target teams distribute parallel do
 #endif
+
       call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
 
 #ifdef USE_GPU

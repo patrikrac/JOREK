@@ -59,18 +59,21 @@ program jorek2_fields_xyz
                                             stderr=>error_unit
   implicit none
  
+  ! --- Number of integration points in the toroidal direction to compute plasma fields
+  integer, parameter :: n_phi_int=64
+
   integer   :: my_id, my_id_n, my_id_master, ierr, ierr2
-  integer   :: i_rank(n_tor), n_cpu, n_cpu_n, n_cpu_master, m_cpu, n_masters, n_cpu_trans, my_id_trans
+  integer   :: i_rank(n_tor), n_mpi, n_mpi_n, n_mpi_master, m_mpi, n_masters, n_mpi_trans, my_id_trans
   integer   :: MPI_COMM_N, MPI_GROUP_MASTER, MPI_GROUP_WORLD, MPI_COMM_MASTER, MPI_COMM_TRANS
   integer   :: required,provided,StatInfo
-  integer   :: istep, delta_step, istart, iend, np, i
+  integer   :: istep, delta_step, istart, iend, np, i, i_fmt
   integer*4 :: rank, comm_size 
   logical   :: first_step
 
-  real*8               :: bx,      by,      bz
-  real*8, allocatable  :: bx_c(:), by_c(:), bz_c(:)
-  real*8, allocatable  :: bx_w(:), by_w(:), bz_w(:)
-  real*8, allocatable  :: bx_p(:), by_p(:), bz_p(:)
+  real*8               :: bx,      by,      bz,      psi
+  real*8, allocatable  :: bx_c(:), by_c(:), bz_c(:), psi_c(:)
+  real*8, allocatable  :: bx_w(:), by_w(:), bz_w(:), psi_w(:)
+  real*8, allocatable  :: bx_p(:), by_p(:), bz_p(:), psi_p(:)
   real*8, allocatable  ::    x(:),    y(:),    z(:)
 
   character*17      :: file_in
@@ -93,7 +96,7 @@ program jorek2_fields_xyz
   
   ! --- Determine number of MPI procs
   call MPI_COMM_SIZE(MPI_COMM_WORLD, comm_size, ierr)
-  n_cpu = comm_size
+  n_mpi = comm_size
   
   ! --- Determine ID of each MPI proc
   call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
@@ -108,7 +111,7 @@ program jorek2_fields_xyz
   call det_modes()
  
   ! --- Preset input parameters to reasonable defaults, then read the input file.
-  call initialise_and_broadcast_parameters(my_id, "__NO_FILENAME__")
+  call initialise_and_broadcast_parameters(my_id, "__NO_FILENAME__", .false.)
   
   ! --- Initialize the vacuum part.
   call vacuum_init(my_id, freeboundary_equil, freeboundary, resistive_wall)
@@ -159,17 +162,22 @@ program jorek2_fields_xyz
     write(87,'(a)', advance='no') 'Bz_w(T)       '
     write(87,'(a)', advance='no') 'Bx_c(T)       '
     write(87,'(a)', advance='no') 'By_c(T)       '
-    write(87,'(a)')               'Bz_c(T)       '
+    write(87,'(a)', advance='no') 'Bz_c(T)       '
+    write(87,'(a)', advance='no') 'psi(Wb/rad)   '
+    write(87,'(a)', advance='no') 'psi_p(Wb/rad) '
+    write(87,'(a)', advance='no') 'psi_w(Wb/rad) '
+    write(87,'(a)')               'psi_c(Wb/rad) '
   endif
 
-  allocate(bx_c(np), by_c(np), bz_c(np))
-  allocate(bx_w(np), by_w(np), bz_w(np))
-  allocate(bx_p(np), by_p(np), bz_p(np))
+  allocate(bx_c(np), by_c(np), bz_c(np), psi_c(np))
+  allocate(bx_w(np), by_w(np), bz_w(np), psi_w(np))
+  allocate(bx_p(np), by_p(np), bz_p(np), psi_p(np))
 
   ! --- Loop over restart files
   do istep = istart, iend, delta_step 
 
-    write(file_in,'(A5,i5.5)') 'jorek', istep
+    i_fmt = restart_file_exists(istep) ! -1 if it does not exist, otherwise index for restart file digit format
+    write(file_in, rst_file_ind_fmt(i_fmt)) 'jorek', istep
 
     if ( my_id == 0 ) then
       call import_restart(node_list, element_list, file_in, rst_format, ierr)
@@ -211,7 +219,7 @@ program jorek2_fields_xyz
     !***********************************************************************
   
     if (freeboundary) then
-      call wall_fields_at_xyz(my_id, x, y, z, bx_w, by_w, bz_w)
+      call wall_fields_at_xyz(my_id, x, y, z, bx_w, by_w, bz_w, psi_w)
       if (sr%ncoil > 0) then
         if (.not. starwall_equil_coils) then
           if (my_id==0) then
@@ -221,7 +229,7 @@ program jorek2_fields_xyz
             write(*,*) '******************************************************'
           endif
         endif
-        call coil_fields_at_xyz(my_id, x, y, z, bx_c, by_c, bz_c)
+        call coil_fields_at_xyz(my_id, x, y, z, bx_c, by_c, bz_c, psi_c)
       else
         if (my_id==0) then
           write(*,*) '******************************************************'
@@ -229,7 +237,7 @@ program jorek2_fields_xyz
           write(*,*) '***    coil fields are set to 0 !                     '
           write(*,*) '******************************************************'
         endif
-        bx_c = 0.d0;    by_c = 0.d0;    bz_c = 0.d0;
+        bx_c = 0.d0;    by_c = 0.d0;    bz_c = 0.d0;    psi_c = 0.d0;
       endif
     else
       if (my_id==0) then
@@ -238,19 +246,21 @@ program jorek2_fields_xyz
         write(*,*) '***    coils and wall fields are set to 0 !           '
         write(*,*) '******************************************************'
       endif
-      bx_c = 0.d0;    by_c = 0.d0;    bz_c = 0.d0;
-      bx_w = 0.d0;    by_w = 0.d0;    bz_w = 0.d0;
+      bx_c = 0.d0;    by_c = 0.d0;    bz_c = 0.d0;    psi_c = 0.d0;
+      bx_w = 0.d0;    by_w = 0.d0;    bz_w = 0.d0;    psi_w = 0.d0;
     endif 
 
-    call plasma_fields_at_xyz(my_id, node_list,element_list, x, y, z, bx_p, by_p, bz_p)
+    call plasma_fields_at_xyz(my_id, node_list,element_list, x, y, z, bx_p, by_p, bz_p, psi_p, n_phi_int)  
  
     if (my_id==0) then
       do i=1, np
-        bx = bx_p(i) + bx_w(i) + bx_c(i)
-        by = by_p(i) + by_w(i) + by_c(i)
-        bz = bz_p(i) + bz_w(i) + bz_c(i)
-        write(87,'(I5.5,17ES14.6)') istep, t_start, t_start*sqrt_mu0_rho0*1.d3,x(i),y(i),z(i), bx, by, bz, &
-                                    bx_p(i), by_p(i), bz_p(i), bx_w(i), by_w(i), bz_w(i), bx_c(i), by_c(i), bz_c(i)      
+        bx  = bx_p(i)  + bx_w(i)  + bx_c(i)
+        by  = by_p(i)  + by_w(i)  + by_c(i)
+        bz  = bz_p(i)  + bz_w(i)  + bz_c(i)
+        psi = psi_p(i) + psi_w(i) + psi_c(i)
+        write(87,'(I5.5,22ES14.6)') istep, t_start, t_start*sqrt_mu0_rho0*1.d3,x(i),y(i),z(i), bx, by, bz, &
+                                    bx_p(i), by_p(i), bz_p(i), bx_w(i), by_w(i), bz_w(i), bx_c(i), by_c(i), bz_c(i), &
+                                    psi, psi_p(i), psi_w(i), psi_c(i) 
       enddo
     endif
     

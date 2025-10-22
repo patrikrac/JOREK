@@ -20,6 +20,8 @@ module mod_elt_matrix_fft
   use basis_at_gaussian
   use phys_module
   use nodes_elements
+  use coupling_variables
+  use mod_coupling_settings
   use pellet_module
   use diffusivities, only: get_dperp, get_zkperp, get_zk_iperp, get_zk_eperp
   use equil_info, only : get_psi_n
@@ -27,7 +29,7 @@ module mod_elt_matrix_fft
   use mod_neutral_source
   use mod_injection_source
   use mod_bootstrap_functions
-  use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
+  use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium, rec_rate_to_kinetic
   use mod_impurity, only: radiation_function, radiation_function_linear
   use mod_sources
   use mod_model_settings
@@ -68,15 +70,15 @@ module mod_elt_matrix_fft
   integer    :: n_tor_start, n_tor_end, n_tor_local, n_tor_loop
   integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, ij7, ij8, kl1, kl2, kl3, kl4, kl5, kl6, kl7, kl8, ij, kl
   real*8     :: wst, xjac, xjac_s, xjac_t, xjac_x, xjac_y, BigR, r2, phi, delta_phi
-  real*8     :: current_source(n_gauss,n_gauss, n_batch_elms),particle_source(n_gauss,n_gauss, n_batch_elms),heat_source(n_gauss,n_gauss, n_batch_elms),heat_source_i(n_gauss,n_gauss, n_batch_elms),heat_source_e(n_gauss,n_gauss, n_batch_elms)
+  real*8     :: current_source(n_gauss,n_gauss,n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms),heat_source_i(n_gauss,n_gauss,n_batch_elms),heat_source_e(n_gauss,n_gauss,n_batch_elms)
   real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2), dj_dpsi, dj_dz, source_pellet, source_volume
-  real*8     :: Bgrad_rho_star,     Bgrad_rho,     Bgrad_T_star,  Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2
-  real*8     :: Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi
+  real*8     :: Bgrad_rho_star,  Bgrad_rho,  Bgrad_vpar,  Bgrad_T_star,  Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2
+  real*8     :: Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_vpar_vpar, Bgrad_vpar_psi,  Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi
   real*8     :: Bgrad_rho_k_star, Bgrad_T_k_star, Bgrad_Ti_Ti_n, Bgrad_Te_Te_n, Bgrad_T_T_n, Bgrad_rho_rho_n
   real*8     :: Bgrad_rhoimp, Bgrad_rhoimp_psi, Bgrad_rhoimp_rhoimp, Bgrad_rhoimp_rhoimp_n
   real*8     :: ZK_par_T, dZK_par_dT, ZKi_par_T, dZKi_par_dT, ZKe_par_T, dZKe_par_dT
-  real*8     :: D_prof, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, theta, zeta, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y
-  real*8     :: D_prof_imp
+  real*8     :: D_prof, D_par_local, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, theta, zeta, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y
+  real*8     :: D_prof_imp, D_par_local_imp
   real*8     :: rhs_ij(n_var), rhs_ij_k(n_var) !< Privatized for each thread
   real*8     :: amat(n_var,n_var), amat_k(n_var,n_var), amat_n(n_var,n_var), amat_kn(n_var,n_var), amat_nn(n_var,n_var) !< Privatized for each thread
   
@@ -86,9 +88,9 @@ module mod_elt_matrix_fft
   real*8     :: u0, u0_x, u0_y, u0_p, u0_s, u0_t, u0_ss, u0_tt, u0_st, u0_xx, u0_xy, u0_yy, u0_xpp, u0_ypp
   real*8     :: w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, w0_xx, w0_xy, w0_yy
   real*8     :: r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_ss, r0_st, r0_tt, r0_xx, r0_xy, r0_yy, r0_hat, r0_x_hat, r0_y_hat, r0_corr
-  real*8     :: T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT
+  real*8     :: T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT, d2T0_corr_dT2
   real*8     :: Ti0, Ti0_x, Ti0_y, Ti0_p, Ti0_s, Ti0_t, Ti0_ss, Ti0_st, Ti0_tt, Ti0_xx, Ti0_xy, Ti0_yy, Ti0_corr, dTi0_corr_dT
-  real*8     :: Te0, Te0_x, Te0_y, Te0_p, Te0_s, Te0_t, Te0_ss, Te0_st, Te0_tt, Te0_xx, Te0_xy, Te0_yy, Te0_corr, dTe0_corr_dT
+  real*8     :: Te0, Te0_x, Te0_y, Te0_p, Te0_s, Te0_t, Te0_ss, Te0_st, Te0_tt, Te0_xx, Te0_xy, Te0_yy, Te0_corr, dTe0_corr_dT, d2Te0_corr_dT2
   real*8     :: Tie_min_neg
   real*8     :: psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_st, psi_tt, psi_xx, psi_xy, psi_yy, psi_xpp, psi_ypp
   real*8     :: zj, zj_x, zj_y, zj_p, zj_s, zj_t, zj_ss, zj_st, zj_tt
@@ -125,19 +127,19 @@ module mod_elt_matrix_fft
   real*8     :: Te0_ps0_x, Te_ps0_x, Te0_psi_x, Te0_ps0_y, Te_ps0_y, Te0_psi_y
   
   real*8     :: Vt0,Omega_tor0_x,Omega_tor0_y,Vt0_x,Vt0_y
-  real*8     :: V_source(n_gauss,n_gauss, n_batch_elms), Vt_x_psi, Vt_y_psi, Omega_tor_x_psi, Omega_tor_y_psi
+  real*8     :: V_source(n_gauss,n_gauss,n_batch_elms), Vt_x_psi, Vt_y_psi, Omega_tor_x_psi, Omega_tor_y_psi
   
-  real*8     :: dV_dpsi_source(n_gauss,n_gauss, n_batch_elms), dV_dz_source(n_gauss,n_gauss, n_batch_elms)
+  real*8     :: dV_dpsi_source(n_gauss,n_gauss,n_batch_elms), dV_dz_source(n_gauss,n_gauss,n_batch_elms)
   real*8     :: dV_dpsi2,dV_dz2,dV_dpsi_dz,dV_dpsi3,dV_dpsi_dz2,dV_dpsi2_dz
-  real*8     :: eq_zne(n_gauss,n_gauss, n_batch_elms),  eq_zT(n_gauss,n_gauss, n_batch_elms), eq_zTi(n_gauss,n_gauss, n_batch_elms), eq_zTe(n_gauss,n_gauss, n_batch_elms)
-  real*8     :: dn_dpsi(n_gauss,n_gauss, n_batch_elms), dn_dz,  dn_dpsi2,  dn_dz2,  dn_dpsi_dz,  dn_dpsi3,  dn_dpsi_dz2,  dn_dpsi2_dz
-  real*8     :: dT_dpsi(n_gauss,n_gauss, n_batch_elms), dT_dz,  dT_dpsi2,  dT_dz2,  dT_dpsi_dz,  dT_dpsi3,  dT_dpsi_dz2,  dT_dpsi2_dz
-  real*8     :: dTi_dpsi(n_gauss,n_gauss, n_batch_elms),dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz
-  real*8     :: dTe_dpsi(n_gauss,n_gauss, n_batch_elms),dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz
+  real*8     :: eq_zne(n_gauss,n_gauss,n_batch_elms),  eq_zT(n_gauss,n_gauss,n_batch_elms), eq_zTi(n_gauss,n_gauss,n_batch_elms), eq_zTe(n_gauss,n_gauss,n_batch_elms)
+  real*8     :: dn_dpsi(n_gauss,n_gauss,n_batch_elms), dn_dz,  dn_dpsi2,  dn_dz2,  dn_dpsi_dz,  dn_dpsi3,  dn_dpsi_dz2,  dn_dpsi2_dz
+  real*8     :: dT_dpsi(n_gauss,n_gauss,n_batch_elms), dT_dz,  dT_dpsi2,  dT_dz2,  dT_dpsi_dz,  dT_dpsi3,  dT_dpsi_dz2,  dT_dpsi2_dz
+  real*8     :: dTi_dpsi(n_gauss,n_gauss,n_batch_elms),dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz
+  real*8     :: dTe_dpsi(n_gauss,n_gauss,n_batch_elms),dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz
   
   logical    :: xpoint2, use_fft
   real*8     :: Btheta2, epsil, Btheta2_psi
-  real*8, dimension(n_gauss,n_gauss, n_batch_elms)    :: amu_neo_prof, aki_neo_prof
+  real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: amu_neo_prof, aki_neo_prof
   
   ! neutral source
   integer    :: i_inj
@@ -156,14 +158,15 @@ module mod_elt_matrix_fft
   !   -Ionization
   real*8     :: Sion_T, dSion_dT                                ! Ionization rate and its derivative wrt. temperature
   real*8     :: coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss ! Ionization rate parameters
-  real*8     :: ksiion                                          ! Ionization energy
+  real*8     :: ksi_ion_norm                                    ! Ionization energy
   !   -Recombination
   real*8     :: Srec_T, dSrec_dT                                ! Recombination rate and its derivative wrt. temperature
   real*8     :: coef_rec_1                                      ! Recombination rate parameters
   !   -Radiation from injected gas/impurities
   real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) radiation rate and its derivative wrt. temperature
   real*8     :: LradDcont_T, dLradDcont_dT                      ! Continuum (Brem.) radiation rate and its derivative wrt. T
-  
+  real*8     :: LradDcont_corr, dLradDcont_dT_corr              ! LradDcont_T corrected for potential extra counting of dielectronic cascade energy loss
+                                                                ! (see mod_atomic_coeff_deuterium for more details)
   !   -Radiation from background impurities
   real*8     :: Arad_bg, Brad_bg, Crad_bg, frad_bg, dfrad_bg_dT ! Retain the hard-coded fitting for argon
   real*8     :: Lrad_imp_bg, dLrad_imp_bg_dT                    ! Radiation rate and its derivative wrt. temperature
@@ -216,6 +219,10 @@ module mod_elt_matrix_fft
   ! --- Factor to use old viscosity model
   real*8     :: visco_fact_old, visco_fact_new
   
+! --- Fluid-kinetic coupling variables
+real*8     :: aux_rho0, aux_E0, aux_mom_par0
+real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
+
 #define DIM1 n_plane
 #define DIM2 1:n_vertex_max*n_var*n_degrees
   
@@ -227,13 +234,14 @@ module mod_elt_matrix_fft
   real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_k
   real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_pnn
   
-  real*8, dimension(n_gauss,n_gauss, n_batch_elms)    :: x_g, x_s, x_t, x_ss, x_st, x_tt
-  real*8, dimension(n_gauss,n_gauss, n_batch_elms)    :: y_g, y_s, y_t, y_ss, y_st, y_tt
+  real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_g, x_s, x_t, x_ss, x_st, x_tt
+  real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: y_g, y_s, y_t, y_ss, y_st, y_tt
   
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_spp, eq_tpp
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
-  
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: eq_spp, eq_tpp
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: delta_g, delta_s, delta_t
+  real*8, dimension(n_plane,n_aux_var,n_gauss,n_gauss,max_batch_size) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p 
+
   real*8, dimension(n_tor,n_plane) :: HHZ, HHZ_p, HHZ_pp
   
   !  --- For shock capturing stabilization
@@ -321,6 +329,7 @@ module mod_elt_matrix_fft
   amat    = 0.d0; amat_k    = 0.d0; amat_n = 0.d0; amat_kn = 0.d0; amat_nn = 0.d0
 
   eq_spp = 0.d0; eq_tpp = 0.d0
+  eq_aux_g = 0.d0; eq_aux_s = 0.d0; eq_aux_t = 0.d0; eq_aux_p = 0.d0;
   
   current_source  = 0.d0
   particle_source = 0.d0
@@ -335,6 +344,9 @@ module mod_elt_matrix_fft
   eq_zTe          = 0.d0
   eq_zT           = 0.d0
   
+  aux_rho0  = 0.d0; aux_E0    = 0.d0; aux_mom_par0 = 0.d0
+  aux_P_par_re = 0.d0; aux_P_perp_re = 0.d0; aux_jre = 0.d0; aux_jre_ind = 0.d0
+
   amu_neo_prof   = 0.d0
   aki_neo_prof   = 0.d0
 
@@ -347,29 +359,29 @@ module mod_elt_matrix_fft
   endif
 
 #ifdef USE_GPU
-  !!$omp target data map(to:  rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
   !$omp target data map(to: wgauss_copy(:n_gauss), rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
-  !$omp                     eq_spp, eq_tpp, &
+  !$omp                     eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,  &
   !$omp                     current_source, particle_source, heat_source, &
   !$omp                     heat_source_i,  heat_source_e,  V_source,  &
   !$omp                     dV_dpsi_source, dV_dz_source, &
   !$omp                     eq_zne, eq_zTi, eq_zTe, eq_zT, &
   !$omp                     HHZ, HHZ_p, HHZ_pp, amu_neo_prof, aki_neo_prof, &
+  !$omp                     aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
   !$omp                     max_terms_loop, epsil, fact_conservative_u, gamma, theta, zeta, tstep, tstep_prev, use_fft, n_tor_start, n_tor_end, n_tor_local) &
   !$omp             map(alloc: nodes, aux_nodes, nodes_father,  &
   !$omp                     midp_edge1, midp_edge2, midp_edge3, midp_edge4, &
   !$omp                     x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-  !$omp                     y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:)) device(device_num)
+  !$omp                     y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
 #endif
 
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(2) map(to: RHS(:,:), ELM(:,:,:)) device(device_num)  
+  !$omp target teams distribute parallel do simd collapse(2) map(to: RHS(:,:), ELM(:,:,:))
 #endif
   do ife = 1,n_batch_elms
     do i = 1, n_tor*n_vertex_max*n_degrees*n_var
       RHS(i,ife) = 0.d0
       do j = 1, n_tor*n_vertex_max*n_degrees*n_var
-        ELM(i, j, ife) = 0.d0
+        ELM(i, j,ife) = 0.d0
       enddo
     enddo
   enddo
@@ -379,7 +391,7 @@ module mod_elt_matrix_fft
 
 #ifdef USE_GPU
   !$omp target teams distribute parallel do simd collapse(3) &
-  !$omp map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:)) device(device_num)
+  !$omp map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:))
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane
@@ -427,7 +439,7 @@ module mod_elt_matrix_fft
   !$omp                         map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
-  !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:)) device(device_num)
+  !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:))
 #endif
   do ife = 1, n_batch_elms
 
@@ -463,65 +475,68 @@ module mod_elt_matrix_fft
         do ms=1, n_gauss
             do mt=1, n_gauss
     
-            x_g(ms,mt, ife)  = x_g(ms,mt, ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H(i,j,ms,mt)
-            x_s(ms,mt, ife)  = x_s(ms,mt, ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_s(i,j,ms,mt)
-            x_t(ms,mt, ife)  = x_t(ms,mt, ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_t(i,j,ms,mt)
+            x_g(ms,mt,ife)  = x_g(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H(i,j,ms,mt)
+            x_s(ms,mt,ife)  = x_s(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_s(i,j,ms,mt)
+            x_t(ms,mt,ife)  = x_t(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_t(i,j,ms,mt)
     
-            x_ss(ms,mt, ife) = x_ss(ms,mt, ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_ss(i,j,ms,mt)
-            x_st(ms,mt, ife) = x_st(ms,mt, ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_st(i,j,ms,mt)
-            x_tt(ms,mt, ife) = x_tt(ms,mt, ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_tt(i,j,ms,mt)
+            x_ss(ms,mt,ife) = x_ss(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_ss(i,j,ms,mt)
+            x_st(ms,mt,ife) = x_st(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_st(i,j,ms,mt)
+            x_tt(ms,mt,ife) = x_tt(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_tt(i,j,ms,mt)
     
-            y_g(ms,mt, ife)  = y_g(ms,mt, ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H(i,j,ms,mt)
-            y_s(ms,mt, ife)  = y_s(ms,mt, ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_s(i,j,ms,mt)
-            y_t(ms,mt, ife)  = y_t(ms,mt, ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_t(i,j,ms,mt)
+            y_g(ms,mt,ife)  = y_g(ms,mt, ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H(i,j,ms,mt)
+            y_s(ms,mt,ife)  = y_s(ms,mt,ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_s(i,j,ms,mt)
+            y_t(ms,mt,ife)  = y_t(ms,mt,ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_t(i,j,ms,mt)
     
-            y_ss(ms,mt, ife) = y_ss(ms,mt, ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_ss(i,j,ms,mt)
-            y_st(ms,mt, ife) = y_st(ms,mt, ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_st(i,j,ms,mt)
-            y_tt(ms,mt, ife) = y_tt(ms,mt, ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_tt(i,j,ms,mt)
+            y_ss(ms,mt,ife) = y_ss(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_ss(i,j,ms,mt)
+            y_st(ms,mt,ife) = y_st(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_st(i,j,ms,mt)
+            y_tt(ms,mt,ife) = y_tt(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_tt(i,j,ms,mt)
     
-            end do
-        end do
-#ifdef USE_GPU
-        !$omp parallel do simd collapse(4)
-#endif
-        do ms=1, n_gauss
-            do mt=1, n_gauss
             do k=1,n_var
                 do mp=1,n_plane
                   do in=1,n_tor
-                      eq_g(mp,k,ms,mt, ife) = eq_g(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ(in,mp)
-                      eq_s(mp,k,ms,mt, ife) = eq_s(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
-                      eq_t(mp,k,ms,mt, ife) = eq_t(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
-                      eq_p(mp,k,ms,mt, ife) = eq_p(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
+                      eq_g(mp,k,ms,mt,ife) = eq_g(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ(in,mp)
+                      eq_s(mp,k,ms,mt,ife) = eq_s(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
+                      eq_t(mp,k,ms,mt,ife) = eq_t(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
+                      eq_p(mp,k,ms,mt,ife) = eq_p(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
       
-                      eq_ss(mp,k,ms,mt, ife) = eq_ss(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
-                      eq_st(mp,k,ms,mt, ife) = eq_st(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
-                      eq_tt(mp,k,ms,mt, ife) = eq_tt(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
+                      eq_ss(mp,k,ms,mt,ife) = eq_ss(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
+                      eq_st(mp,k,ms,mt,ife) = eq_st(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
+                      eq_tt(mp,k,ms,mt,ife) = eq_tt(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
       
-                      eq_spp(mp,k,ms,mt, ife) = eq_spp(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)*HZ_pp(in,mp)
-                      eq_tpp(mp,k,ms,mt, ife) = eq_tpp(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)*HZ_pp(in,mp)
+                      eq_spp(mp,k,ms,mt,ife) = eq_spp(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)*HZ_pp(in,mp)
+                      eq_tpp(mp,k,ms,mt,ife) = eq_tpp(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)*HZ_pp(in,mp)
       
-                      delta_g(mp,k,ms,mt, ife) = delta_g(mp,k,ms,mt, ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                      delta_s(mp,k,ms,mt, ife) = delta_s(mp,k,ms,mt, ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                      delta_t(mp,k,ms,mt, ife) = delta_t(mp,k,ms,mt, ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
+                      delta_g(mp,k,ms,mt,ife) = delta_g(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
+                      delta_s(mp,k,ms,mt,ife) = delta_s(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
+                      delta_t(mp,k,ms,mt,ife) = delta_t(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
                   enddo
     
                 enddo
-    
             enddo
-    
+
+            do k=1,n_aux_var
+              do mp=1,n_plane
+                do in=1,n_tor
+                  eq_aux_g(mp,k,ms,mt,ife) =  eq_aux_g(mp,k,ms,mt,ife) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
+                  eq_aux_s(mp,k,ms,mt,ife) =  eq_aux_s(mp,k,ms,mt,ife) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
+                  eq_aux_t(mp,k,ms,mt,ife) =  eq_aux_t(mp,k,ms,mt,ife) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
+                  eq_aux_p(mp,k,ms,mt,ife) =  eq_aux_p(mp,k,ms,mt,ife) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ_p(in,mp)
+                enddo
+              enddo
             enddo
-        enddo
-        enddo
+
+          enddo ! ms
+        enddo ! mt
+      enddo
     enddo
   enddo ! Element loop
 #ifdef USE_GPU
   !$omp end target teams distribute
 #endif
  
-  !changes deltas for variable time steps
+!changes deltas for variable time steps
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(5)  map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) device(device_num)
+  !$omp target teams distribute parallel do collapse(5)  map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
 #endif
   do ife = 1,n_batch_elms
     do i = 1,n_plane
@@ -539,10 +554,6 @@ module mod_elt_matrix_fft
 #ifdef USE_GPU
   !$omp end target teams distribute parallel do
 #endif
-  
-  ! len1 = sqrt( (midp_edge1(1)-midp_edge3(1))**2 + (midp_edge1(2)-midp_edge3(2))**2 )
-  ! len2 = sqrt( (midp_edge2(1)-midp_edge4(1))**2 + (midp_edge2(2)-midp_edge4(2))**2 )
-  ! h_e = dmin1(len1, len2)
 
 #ifdef USE_GPU
   !$omp target teams distribute
@@ -610,11 +621,11 @@ module mod_elt_matrix_fft
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
   !$omp                         private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
   !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
-  !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
-  !$omp                               Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi, &
+  !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_vpar, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
+  !$omp                               Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_vpar_vpar, Bgrad_vpar_psi, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi, &
   !$omp                               Bgrad_rho_k_star, Bgrad_T_k_star, Bgrad_Ti_Ti_n, Bgrad_Te_Te_n, Bgrad_T_T_n, Bgrad_rho_rho_n, &
   !$omp                               Bgrad_rhoimp, Bgrad_rhoimp_psi, Bgrad_rhoimp_rhoimp, Bgrad_rhoimp_rhoimp_n, ZK_par_T, dZK_par_dT, ZKi_par_T, dZKi_par_dT, ZKe_par_T, dZKe_par_dT, &
-  !$omp                               D_prof, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y, D_prof_imp, &
+  !$omp                               D_prof, D_par_local, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y, D_prof_imp, D_par_local_imp, &
   !$omp                               rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
   !$omp                               v, v_x, v_y, v_s, v_t, v_p, v_ss, v_st, v_tt, v_xx, v_xy, v_yy, &
   !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, ps0_ss, ps0_tt, ps0_st, ps0_xx, ps0_yy, ps0_xy, &
@@ -622,9 +633,9 @@ module mod_elt_matrix_fft
   !$omp                               u0, u0_x, u0_y, u0_p, u0_s, u0_t, u0_ss, u0_tt, u0_st, u0_xx, u0_xy, u0_yy, u0_xpp, u0_ypp, &
   !$omp                               w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, w0_xx, w0_xy, w0_yy, &
   !$omp                               r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_ss, r0_st, r0_tt, r0_xx, r0_xy, r0_yy, r0_hat, r0_x_hat, r0_y_hat, r0_corr,&
-  !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT, &
+  !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT, d2T0_corr_dT2, &
   !$omp                               Ti0, Ti0_x, Ti0_y, Ti0_p, Ti0_s, Ti0_t, Ti0_ss, Ti0_st, Ti0_tt, Ti0_xx, Ti0_xy, Ti0_yy, Ti0_corr, dTi0_corr_dT, &
-  !$omp                               Te0, Te0_x, Te0_y, Te0_p, Te0_s, Te0_t, Te0_ss, Te0_st, Te0_tt, Te0_xx, Te0_xy, Te0_yy, Te0_corr, dTe0_corr_dT, &
+  !$omp                               Te0, Te0_x, Te0_y, Te0_p, Te0_s, Te0_t, Te0_ss, Te0_st, Te0_tt, Te0_xx, Te0_xy, Te0_yy, Te0_corr, dTe0_corr_dT, d2Te0_corr_dT2, &
   !$omp                               Tie_min_neg, &
   !$omp                               psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_st, psi_tt, psi_xx, psi_xy, psi_yy, psi_xpp, psi_ypp, &
   !$omp                               zj, zj_x, zj_y, zj_p, zj_s, zj_t, zj_ss, zj_st, zj_tt, &
@@ -669,8 +680,8 @@ module mod_elt_matrix_fft
   !$omp                               source_bg, source_bg_arr, &
   !$omp                               source_imp_drift, source_imp_drift_arr, &
   !$omp                               source_bg_drift, source_bg_drift_arr, &
-  !$omp                               t_norm, Sion_T, dSion_dT, coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss, ksiion, Srec_T, dSrec_dT, coef_rec_1, &
-  !$omp                               LradDrays_T, dLradDrays_dT, LradDcont_T, dLradDcont_dT, Arad_bg, Brad_bg, Crad_bg, frad_bg, dfrad_bg_dT, Lrad_imp_bg, dLrad_imp_bg_dT, r_imp_bg, i_imp, &
+  !$omp                               t_norm, Sion_T, dSion_dT, coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss, ksi_ion_norm, Srec_T, dSrec_dT, coef_rec_1, &
+  !$omp                               LradDrays_T, dLradDrays_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr, Arad_bg, Brad_bg, Crad_bg, frad_bg, dfrad_bg_dT, Lrad_imp_bg, dLrad_imp_bg_dT, r_imp_bg, i_imp, &
   !$omp                               m_i_over_m_imp, m_imp, Z_imp, dZ_imp_dT, d2Z_imp_dT2, T0_Zimp, alpha_Zimp, Z_eff, dZ_eff_dT, eta_coef, deta_coef_dZeff, dZ_eff_dr0, dZ_eff_drimp0, Z_eff_imp, dZ_eff_imp_dT, &
   !$omp                               alpha_i, dalpha_i_dT, d2alpha_i_dT2, alpha_e, dalpha_e_dT, d2alpha_e_dT2, alpha_e_bis, alpha_e_tri, alpha_imp, dalpha_imp_dT, d2alpha_imp_dT2, alpha_imp_bis, alpha_imp_tri, &
   !$omp                               Lrad, dLrad_dT, Te_corr_eV, dTe_corr_eV_dT, Te_eV, ne_SI, ne_JOREK, &
@@ -740,22 +751,22 @@ module mod_elt_matrix_fft
 
         wst =  wgauss_copy(ms)*wgauss_copy(mt)
 
-        xjac    = x_s(ms,mt, ife)*y_t(ms,mt, ife) - x_t(ms,mt, ife)*y_s(ms,mt, ife)
+        xjac    = x_s(ms,mt,ife)*y_t(ms,mt,ife) - x_t(ms,mt,ife)*y_s(ms,mt,ife)
 
-        xjac_x  = (x_ss(ms,mt, ife)*y_t(ms,mt, ife)**2 - y_ss(ms,mt, ife)*x_t(ms,mt, ife)*y_t(ms,mt, ife) - 2.d0*x_st(ms,mt, ife)*y_s(ms,mt, ife)*y_t(ms,mt, ife)   &
-                + y_st(ms,mt, ife)*(x_s(ms,mt, ife)*y_t(ms,mt, ife) + x_t(ms,mt, ife)*y_s(ms,mt, ife))                                               &
-                + x_tt(ms,mt, ife)*y_s(ms,mt, ife)**2 - y_tt(ms,mt, ife)*x_s(ms,mt, ife)*y_s(ms,mt, ife)) / xjac
+        xjac_x  = (x_ss(ms,mt,ife)*y_t(ms,mt,ife)**2 - y_ss(ms,mt,ife)*x_t(ms,mt,ife)*y_t(ms,mt,ife) - 2.d0*x_st(ms,mt,ife)*y_s(ms,mt,ife)*y_t(ms,mt,ife)   &
+                + y_st(ms,mt,ife)*(x_s(ms,mt,ife)*y_t(ms,mt,ife) + x_t(ms,mt,ife)*y_s(ms,mt,ife))                                               &
+                + x_tt(ms,mt,ife)*y_s(ms,mt,ife)**2 - y_tt(ms,mt,ife)*x_s(ms,mt,ife)*y_s(ms,mt,ife)) / xjac
 
-        xjac_y  = (y_tt(ms,mt, ife)*x_s(ms,mt, ife)**2 - x_tt(ms,mt, ife)*y_s(ms,mt, ife)*x_s(ms,mt, ife) - 2.d0*y_st(ms,mt, ife)*x_t(ms,mt, ife)*x_s(ms,mt, ife)   &
-                + x_st(ms,mt, ife)*(y_t(ms,mt, ife)*x_s(ms,mt, ife) + y_s(ms,mt, ife)*x_t(ms,mt, ife))                                               &
-                + y_ss(ms,mt, ife)*x_t(ms,mt, ife)**2 - x_ss(ms,mt, ife)*y_t(ms,mt, ife)*x_t(ms,mt, ife)) / xjac
+        xjac_y  = (y_tt(ms,mt,ife)*x_s(ms,mt,ife)**2 - x_tt(ms,mt,ife)*y_s(ms,mt,ife)*x_s(ms,mt,ife) - 2.d0*y_st(ms,mt,ife)*x_t(ms,mt,ife)*x_s(ms,mt,ife)   &
+                + x_st(ms,mt,ife)*(y_t(ms,mt,ife)*x_s(ms,mt,ife) + y_s(ms,mt,ife)*x_t(ms,mt,ife))                                               &
+                + y_ss(ms,mt,ife)*x_t(ms,mt,ife)**2 - x_ss(ms,mt,ife)*y_t(ms,mt,ife)*x_t(ms,mt,ife)) / xjac
 
-        BigR    = x_g(ms,mt, ife)
+        BigR    = x_g(ms,mt,ife)
         BigR_x  = 1.d0
         
         ! Loop mp, i, j
     
-              ps0    = eq_g(mp,var_psi,ms,mt, ife)
+              ps0    = eq_g(mp,var_psi,ms,mt,ife)
               ps0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_psi,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_psi,ms,mt,ife) ) / xjac
               ps0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,var_psi,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_psi,ms,mt,ife) ) / xjac
               ps0_p  = eq_p(mp,var_psi,ms,mt,ife)
@@ -830,7 +841,8 @@ module mod_elt_matrix_fft
                 
                 T0_corr     = 0.d0
                 dT0_corr_dT = 0.d0
-              
+                d2T0_corr_dT2 = 0.d0
+           
                 Ti0    = eq_g(mp,var_Ti,ms,mt,ife)
                 Ti0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_Ti,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_Ti,ms,mt,ife) ) / xjac
                 Ti0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,var_Ti,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_Ti,ms,mt,ife) ) / xjac
@@ -842,29 +854,30 @@ module mod_elt_matrix_fft
                 Ti0_st = eq_st(mp,var_Ti,ms,mt,ife)
                                                                   ! Factors of 2 come because correction is made on total T
                 Ti0_corr     = corr_neg_temp(Ti0*2.d0) / 2.d0     ! For use in eta(T), visco(T), ...
-                dTi0_corr_dT = dcorr_neg_temp_dT(Ti0*2.d0) / 2.d0 ! Improve the correction
+                dTi0_corr_dT = dcorr_neg_temp_dT(Ti0*2.d0)        ! Improve the correction 
               
                 Te0    = eq_g(mp,var_Te,ms,mt,ife)
-                Te0_x  = (   y_t(ms,mt, ife) * eq_s(mp,var_Te,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_Te,ms,mt,ife) ) / xjac
-                Te0_y  = ( - x_t(ms,mt, ife) * eq_s(mp,var_Te,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_Te,ms,mt,ife) ) / xjac
+                Te0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_Te,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_Te,ms,mt,ife) ) / xjac
+                Te0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,var_Te,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_Te,ms,mt,ife) ) / xjac
                 Te0_p  = eq_p(mp,var_Te,ms,mt,ife)
                 Te0_s  = eq_s(mp,var_Te,ms,mt,ife)
                 Te0_t  = eq_t(mp,var_Te,ms,mt,ife)
                 Te0_ss = eq_ss(mp,var_Te,ms,mt,ife)
                 Te0_tt = eq_tt(mp,var_Te,ms,mt,ife)
                 Te0_st = eq_st(mp,var_Te,ms,mt,ife)
-                                                                  ! Factors of 2 come because correction is made on total T
-                Te0_corr     = corr_neg_temp(Te0*2.d0) / 2.d0     ! For use in eta(T), visco(T), ...
-                dTe0_corr_dT = dcorr_neg_temp_dT(Te0*2.d0) / 2.d0 ! Improve the correction
+                                                                    ! Factors of 2 come because correction is made on total T
+                Te0_corr       = corr_neg_temp(Te0*2.d0) / 2.d0     ! For use in eta(T), visco(T), ...
+                dTe0_corr_dT   = dcorr_neg_temp_dT(Te0*2.d0)        ! Improve the correction 
+            d2Te0_corr_dT2 = 2.0 * d2corr_neg_temp_dT2(Te0*2.d0)  
     
-                zTi   =   eq_zTi(ms,mt, ife)
-                zTi_x = dTi_dpsi(ms,mt, ife) * ps0_x
-                zTi_y = dTi_dpsi(ms,mt, ife) * ps0_y
-                zTe   =   eq_zTe(ms,mt, ife)
-                zTe_x = dTe_dpsi(ms,mt, ife) * ps0_x
-                zTe_y = dTe_dpsi(ms,mt, ife) * ps0_y
-                zn_x  =  dn_dpsi(ms,mt, ife) * ps0_x
-                zn_y  =  dn_dpsi(ms,mt, ife) * ps0_y
+                zTi   =   eq_zTi(ms,mt,ife)
+                zTi_x = dTi_dpsi(ms,mt,ife) * ps0_x
+                zTi_y = dTi_dpsi(ms,mt,ife) * ps0_y
+                zTe   =   eq_zTe(ms,mt,ife)
+                zTe_x = dTe_dpsi(ms,mt,ife) * ps0_x
+                zTe_y = dTe_dpsi(ms,mt,ife) * ps0_y
+                zn_x  =  dn_dpsi(ms,mt,ife) * ps0_x
+                zn_y  =  dn_dpsi(ms,mt,ife) * ps0_y
     
                 Tie_min_neg = 0.5*T_min_neg
               else ! (with_TiTe = .f.), i.e. with single temperature *****************************************
@@ -879,9 +892,10 @@ module mod_elt_matrix_fft
                 T0_tt = eq_tt(mp,var_T,ms,mt,ife)
                 T0_st = eq_st(mp,var_T,ms,mt,ife)
               
-                T0_corr     = corr_neg_temp(T0)     ! For use in eta(T), visco(T), ...
-                dT0_corr_dT = dcorr_neg_temp_dT(T0) ! Improve the correction
-    
+                T0_corr       = corr_neg_temp(T0)       ! For use in eta(T), visco(T), ...
+                dT0_corr_dT   = dcorr_neg_temp_dT(T0)   ! Improve the correction
+                d2T0_corr_dT2 = d2corr_neg_temp_dT2(T0) 
+
                 Ti0    = T0    / 2.d0
                 Ti0_x  = T0_x  / 2.d0
                 Ti0_y  = T0_y  / 2.d0
@@ -905,9 +919,10 @@ module mod_elt_matrix_fft
                 Te0_tt = Ti0_tt
                 Te0_st = Ti0_st
     
-                Te0_corr     = T0_corr / 2.d0     ! For use in eta(T), visco(T), ...
-                dTe0_corr_dT = dT0_corr_dT / 2.d0 ! Improve the correction
-    
+                Te0_corr       = T0_corr / 2.d0       ! For use in eta(T), visco(T), ...
+                dTe0_corr_dT   = dT0_corr_dT / 2.d0   ! Improve the correction
+                d2Te0_corr_dT2 = d2T0_corr_dT2 / 2.d0
+
                 zTi   =   eq_zT(ms,mt,ife)         / 2.d0
                 zTi_x = dT_dpsi(ms,mt,ife) * ps0_x / 2.d0
                 zTi_y = dT_dpsi(ms,mt,ife) * ps0_y / 2.d0
@@ -940,6 +955,23 @@ module mod_elt_matrix_fft
                 Vpar0_tt = 0.d0
               end if
     
+              !> kinetics extension ---------------------------------
+
+              !> kinetic neutrals or kinetic impurities
+              if (use_ncs .or. use_ics) then
+                if (use_ncs) aux_rho0 = eq_aux_g(mp,rho_idx_kin,ms,mt,ife)
+                aux_E0       = eq_aux_g(mp,E_idx_kin,ms,mt,ife)
+                aux_mom_par0 = eq_aux_g(mp,mom_par_idx_kin,ms,mt,ife)
+              end if
+
+              !> kinetic runaway electrons 
+              if (use_rep) then !> kinetic RE pressure coupling scheme
+                aux_P_par_re      = ( - x_t(ms,mt,ife) * eq_aux_s(mp,P_par_idx_kin,ms,mt,ife) + x_s(ms,mt,ife) * eq_aux_t(mp,P_par_idx_kin,ms,mt,ife) ) / xjac
+                aux_P_perp_re     = ( - x_t(ms,mt,ife) * eq_aux_s(mp,P_perp_idx_kin,ms,mt,ife) + x_s(ms,mt,ife) * eq_aux_t(mp,P_perp_idx_kin,ms,mt,ife) ) / xjac
+                aux_jre           = eq_aux_g(mp,j_Phi_idx_kin,ms,mt,ife)
+                aux_jre_ind       = aux_jre
+              endif
+
               if (with_neutrals) then
                 rn0      = eq_g(mp,var_rhon,ms,mt,ife)
                 rn0_x    = (   y_t(ms,mt,ife) * eq_s(mp,var_rhon,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_rhon,ms,mt,ife) ) / xjac    
@@ -1037,7 +1069,7 @@ module mod_elt_matrix_fft
                       - xjac_y * (- ps0_s * x_t(ms,mt,ife) + ps0_t * x_s(ms,mt,ife) )  / xjac**2
     
               ps0_xy = (- ps0_ss * y_t(ms,mt,ife)*x_t(ms,mt,ife) - ps0_tt * x_s(ms,mt,ife)*y_s(ms,mt,ife)                     &
-                      + ps0_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt, ife)*x_s(ms,mt, ife)  )                          &
+                      + ps0_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt,ife)*x_s(ms,mt,ife)  )                          &
                       - ps0_s  * (x_st(ms,mt,ife)*y_t(ms,mt,ife) - x_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
                       - ps0_t * (x_st(ms,mt,ife)*y_s(ms,mt,ife)  - x_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )  / xjac**2             &
                       - xjac_x * (- ps0_s * x_t(ms,mt,ife) + ps0_t * x_s(ms,mt,ife) )   / xjac**2
@@ -1640,6 +1672,8 @@ module mod_elt_matrix_fft
     
               ! --- Particle diffusivities
               D_prof   = get_dperp (psi_norm)
+              D_par_local     = D_par
+              D_par_local_imp = D_par_imp
               D_perp_num_psin = D_perp_num +                                                  &
                                 D_perp_num_tanh * 0.5d0*(1.d0-                                &
                                 tanh((psi_norm-D_perp_num_tanh_psin)/D_perp_num_tanh_sig))
@@ -1655,18 +1689,18 @@ module mod_elt_matrix_fft
               endif
               ! --- Increase diffusivity if very small density
               if ((r0-rimp0) .lt. D_prof_neg_thresh) then
-                D_prof  = D_prof_neg
-                D_par   = D_prof_neg
+                D_prof         = D_prof_neg
+                D_par_local     = D_prof_neg
               endif
               if (rimp0 .lt. D_prof_imp_neg_thresh) then
-                D_prof_imp  = D_prof_neg
-                D_par_imp   = D_prof_neg
+                D_prof_imp     = D_prof_neg
+                D_par_local_imp = D_prof_neg
               endif
               if ((r0 .lt. D_prof_tot_neg_thresh) .and. ((r0-rimp0) .ge. D_prof_neg_thresh)) then
-                D_prof  = D_prof_neg
-                D_par   = D_prof_neg
-                D_prof_imp  = D_prof_neg
-                D_par_imp   = D_prof_neg
+                D_prof         = D_prof_neg
+                D_par_local     = D_prof_neg
+                D_prof_imp     = D_prof_neg
+                D_par_local_imp = D_prof_neg
               endif
     
               Dn0x = D_neutral_x      
@@ -1691,27 +1725,27 @@ module mod_elt_matrix_fft
 
               end if
               ! --- Increase diffusivity if very small temperature
-              if ( with_TiTe ) then
-                if (Ti0 .lt. ZK_i_prof_neg_thresh) then
-                  ZKi_prof = ZK_i_prof_neg
-                end if
-                if (Te0 .lt. ZK_e_prof_neg_thresh) then
-                  ZKe_prof = ZK_e_prof_neg
-                end if
-              else ! (with_TiTe = .f.), i.e. with single temperature
-                if (T0 .lt. ZK_prof_neg_thresh) then
-                  ZK_prof = ZK_prof_neg
-                end if
-              endif ! (with_TiTe)
+              !if ( with_TiTe ) then
+              !  if (Ti0 .lt. ZK_i_prof_neg_thresh) then
+              !    ZKi_prof = ZK_i_prof_neg
+              !  end if
+              !  if (Te0 .lt. ZK_e_prof_neg_thresh) then
+              !    ZKe_prof = ZK_e_prof_neg
+              !  end if
+              !else ! (with_TiTe = .f.), i.e. with single temperature
+              !  if (T0 .lt. ZK_prof_neg_thresh) then
+              !    ZK_prof = ZK_prof_neg
+              !  end if
+              !endif ! (with_TiTe)
     
               ! --- Parallel momentum source
               Vt0   = V_source(ms,mt,ife)
               if (normalized_velocity_profile) then
-                Vt0_x = dV_dpsi_source(ms,mt, ife)*ps0_x
-                Vt0_y = dV_dz_source(ms,mt, ife)+dV_dpsi_source(ms,mt, ife)*ps0_y
+                Vt0_x = dV_dpsi_source(ms,mt,ife)*ps0_x
+                Vt0_y = dV_dz_source(ms,mt,ife)+dV_dpsi_source(ms,mt,ife)*ps0_y
               else
-                Omega_tor0_x = dV_dpsi_source(ms,mt, ife)*ps0_x
-                Omega_tor0_y = dV_dz_source(ms,mt, ife)+dV_dpsi_source(ms,mt, ife)*ps0_y
+                Omega_tor0_x = dV_dpsi_source(ms,mt,ife)*ps0_x
+                Omega_tor0_y = dV_dz_source(ms,mt,ife)+dV_dpsi_source(ms,mt,ife)*ps0_y
               endif
     
               ! --- Particle source from pellet
@@ -1730,25 +1764,29 @@ module mod_elt_matrix_fft
               endif
     
               ! ------------
-              ! --- Neutrals: source (e.g. from MGI or SPI) and related atomic coefficients
-          
-              ksiion = central_density * 1.d20 * ksi_ion  ! Ionization energy 
+              ! --- Neutrals (can be fluid or kinetic, but the two are currently not compatible)
+              !     - both types exchanges density, mom. and energy with the fluid plasma 
+              !     - use of fluid neutrals leads to additional equations to be solved in this module  
+              !     - the kinetic neutrals are handled by modules in the /particles/ folder
+
+              ksi_ion_norm = central_density * 1.d20 * ksi_ion  ! Ionization energy 
     
               if (with_neutrals) then
     
-                call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT,        &
-                                            LradDcont_T, dLradDcont_dT, LradDrays_T, dLradDrays_dT, GAMMA, r0, rn0, .true.)
+                call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, &
+                                            LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, GAMMA, r0, rn0, .true.)
     
                 if (.not. with_TiTe) then
                   ! --- Transform derivatives on Te to derivatives in total T
-                  dSion_dT      = dSion_dT      / 2.d0
-                  dSrec_dT      = dSrec_dT      / 2.d0
-                  dLradDrays_dT = dLradDrays_dT / 2.d0
-                  dLradDcont_dT = dLradDcont_dT / 2.d0
+                  dSion_dT           = dSion_dT      / 2.d0
+                  dSrec_dT           = dSrec_dT      / 2.d0
+                  dLradDrays_dT      = dLradDrays_dT / 2.d0
+                  dLradDcont_dT      = dLradDcont_dT / 2.d0
+                  dLradDcont_dT_corr = dLradDcont_dT_corr / 2.d0
                 endif
         
                 !--------------------------------------------------------
-                ! --- Source of neutrals, e.g. from MGI/SPI
+                ! --- Source of fluid neutrals, e.g. from MGI/SPI
                 !--------------------------------------------------------
           
                 source_neutral       = 0.d0; source_neutral_arr       = 0.d0
@@ -1776,17 +1814,33 @@ module mod_elt_matrix_fft
               
                 source_neutral       = max(0.,source_neutral)
                 source_neutral_drift = max(0.,source_neutral_drift)
-    
+              else if (use_ncs .and. use_kin_recomb_global) then !< using kinetic neutrals (current not compatible with fluid neutrals)
+            
+                call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr,gamma)  
+                
+                !> following terms are handled on the kinetic side (mod_particle_evolution.f90)
+                LradDrays_T   = 0.d0
+                dLradDrays_dT = 0.d0
+
+                if (.not. with_TiTe) then
+                  ! --- Transform derivatives on Te to derivatives in total T
+                  dSion_dT           = dSion_dT      / 2.d0
+                  dSrec_dT           = dSrec_dT      / 2.d0
+                  dLradDcont_dT      = dLradDcont_dT / 2.d0
+                  dLradDcont_dT_corr = dLradDcont_dT_corr / 2.d0
+                endif
               else ! no neutrals (neutral terms are always multiplied by one of these coefficients)
                 
-                Sion_T        = 0.d0
-                dSion_dT      = 0.d0 
-                Srec_T        = 0.d0
-                dSrec_dT      = 0.d0
-                LradDcont_T   = 0.d0 
-                dLradDcont_dT = 0.d0
-                LradDrays_T   = 0.d0 
-                dLradDrays_dT = 0.d0
+                Sion_T             = 0.d0
+                dSion_dT           = 0.d0 
+                Srec_T             = 0.d0
+                dSrec_dT           = 0.d0
+                LradDcont_T        = 0.d0 
+                dLradDcont_dT      = 0.d0
+                LradDcont_corr     = 0.d0
+                dLradDcont_dT_corr = 0.d0
+                LradDrays_T        = 0.d0 
+                dLradDrays_dT      = 0.d0
     
               endif  ! with_neutrals
               ! ------------
@@ -2074,7 +2128,7 @@ module mod_elt_matrix_fft
                              + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (r0_corr*rn0*Sion_T) &
                              + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))
                       src_pe = src_pe                                        &
-                             - ksiion  * r0_corr * rn0_corr * Sion_T         &
+                             - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
                              - r0_corr * rn0_corr * LradDrays_T              &
                              - r0_corr * r0_corr  * LradDcont_T
                     endif
@@ -2092,7 +2146,7 @@ module mod_elt_matrix_fft
                     if(with_neutrals)then
                       src_p = src_p                                                      &
                             + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
-                            - ksiion  * r0_corr * rn0_corr * Sion_T                      &
+                            - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
                             - r0_corr * rn0_corr * LradDrays_T                           &
                             - r0_corr * r0_corr  * LradDcont_T                           &
                             - r0_corr * frad_bg
@@ -2167,6 +2221,7 @@ module mod_elt_matrix_fft
                 Bgrad_rho_star   = ( v_x  * ps0_y - v_y  * ps0_x ) / BigR                         
                 Bgrad_rho_k_star = ( F0 / BigR * v_p )           / BigR                           
                 Bgrad_rho        = ( F0 / BigR * r0_p +  r0_x * ps0_y - r0_y * ps0_x ) / BigR
+                Bgrad_vpar       = ( F0 / BigR * vpar0_p +  vpar0_x * ps0_y - vpar0_y * ps0_x ) / BigR
                 Bgrad_rhoimp     = ( F0 / BigR * rimp0_p + rimp0_x * ps0_y - rimp0_y * ps0_x ) / BigR
     
                 Bgrad_T_star     = ( v_x  * ps0_y - v_y  * ps0_x ) / BigR                         
@@ -2197,7 +2252,7 @@ module mod_elt_matrix_fft
                 !#  Induction Equation                                                                             #
                 !###################################################################################################
     
-                rhs_ij(var_psi) = v * eta_T  * (zj0 - current_source(ms,mt, ife) - Jb)/ BigR           * xjac * tstep * factor(var_psi,1) &
+                rhs_ij(var_psi) = v * eta_T  * (zj0 - current_source(ms,mt,ife) - Jb)/ BigR           * xjac * tstep * factor(var_psi,1) &
                           + v * (ps0_s * u0_t - ps0_t * u0_s)                                            * tstep * factor(var_psi,2) &
                           - v * F0 / BigR  * u0_p                                                 * xjac * tstep * factor(var_psi,2) &
                           + eta_num_T * (v_x * zj0_x + v_y * zj0_y)                               * xjac * tstep * factor(var_psi,3) &
@@ -2205,8 +2260,11 @@ module mod_elt_matrix_fft
                           - v * tauIC*2./(r0_corr*BB2) * F0**2/BigR**2 * (ps0_s * Pe0_t - ps0_t * Pe0_s) * tstep * factor(var_psi,4) &
                           + v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * Pe0_p                    * xjac * tstep * factor(var_psi,4) &
     
-                          + zeta * v * delta_g(mp,var_psi,ms,mt,ife) / BigR                           * xjac * factor(var_psi,5)
-    
+                          + zeta * v * delta_g(mp,var_psi,ms,mt,ife) / BigR                           * xjac * factor(var_psi,5) &
+
+                ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                          - v * eta_T  * aux_jre_ind / BigR                                           * xjac * tstep * factor(var_psi,6) 
+                ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
     
                 !###################################################################################################
                 !#  Perpendicular Momentum Equation                                                                #
@@ -2243,9 +2301,14 @@ module mod_elt_matrix_fft
                             + visco_T   * bigR * W_dia * (v_xx + v_x/bigR + v_yy)                              * xjac * tstep * factor(var_u,8) &
     
                             - zeta * BigR * r0_hat * (v_x * delta_u_x + v_y * delta_u_y) * xjac * factor(var_u,9)      &
-    
+
+                            + (1.d0 - delta_n_convection) * (   &
+                               + BigR**3*((r0+alpha_e*rimp0) * rn0 * Sion_T)*(v_x * u0_x + v_y * u0_y)  * xjac * tstep * factor(var_u,10) & ! Density source from ionization
+                               - BigR**3*((r0+alpha_e*rimp0) * (r0-rimp0) * Srec_T)*(v_x * u0_x + v_y * u0_y)  * xjac * tstep * factor(var_u,10) & ! Density sink by recombination
+                              )  &
+
                             ! Not to be included in conservative form
-                            + BigR**3 * (particle_source(ms,mt, ife)+source_pellet+source_bg_drift+source_imp_drift) * (v_x * u0_x + v_y * u0_y) * xjac* tstep* factor(var_u,10)  &
+                            + BigR**3 * (particle_source(ms,mt,ife)+source_pellet+source_bg_drift+source_imp_drift) * (v_x * u0_x + v_y * u0_y) * xjac* tstep* factor(var_u,10)  &
                                       * (1.d0 - fact_conservative_u)  &          
     
                             ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
@@ -2256,8 +2319,11 @@ module mod_elt_matrix_fft
                                 + BigR * F0 * (r0 * vpar0_p + vpar0 * r0_p) * (v_x * u0_x + v_y * u0_y)          * xjac * tstep &
                                 + BigR**2 * r0 * (vpar0_x * ps0_y - vpar0_y * ps0_x) * (v_x * u0_x + v_y * u0_y) * xjac * tstep &
                                 + BigR**2 * vpar0 * (r0_x * ps0_y - r0_y * ps0_x)    * (v_x * u0_x + v_y * u0_y) * xjac * tstep &
-                              ) * factor(var_u,10)   
-                
+                              ) * factor(var_u,10) &
+
+                          ! --------------------------------------   from kinetic coupling -------------------------------------------------
+                            - v * (aux_P_par_re + aux_P_perp_re) *   BigR              * xjac * tstep * factor(var_u,12)
+                          ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
                 !------------------------------------------------------------------------ NEO
                 if (NEO) then
                   rhs_ij(var_u) = rhs_ij(var_u)  + amu_neo_prof(ms,mt,ife)*BB2/((Btheta2+epsil)**2)     &
@@ -2288,8 +2354,8 @@ module mod_elt_matrix_fft
                 rhs_ij(var_rho)  = v * BigR * (particle_source(ms,mt,ife) + source_pellet + source_bg_drift + source_imp_drift)               * xjac * tstep * factor(var_rho,1) &
                           + v * BigR**2 * ( r0_s * u0_t - r0_t * u0_s)                                                              * tstep * factor(var_rho,2) &
                           + v * 2.d0 * BigR * r0 * u0_y                                                                      * xjac * tstep * factor(var_rho,3) &
-                          - ((D_par+D_par_sc_num*tau_sc) - D_prof)  * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp) * xjac * tstep * factor(var_rho,4) &
-                          - ((D_par_imp+D_par_imp_sc_num*tau_sc) - D_prof_imp)  * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp * xjac * tstep * factor(var_rho,4) &
+                          - ((D_par_local+D_par_sc_num*tau_sc) - D_prof)  * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp) * xjac * tstep * factor(var_rho,4) &
+                          - ((D_par_local_imp+D_par_imp_sc_num*tau_sc) - D_prof_imp)  * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp * xjac * tstep * factor(var_rho,4) &
                           - D_prof * BigR  * (v_x*(r0_x-rimp0_x) + v_y*(r0_y-rimp0_y)                  )                     * xjac * tstep * factor(var_rho,5) &
                           - D_prof_imp * BigR  * (v_x*rimp0_x + v_y*rimp0_y                            )                     * xjac * tstep * factor(var_rho,5) & 
                           - v * F0 / BigR * Vpar0 * r0_p                                                                     * xjac * tstep * factor(var_rho,6) &
@@ -2303,17 +2369,21 @@ module mod_elt_matrix_fft
                           - v * (r0+alpha_e*rimp0) * (r0-rimp0) * BigR * Srec_T                                              * xjac * tstep * factor(var_rho,9) &
                           
                           + zeta * v * delta_g(mp,var_rho,ms,mt,ife) * BigR                                                      * xjac         * factor(var_rho,10)&
+
+                          - D_perp_num_psin*(v_xx + v_x/Bigr + v_yy)*(r0_xx + r0_x/Bigr + r0_yy) * BigR                                 * xjac * tstep * factor(var_rho,11)&
+
+                          - tgnum_rho * 0.25d0 * BigR**3 * (r0_x * u0_y - r0_y * u0_x)                                                                                     &
+                                                    * ( v_x * u0_y - v_y * u0_x) * xjac * tstep * tstep                                             * factor(var_rho,12)&
+                          - tgnum_rho * 0.25d0 / BigR * vpar0**2                                                                                                           &
+                                 * (r0_x * ps0_y - r0_y * ps0_x + F0 / BigR * r0_p)                                                                                     &
+                                 * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * tstep * tstep                                          * factor(var_rho,12)&
+
+                        ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                          + v * BigR * aux_rho0                                                                                         * xjac * tstep * factor(var_rho,13) 
+                        ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
     
-                          - D_perp_num_psin*(v_xx + v_x/Bigr + v_yy)*(r0_xx + r0_x/Bigr + r0_yy) * BigR * xjac * tstep * factor(var_rho,11)&
-    
-                          - tgnum_rho * 0.25d0 * BigR**3 * (r0_x * u0_y - r0_y * u0_x)                              &
-                                                        * ( v_x * u0_y - v_y * u0_x) * xjac * tstep * tstep                                  * factor(var_rho,12)&
-                          - tgnum_rho * 0.25d0 / BigR * vpar0**2                                                    &
-                                    * (r0_x * ps0_y - r0_y * ps0_x + F0 / BigR * r0_p)                              &
-                                    * ( v_x * ps0_y -  v_y * ps0_x                   ) * xjac * tstep * tstep                               * factor(var_rho,12)
-    
-                rhs_ij_k(var_rho) = - ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp) * xjac * tstep * factor(var_rho,4) &
-                                - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp     * xjac * tstep * factor(var_rho,4) &
+                rhs_ij_k(var_rho) = - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp) * xjac * tstep * factor(var_rho,4) &
+                                - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp     * xjac * tstep * factor(var_rho,4) &
                                 - D_prof * BigR  * (                  v_p*(r0_p-rimp0_p) /BigR**2 )     * xjac * tstep * factor(var_rho,5) &
                                 - D_prof_imp * BigR  * (                  v_p*rimp0_p /BigR**2 )        * xjac * tstep * factor(var_rho,5) &
                           - tgnum_rho * 0.25d0 / BigR * vpar0**2 &
@@ -2366,7 +2436,8 @@ module mod_elt_matrix_fft
                                     + (1.d0 - delta_n_convection) * (     &
                                       - v *((r0+alpha_e*rimp0) * rn0 * Sion_T) * vpar0 * BB2 * BigR                * xjac * tstep * factor(var_vpar,7)&
                                       + v *((r0+alpha_e*rimp0) * (r0-rimp0) * Srec_T) * vpar0 * BB2 * BigR         * xjac * tstep * factor(var_vpar,8)&
-                                      ) 
+                                      ) &
+                                    - visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar * Bgrad_rho_star  
                         
                   if (normalized_velocity_profile) then
                     rhs_ij(var_vpar) = rhs_ij(var_vpar) - (visco_par + visco_par_sc_num * tau_sc) * (v_x * (vpar0_x-Vt0_x) + v_y * (vpar0_y-Vt0_y)) * BigR* xjac * tstep * factor(var_vpar,9 ) 
@@ -2391,9 +2462,14 @@ module mod_elt_matrix_fft
     
                     - tgnum_vpar * 0.25d0 * vpar0 * Vpar0**2 * BB2 * fact_conservative_u &
                               * (-(ps0_s * r0_t - ps0_t * r0_s)/xjac + F0 / BigR * r0_p) / BigR  &
-                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_vpar,6)
-    
+                              * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_vpar,6)&
                 !===============================End of new TG_num terms============================
+                    - visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar * Bgrad_rho_k_star             * xjac * tstep * factor(var_vpar,9)& 
+
+                ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                  - v * aux_rho0 * vpar0 * BB2 * BigR * (1.d0 - fact_conservative_u)                     * xjac * tstep * factor(var_vpar,11) &
+                  + v * BigR * aux_mom_par0                                                              * xjac * tstep * factor(var_vpar,12) 
+                ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
                 end if ! (with_vpar)
                 
     
@@ -2443,6 +2519,8 @@ module mod_elt_matrix_fft
                             + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (((r0+alpha_e*rimp0)*rn0*Sion_T))          * xjac * tstep * factor(var_Ti,10) &
                             + v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift)        * xjac * tstep * factor(var_Ti,10) &
                             + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)                   * xjac * tstep * factor(var_Ti,10) &
+                            + v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (particle_source(ms,mt,ife) + source_pellet)    * xjac * tstep * factor(var_Ti,10) &
+                            + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (particle_source(ms,mt,ife) + source_pellet)               * xjac * tstep * factor(var_Ti,10) &
                             !==============================End of friction terms=================
       
                             !============================Behold, the parallel viscous heating terms!=============
@@ -2508,7 +2586,11 @@ module mod_elt_matrix_fft
     
                                   + v * (GAMMA-1.d0) * eta_T_ohm * (zj0 / BigR)**2.d0         * BigR * xjac * tstep * factor(var_Te,9 ) &
       
-                                  - v * BigR * ksiion  * (r0+alpha_e*rimp0) * rn0 * Sion_T           * xjac * tstep * factor(var_Te,12) &
+                                  ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                  - v * (GAMMA-1.d0) * eta_T_ohm * (aux_jre / BigR)**2.d0         * BigR * xjac * tstep * factor(var_Te,9 ) &
+                                  ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+  
+                                  - v * BigR * ksi_ion_norm  * (r0+alpha_e*rimp0) * rn0 * Sion_T                    * xjac * tstep * factor(var_Te,12) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * LradDrays_T * xjac * tstep * factor(var_Te,13) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_T * xjac * tstep * factor(var_Te,14) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * frad_bg                * xjac * tstep * factor(var_Te,15) &
@@ -2565,9 +2647,9 @@ module mod_elt_matrix_fft
                             - (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar0_p           * xjac * tstep * factor(var_Te,17)&
     
                               ! New diffusive flux of the ionization potential energy for impurities
-                            - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_Te,17)&
+                            - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_Te,17)&
                             - (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (v_x*(rimp0_x) + v_y*(rimp0_y)                                     )       * xjac * tstep * factor(var_Te,17)&
-                            - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_Te,17)&
+                            - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_Te,17)&
                             - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*(r0_x-rimp0_x) + v_y*(r0_y-rimp0_y)                                 )  * xjac * tstep * factor(var_Te,17)&
                   !==============================End of ionization energy terms=================
                             + zeta * v * alpha_e * Te0 * delta_g(mp,var_rhoimp,ms,mt,ife) * BigR    * xjac         * factor(var_Te,10)
@@ -2585,9 +2667,9 @@ module mod_elt_matrix_fft
                   if (with_impurities) then
                     rhs_ij_k(var_Te) = rhs_ij_k(var_Te) + &
                     !===================== Additional terms from ionization energy terms============
-                                    - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_Te,17)&
+                                    - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_Te,17)&
                                     - (GAMMA - 1.) * E_ion * D_prof_imp * BigR * (                                + v_p*(rimp0_p) /BigR**2 )                   * xjac * tstep * factor(var_Te,17)&
-                                    - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_Te,17)&
+                                    - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_Te,17)&
                                     - (GAMMA - 1.) * E_ion_bg * D_prof * BigR * (                                 + v_p*(r0_p-rimp0_p) /BigR**2 )              * xjac * tstep * factor(var_Te,17)
                     !==============================End of ionization energy terms=================
                   endif
@@ -2621,12 +2703,18 @@ module mod_elt_matrix_fft
                                 - ZK_perp_num_psin*  (v_xx + v_x/Bigr + v_yy)*(T0_xx + T0_x/Bigr + T0_yy) * BigR * xjac * tstep * factor(var_T,7 ) &
                                 
                                 + v * (GAMMA-1.d0) * eta_T_ohm * (zj0 / BigR)**2.d0         * BigR * xjac * tstep * factor(var_T,9 ) &
+
+                                ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                - v * (GAMMA-1.d0) * eta_T_ohm * (aux_jre / BigR)**2.d0     * BigR * xjac * tstep * factor(var_T,9 ) &
+                                ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
     
                                 !===================== Additional terms from friction terms============
                                 + v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * ((r0+alpha_e*rimp0)*rn0*Sion_T) * xjac * tstep * factor(var_T,11) &
                                 + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (((r0+alpha_e*rimp0)*rn0*Sion_T))   * xjac * tstep * factor(var_T,11) &
                                 + v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) * xjac * tstep * factor(var_T,11) &
                                 + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)            * xjac * tstep * factor(var_T,11) &
+                                + v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (particle_source(ms,mt,ife) + source_pellet) * xjac * tstep * factor(var_T,11) &
+                                + v * BigR * ((GAMMA - 1.)/2.) * vv2 * (particle_source(ms,mt,ife) + source_pellet)            * xjac * tstep * factor(var_T,11) &
                                 !==============================End of friction terms=================
     
                                 !============================Behold, the parallel viscous heating terms!=============
@@ -2639,11 +2727,12 @@ module mod_elt_matrix_fft
                                 -(GAMMA-1.) * v * visco_T_heating *  (u0_x * u0_xpp + u0_y * u0_ypp)        * visco_fact_new * BigR * xjac * tstep * factor(var_T,20) &
                                 !============================End perpendicular viscous heating terms=================
     
-                                - v * BigR * ksiion  * (r0+alpha_e*rimp0) * rn0 * Sion_T           * xjac * tstep * factor(var_T,12) &
+                                - v * BigR * ksi_ion_norm  * (r0+alpha_e*rimp0) * rn0 * Sion_T           * xjac * tstep * factor(var_T,12) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * LradDrays_T * xjac * tstep * factor(var_T,13) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_T * xjac * tstep * factor(var_T,14) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * frad_bg                * xjac * tstep * factor(var_T,15) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad      * xjac * tstep * factor(var_T,16) &
+                                -(GAMMA-1.) * v * 0.5d0 * T0 * BigR * r0_corr * r0_corr * Srec_T                  * xjac * tstep * factor(var_T,23) & ! ion thermal energy lost from plasma due to recombination
                                 ! Additional energy teleportation term for plasmoid drift
                                 + v * BigR * power_dens_teleport_ju                                * xjac * tstep * factor(var_T,18) &
                                 
@@ -2663,7 +2752,13 @@ module mod_elt_matrix_fft
                                 + zeta * v * T0      * delta_g(mp,var_rho,ms,mt,ife) * BigR            * xjac * factor(var_T,10)                     &
                                 +implicit_heat_source*(gamma-1.d0)*v &
                                 * (0.5d0*T_min_neg*(1 + exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) )) -min(T0,T_min_neg)) &
-                                *                                                                                 xjac*tstep*BigR  * factor(var_T,20)   
+                                *                                                                                 xjac*tstep*BigR  * factor(var_T,20) &
+
+                                ! --------------------------------------- from kinetic coupling -------------------------------------------------
+                                + v * BigR * aux_E0                                                                         * xjac * tstep * factor(var_T,24) &
+                                + (gamma-1.d0)*0.5d0 * v * aux_rho0                                 * vpar0**2 * BB2 * BigR * xjac * tstep * factor(var_T,25) &
+                                - (gamma-1.d0)*v * aux_mom_par0 * vpar0 * BigR                                              * xjac * tstep * factor(var_T,26) 
+                                ! --------------------------------- end of terms from kinetic coupling ------------------------------------------
     
                   if (with_impurities) then
                     rhs_ij(var_T) = rhs_ij(var_T) + &
@@ -2693,9 +2788,9 @@ module mod_elt_matrix_fft
                                 - (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar0_p           * xjac * tstep * factor(var_T,17)&
         
                                   ! New diffusive flux of the ionization potential energy for impurities
-                                - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_T,17)&
+                                - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_T,17)&
                                 - (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (v_x*(rimp0_x) + v_y*(rimp0_y)                                     )       * xjac * tstep * factor(var_T,17)&
-                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_T,17)&
+                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_T,17)&
                                 - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*(r0_x-rimp0_x) + v_y*(r0_y-rimp0_y)                                 )  * xjac * tstep * factor(var_T,17)&
                     !==============================End of ionization energy terms=================
                                 + zeta * v * alpha_imp * T0 * delta_g(mp,var_rhoimp,ms,mt,ife) * BigR * xjac * factor(var_T,10)
@@ -2714,9 +2809,9 @@ module mod_elt_matrix_fft
                   if (with_impurities) then
                     rhs_ij_k(var_T) = rhs_ij_k(var_T) + &
                     !===================== Additional terms from ionization energy terms============
-                                    - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_T,17)&
+                                    - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_T,17)&
                                     - (GAMMA - 1.) * E_ion * D_prof_imp * BigR * (                                + v_p*(rimp0_p) /BigR**2 )                   * xjac * tstep * factor(var_T,17)&
-                                    - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_T,17)&
+                                    - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_T,17)&
                                     - (GAMMA - 1.) * E_ion_bg * D_prof * BigR * (                                 + v_p*(r0_p-rimp0_p) /BigR**2 )              * xjac * tstep * factor(var_T,17)
                     !==============================End of ionization energy terms=================
                   endif
@@ -2758,7 +2853,7 @@ module mod_elt_matrix_fft
                   
                   rhs_ij(var_rhoimp) = & 
                                     ! The new diffusion scheme for the impurities
-                        - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_rhoimp,1)&
+                        - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_rhoimp,1)&
                                     ! The new diffusion scheme for the impurities
                         - D_prof_imp * BigR  * (v_x*(rimp0_x) + v_y*(rimp0_y)                                          )  * xjac * tstep * factor(var_rhoimp,2)&
                         
@@ -2788,7 +2883,7 @@ module mod_elt_matrix_fft
     
                   rhs_ij_k(var_rhoimp) =  & 
                                     ! The new diffusion scheme for the impurities
-                        - (D_par_imp-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp)             * xjac * tstep * factor(var_rhoimp,1)&
+                        - (D_par_local_imp-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp)             * xjac * tstep * factor(var_rhoimp,1)&
                         - D_prof_imp * BigR  * (            v_p * rimp0_p /BigR**2)                             * xjac * tstep * factor(var_rhoimp,2)&
                         
                         - tgnum_rhoimp * 0.25d0 / BigR * vpar0**2                                     &
@@ -2813,8 +2908,8 @@ module mod_elt_matrix_fft
                 if (use_fft) then
     
                   do ij = 1, n_var
-                    RHS_p(mp,index_ij+ij-1, ife) = RHS_p(mp,index_ij+ij-1, ife) + rhs_ij(ij)   * wst
-                    RHS_k(mp,index_ij+ij-1, ife) = RHS_k(mp,index_ij+ij-1, ife) + rhs_ij_k(ij) * wst
+                    RHS_p(mp,index_ij+ij-1,ife) = RHS_p(mp,index_ij+ij-1,ife) + rhs_ij(ij)   * wst
+                    RHS_k(mp,index_ij+ij-1,ife) = RHS_k(mp,index_ij+ij-1,ife) + rhs_ij_k(ij) * wst
                   enddo
     
                   !--- THIS IS ONLY USED FOR DIAGNOSTIC PURPOSES-------------------------
@@ -2829,7 +2924,7 @@ module mod_elt_matrix_fft
                 else
     
                   do ij = 1, n_var
-                    RHS(index_ij+(ij-1)*(n_tor_local), ife) = RHS(index_ij+(ij-1)*(n_tor_local), ife) &
+                    RHS(index_ij+(ij-1)*(n_tor_local),ife) = RHS(index_ij+(ij-1)*(n_tor_local),ife) &
                                                       + (rhs_ij(ij) + rhs_ij_k(ij)) * wst
                   enddo
                   !--- THIS IS ONLY USED FOR DIAGNOSTIC PURPOSES-------------------------
@@ -2930,6 +3025,9 @@ module mod_elt_matrix_fft
                       Bgrad_rho_rho_n    = ( F0 / BigR * rho_p ) / BigR
                       Bgrad_rhoimp_rhoimp   = ( rhoimp_x * ps0_y - rhoimp_y * ps0_x ) / BigR
                       Bgrad_rhoimp_rhoimp_n = ( F0 / BigR * rhoimp_p ) / BigR
+                      Bgrad_vpar_psi      = ( vpar0_x  * psi_y - vpar0_y  * psi_x ) / BigR
+                      Bgrad_vpar_vpar       = ( vpar_x * ps0_y - vpar_y * ps0_y ) / BigR
+
                       BB2_psi            = 2.d0 * (psi_x * ps0_x + psi_y * ps0_y ) /BigR**2
     
                       Pi0_x_rho  = rho_x  * Ti0 +       rho   * Ti0_x
@@ -2958,11 +3056,11 @@ module mod_elt_matrix_fft
                       endif
       
                       if (normalized_velocity_profile) then
-                        Vt_x_psi    = dV_dpsi_source(ms,mt, ife) * psi_x
-                        Vt_y_psi    = dV_dpsi_source(ms,mt, ife) * psi_y
+                        Vt_x_psi    = dV_dpsi_source(ms,mt,ife) * psi_x
+                        Vt_y_psi    = dV_dpsi_source(ms,mt,ife) * psi_y
                       else
-                        Omega_tor_x_psi = dV_dpsi_source(ms,mt, ife)*psi_x
-                        Omega_tor_y_psi = dV_dpsi_source(ms,mt, ife)*psi_y
+                        Omega_tor_x_psi = dV_dpsi_source(ms,mt,ife)*psi_x
+                        Omega_tor_y_psi = dV_dpsi_source(ms,mt,ife)*psi_y
                       endif
     
                       !###################################################################################################
@@ -2990,12 +3088,15 @@ module mod_elt_matrix_fft
                                   - v * tauIC*2. * rho /(r0_corr**2 * BB2) * F0**2/BigR**2 * (ps0_s * Pe0_t - ps0_t * Pe0_s) * theta * tstep &
                                   + v * tauIC*2. * rho /(r0_corr**2 * BB2) * F0**3/BigR**3 * Pe0_p                    * xjac * theta * tstep &
                                   ! The density gradient term from Z_eff
-                                  - deta_dr0 * v * rho * (zj0-current_source(ms,mt, ife)-Jb) / BigR                        * xjac * theta * tstep
+                                  - deta_dr0 * v * rho * (zj0-current_source(ms,mt,ife)-Jb) / BigR                        * xjac * theta * tstep &
+                                  ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                  + deta_dr0 * v * rho * aux_jre_ind                    / BigR                        * xjac * theta * tstep 
+                                  ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
     
                       amat_n(var_psi,var_rho) = - v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * Te0  * rho_p           * xjac * theta * tstep 
     
                       if ( with_TiTe ) then ! (with_TiTe) **********************************************
-                        amat(var_psi,var_Te) = - deta_dT * v * Te * (zj0 - current_source(ms,mt, ife) - Jb)/ BigR * xjac  * theta * tstep &
+                        amat(var_psi,var_Te) = - deta_dT * v * Te * (zj0 - current_source(ms,mt,ife) - Jb)/ BigR * xjac  * theta * tstep &
                                       - deta_num_dT * Te * (v_x * zj0_x + v_y * zj0_y)              * xjac          * theta * tstep &
                                   + v * tauIC*2./(r0_corr*BB2) * F0**2/BigR**2 * r0 * (ps0_s * Te_t  - ps0_t * Te_s) * theta * tstep &
                                   + v * tauIC*2./(r0_corr*BB2) * F0**2/BigR**2 * Te * (ps0_s * r0_t - ps0_t * r0_s)  * theta * tstep &
@@ -3003,7 +3104,10 @@ module mod_elt_matrix_fft
     
                         amat_n(var_psi,var_Te) = - v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * r0 * Te_p     * xjac * theta * tstep
                       else ! (with_TiTe = .f.), i.e. with single temperature *********************************
-                        amat(var_psi,var_T) = - deta_dT * v * T * (zj0 - current_source(ms,mt, ife) - Jb)/ BigR    * xjac * theta * tstep &
+                        amat(var_psi,var_T) = - deta_dT * v * T * (zj0 - current_source(ms,mt,ife) - Jb)/ BigR    * xjac * theta * tstep &
+                                  ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                              + deta_dT * v * T * aux_jre_ind                       / BigR    * xjac * theta * tstep &
+                                  ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
                                       - deta_num_dT * T * (v_x * zj0_x + v_y * zj0_y)                        * xjac * theta * tstep &
                                   + v * tauIC/(r0_corr*BB2) * F0**2/BigR**2 * r0 * (ps0_s * T_t  - ps0_t * T_s)   * theta * tstep &
                                   + v * tauIC/(r0_corr*BB2) * F0**2/BigR**2 * T  * (ps0_s * r0_t - ps0_t * r0_s)  * theta * tstep &
@@ -3013,7 +3117,10 @@ module mod_elt_matrix_fft
                       end if ! (with_TiTe) *************************************************************
     
                       if (with_impurities) then
-                        amat(var_psi,var_rhoimp) = - deta_drimp0 * v * rhoimp * (zj0-current_source(ms,mt, ife)-Jb) / BigR * xjac * theta * tstep
+                        amat(var_psi,var_rhoimp) = - deta_drimp0 * v * rhoimp * (zj0-current_source(ms,mt,ife)-Jb) / BigR * xjac * theta * tstep &
+                              ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                               + deta_drimp0 * v * rhoimp * aux_jre_ind                    / BigR * xjac * theta * tstep
+                              ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
                       endif
     
                       !###################################################################################################
@@ -3202,7 +3309,13 @@ module mod_elt_matrix_fft
                                     + dvisco_dT * Te * (v_x*u0_xpp + v_y*u0_ypp)   * BigR       * visco_fact_new * xjac * theta * tstep  &
     
                                     - d2visco_dT2*Te * bigR * W_dia   * (v_x*Ti0_x + v_y*Ti0_y)  * xjac * theta * tstep  &
-                                    - dvisco_dT*Te   * bigR * W_dia   * (v_xx + v_x/bigR + v_yy) * xjac * theta * tstep
+                                    - dvisco_dT*Te   * bigR * W_dia   * (v_xx + v_x/bigR + v_yy) * xjac * theta * tstep  &
+                                    + (1 - delta_n_convection) * (  &
+                                    - BigR**3 * ((r0+alpha_e*rimp0) * rn0 * dSion_dT * Te)        * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
+                                    + BigR**3 * ((r0+alpha_e*rimp0) * (r0-rimp0) * dSrec_dT * Te) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
+                                    - BigR**3 * (dalpha_e_dT * rimp0 * rn0 * Sion_T * Te)         * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
+                                    + BigR**3 * (dalpha_e_dT * rimp0 * (r0-rimp0) * Srec_T * Te)  * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
+                              )
     
                       else ! (with_TiTe = .f.), i.e. with single temperature *********************************
     
@@ -3283,11 +3396,11 @@ module mod_elt_matrix_fft
                                               - BigR**2 * (v_s * rimp0 * alpha_imp_tri * T * T0_t - v_t * rimp0 * alpha_imp_tri * T * T0_s) * theta * tstep
                         endif
                         amat(var_u,var_rhoimp) = -(1.d0 - delta_n_convection) * BigR**3 * (&
-                                  +(alpha_e * rn0 * rhoimp * Sion_T)                          * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep &
-                                  -((-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * rhoimp * Srec_T) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep ) &
-                                  - BigR**2 * (v_s * rhoimp_t * alpha_i * Ti0 - v_t * rhoimp_s * alpha_i * Ti0)                  * theta * tstep &
-                                  - BigR**2 * (v_s * rhoimp * alpha_i * Ti0_t - v_t * rhoimp * alpha_i * Ti0_s)                  * theta * tstep &
-                                  - BigR**2 * (v_s * rhoimp_t * alpha_e * Te0     - v_t * rhoimp_s * alpha_e * Te0)              * theta * tstep &
+                                  +(alpha_e * rn0 * rhoimp * Sion_T)                          * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
+                                  -((-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * rhoimp * Srec_T) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep) &
+                                  - BigR**2 * (v_s * rhoimp_t * alpha_i * Ti0 - v_t * rhoimp_s * alpha_i * Ti0)                  * theta * tstep  &
+                                  - BigR**2 * (v_s * rhoimp * alpha_i * Ti0_t - v_t * rhoimp * alpha_i * Ti0_s)                  * theta * tstep  &
+                                  - BigR**2 * (v_s * rhoimp_t * alpha_e * Te0     - v_t * rhoimp_s * alpha_e * Te0)              * theta * tstep  &
                                   - BigR**2 * (v_s * rhoimp * alpha_e_bis * Te0_t - v_t * rhoimp * alpha_e_bis * Te0_s)          * theta * tstep
                       endif
     
@@ -3309,12 +3422,12 @@ module mod_elt_matrix_fft
                       !#  Density Equation                                                                               #
                       !###################################################################################################
     
-                      amat(var_rho,var_psi) =-((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
-                                            + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2             * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
-                                            + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2         * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                            - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * Bgrad_rhoimp * xjac * theta * tstep &
-                                            + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star_psi * Bgrad_rhoimp * xjac * theta * tstep &
-                                            + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star * Bgrad_rhoimp_psi * xjac * theta * tstep &
+                      amat(var_rho,var_psi) =-((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
+                                            + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2             * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
+                                            + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2         * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                            - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star     * Bgrad_rhoimp * xjac * theta * tstep &
+                                            + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star_psi * Bgrad_rhoimp * xjac * theta * tstep &
+                                            + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star * Bgrad_rhoimp_psi * xjac * theta * tstep &
     
                                             + v * Vpar0 * (r0_s * psi_t - r0_t * psi_s)                                           * theta * tstep &
                                             + v * r0 * (vpar0_s * psi_t - vpar0_t * psi_s)                                        * theta * tstep &
@@ -3326,10 +3439,10 @@ module mod_elt_matrix_fft
                                                       * (r0_x * ps0_y - r0_y * ps0_x + F0 / BigR * r0_p)                                                  &
                                                       * ( v_x * psi_y -  v_y * psi_x                   )                   * xjac * theta * tstep * tstep
     
-                      amat_k(var_rho,var_psi) =-((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
-                                              + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2             * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                              - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * Bgrad_rhoimp         * xjac * theta * tstep &
-                                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_k_star * Bgrad_rhoimp_psi     * xjac * theta * tstep &
+                      amat_k(var_rho,var_psi) =-((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
+                                              + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2             * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                              - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * Bgrad_rhoimp         * xjac * theta * tstep &
+                                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_k_star * Bgrad_rhoimp_psi     * xjac * theta * tstep &
     
                                               + tgnum_rho * 0.25d0 / BigR * vpar0**2                                                                        &
                                                       * (r0_x * psi_y - r0_y * psi_x)                                                                     &
@@ -3346,7 +3459,7 @@ module mod_elt_matrix_fft
                       amat(var_rho,var_rho) = v * rho * BigR * (1.d0 + zeta)                                            * xjac   &
                               - v * BigR**2 * ( rho_s * u0_t - rho_t * u0_s)                                       * theta * tstep &
                               - v * 2.d0 * BigR * rho * u0_y                                                * xjac * theta * tstep &
-                              + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho                * xjac * theta * tstep &
+                              + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho                * xjac * theta * tstep &
                               + D_prof * BigR  * (v_x*rho_x + v_y*rho_y )                                   * xjac * theta * tstep &
                               + v * Vpar0 * (rho_s * ps0_t - rho_t * ps0_s)                                        * theta * tstep &
                               + v * rho * (vpar0_s * ps0_t - vpar0_t * ps0_s)                                      * theta * tstep &
@@ -3366,20 +3479,20 @@ module mod_elt_matrix_fft
                                         * (rho_x * ps0_y - rho_y * ps0_x )                             &
                                         * ( v_x * ps0_y -  v_y * ps0_x   ) * xjac * theta * tstep * tstep
     
-                      amat_k(var_rho,var_rho) = + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho          * xjac * theta * tstep &
+                      amat_k(var_rho,var_rho) = + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho          * xjac * theta * tstep &
     
                             + tgnum_rho * 0.25d0 / BigR * vpar0**2                                                        &
                                         * (rho_x * ps0_y - rho_y * ps0_x                  )                              &
                                         * (                              + F0 / BigR * v_p) * xjac * theta * tstep * tstep
     
-                      amat_n(var_rho,var_rho) = + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rho_rho_n        * xjac * theta * tstep &
+                      amat_n(var_rho,var_rho) = + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rho_rho_n        * xjac * theta * tstep &
                                   + v * F0 / BigR * Vpar0 * rho_p                                             * xjac * theta * tstep &
     
                               + tgnum_rho * 0.25d0 / BigR * vpar0**2                                                        &
                                         * (                              + F0 / BigR * rho_p)                             &
                                         * ( v_x * ps0_y -  v_y * ps0_x                      ) * xjac * theta * tstep * tstep
     
-                      amat_kn(var_rho,var_rho) = + ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n       * xjac * theta * tstep &
+                      amat_kn(var_rho,var_rho) = + ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n       * xjac * theta * tstep &
                                     + D_prof * BigR  * ( v_p*rho_p /BigR**2 )                                * xjac * theta * tstep &
     
                               + tgnum_rho * 0.25d0 / BigR * vpar0**2                                                        &
@@ -3418,24 +3531,24 @@ module mod_elt_matrix_fft
     
                       if (with_impurities) then
                         amat(var_rho,var_rhoimp) = &
-                              - ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp             * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
+                              - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp             * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
                               - D_prof * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y )                         * xjac * theta * tstep &
                               + D_prof_imp * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y )                     * xjac * theta * tstep &
-                              - BigR * v * alpha_e * rn0 * Sion_T * rhoimp                              * xjac * theta * tstep &
+                              - BigR * v * alpha_e * rn0 * Sion_T * rhoimp                              * xjac * theta * tstep & 
                               + v * rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * BigR * Srec_T     * xjac * theta * tstep
                               
                         amat_k(var_rho,var_rhoimp) = &
-                              - ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp             * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep
+                              - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp             * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep
     
                         amat_n(var_rho,var_rhoimp) = &
-                              - ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rhoimp_rhoimp_n           * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep
+                              - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rhoimp_rhoimp_n           * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep
     
                         amat_kn(var_rho,var_rhoimp) = &
-                              - ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n             * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                              - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n             * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                               - D_prof * BigR  * ( v_p * rhoimp_p / BigR**2 )                   * xjac * theta * tstep &
                               + D_prof_imp * BigR  * ( v_p * rhoimp_p / BigR**2 )               * xjac * theta * tstep
                       endif
@@ -3447,8 +3560,13 @@ module mod_elt_matrix_fft
                       
                       if ( with_vpar ) then
       
-                        amat(var_vpar,var_psi) = v * r0_corr * vpar0 / BigR * (ps0_x * psi_x + ps0_y * psi_y) * xjac * (1.d0 + zeta) &
-      
+                        amat(var_vpar,var_psi) = &
+                              - visco_par_par * F0**2 / (BigR * BB2**2) * BB2_psi * Bgrad_vpar * Bgrad_rho_star * xjac * theta * tstep &
+                              + visco_par_par * F0**2 / (BigR * BB2)    * Bgrad_vpar_psi * Bgrad_rho_star       * xjac * theta * tstep &
+                              + visco_par_par * F0**2 / (BigR * BB2)    * Bgrad_vpar * Bgrad_rho_star_psi       * xjac * theta * tstep &
+
+                              + v * r0_corr * vpar0 / BigR * (ps0_x * psi_x + ps0_y * psi_y) * xjac * (1.d0 + zeta) &                            
+    
                                   + v * (P0_s * psi_t - P0_t * psi_s)                                       * theta * tstep &
       
                                   + 0.5d0 * r0 * vpar0**2 * BB2     * (psi_x * v_y  - psi_y * v_x)   * xjac * theta * tstep &
@@ -3472,7 +3590,11 @@ module mod_elt_matrix_fft
                                   + v*(particle_source(ms,mt,ife)+source_pellet+source_bg_drift+source_imp_drift)*vpar0* BB2_psi * BigR * xjac * theta * tstep &
                                     * (1.d0 - fact_conservative_u)  &
     
-                                  + (1.d0 - delta_n_convection) * (  &  
+                                  ! --------------------------------- from kinetic coupling -------------------------------------------------
+                              + v * aux_rho0 * vpar0 * BB2_psi * BigR * xjac * theta * tstep * (1.d0 - fact_conservative_u) &
+                              ! ----------------------------end of terms from kinetic coupling ------------------------------------------
+
+                              + (1.d0 - delta_n_convection) * (  &  
                                     + v *((r0+alpha_e*rimp0) * rn0 * Sion_T) * vpar0 * BB2_psi * BigR                   * xjac * theta * tstep &
                                     - v *((r0+alpha_e*rimp0) * (r0-rimp0) * Srec_T) * vpar0 * BB2_psi * BigR            * xjac * theta * tstep &
                                     ) &
@@ -3509,9 +3631,11 @@ module mod_elt_matrix_fft
                           amat(var_vpar,var_psi) = amat(var_vpar,var_psi)  - (visco_par + visco_par_sc_num * tau_sc) * 2.d0 * PI * F0 * (v_x * Omega_tor_x_psi + v_y * Omega_tor_y_psi) * BigR * xjac * theta * tstep 
                         endif
       
-                        amat_k(var_vpar,var_psi) = - 0.5d0 * r0 * vpar0**2 * BB2_psi * F0 / BigR * v_p    * xjac * theta * tstep 
-                        amat(var_vpar,var_u) = 0.d0
-    
+                        amat_k(var_vpar,var_psi) = - 0.5d0 * r0 * vpar0**2 * BB2_psi * F0 / BigR * v_p                                          * xjac * theta * tstep &
+                                               - visco_par_par * F0**2 / (BigR * BB2**2) * BB2_psi * Bgrad_vpar * Bgrad_rho_k_star          * xjac * theta * tstep &
+                                               + visco_par_par * F0**2 / (BigR * BB2)          * Bgrad_vpar_psi * Bgrad_rho_k_star          * xjac * theta * tstep  
+                        amat(var_vpar,var_u) = 0.d0         
+                        
                         !---------------------------------------- NEO
                         if ( NEO ) then
                           amat(var_vpar,var_psi) = amat(var_vpar,var_psi) &
@@ -3525,7 +3649,7 @@ module mod_elt_matrix_fft
                               -v * amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil) * r0 * (ps0_x*u_x + ps0_y*u_y) * BigR * xjac * theta * tstep 
                         endif
                         !---------------------------------------- NEO
-      
+    
                         ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):
                         amat(var_vpar,var_u) = amat(var_vpar,var_u) - v * (r0_x_hat * u_y - r0_y_hat * u_x) * vpar0 * BB2 * theta * xjac * tstep * fact_conservative_u
@@ -3658,7 +3782,12 @@ module mod_elt_matrix_fft
                                 ! Not to be included in conservative form
                                 + v*(particle_source(ms,mt,ife)+source_pellet+source_bg_drift+source_imp_drift)*vpar*BB2 * BigR * xjac * theta * tstep &
                                   *(1.d0 - fact_conservative_u) &
-      
+    
+                            ! --------------------------------------------------- from kinetic coupling -------------------------------------------------
+                            + v*aux_rho0*vpar*BB2 * BigR * xjac * theta * tstep * (1.d0 - fact_conservative_u) &
+                            ! ---------------------------------------------end of terms from kinetic coupling ------------------------------------------
+
+  
                                 + r0 * vpar0 * vpar * BB2 * (ps0_s * v_t - ps0_t * v_s)             * theta * tstep &
                                 + v  * vpar0 * vpar * BB2 * (ps0_s * r0_t - ps0_t * r0_s)           * theta * tstep &
                                 - v  * vpar0 * vpar * BB2 * F0 / BigR * r0_p                 * xjac * theta * tstep &
@@ -3687,17 +3816,23 @@ module mod_elt_matrix_fft
     
                                 + tgnum_vpar * 0.75d0 * Vpar * Vpar0**2 * BB2 * fact_conservative_u &
                                           * (-(ps0_s * r0_t - ps0_t * r0_s)/xjac + F0 / BigR * r0_p) / BigR             &
-                                          * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac )  * xjac * theta * tstep*tstep  
+                                          * (-(ps0_s * v_t     - ps0_t * v_s)    /xjac )  * xjac * theta * tstep*tstep  &
     
                         !===============================End of new TG_num terms============================
-      
+                                
+                            + visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar_vpar * Bgrad_rho_star         * xjac * theta * tstep
+
+  
                         if (normalized_velocity_profile) then
                           amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + (visco_par + visco_par_sc_num * tau_sc) * (v_x * Vpar_x + v_y * Vpar_y) * BigR        * xjac  * theta * tstep 
                         else
                           amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + (visco_par + visco_par_sc_num * tau_sc) * F0**2 / BigR**2 * (v_x * (Vpar_x - 2*vpar/BigR) + v_y * Vpar_y) * BigR * xjac  * theta * tstep 
                         endif
       
-                        amat_k(var_vpar,var_vpar) = - r0 * vpar0 * vpar * BB2 * F0 / BigR * v_p               * xjac * theta * tstep             &
+                        amat_k(var_vpar,var_vpar) = &
+                                  + visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar_vpar * Bgrad_rho_k_star       * xjac * theta * tstep &
+
+                                  - r0 * vpar0 * vpar * BB2 * F0 / BigR * v_p                                       * xjac * theta * tstep &
           
                                   + tgnum_vpar * 0.5d0 * r0 * Vpar * Vpar0 * BB2 &
                                             * (-(ps0_s * vpar0_t - ps0_t * vpar0_s)/xjac + F0 / BigR * vpar0_p) / BigR                     &
@@ -3778,7 +3913,7 @@ module mod_elt_matrix_fft
                                                       + v * F0 / BigR * T_p * rimp0 * alpha_imp_bis                              * xjac * theta * tstep
                           endif
                           amat(var_vpar,var_rhoimp) = (1.d0 - delta_n_convection) * (&
-                                      + v *(alpha_e * rn0 * rhoimp  * Sion_T) * vpar0 * BB2 * BigR                         * xjac * theta * tstep &
+                                      + v *(alpha_e * rn0 * rhoimp  * Sion_T) * vpar0 * BB2 * BigR                         * xjac * theta * tstep   &
                                       - v *(rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * Srec_T) * vpar0 * BB2 * BigR * xjac * theta * tstep ) &
                                       + v * (rhoimp_s * alpha_i * Ti0 * ps0_t     - rhoimp_t * alpha_i * Ti0 * ps0_s)             * theta * tstep &
                                       + v * (rhoimp * alpha_i * Ti0_s * ps0_t     - rhoimp * alpha_i * Ti0_t * ps0_s)             * theta * tstep &
@@ -3816,7 +3951,7 @@ module mod_elt_matrix_fft
                                   - v * ((GAMMA - 1.) / BigR) * vpar0**2 * (psi_x * ps0_x + psi_y * ps0_y)&
                                       * ((r0+alpha_e*rimp0)*rn0*Sion_T)                                          * xjac * theta * tstep &
                                   - v * ((GAMMA - 1.) / BigR) * vpar0**2 * (psi_x * ps0_x + psi_y * ps0_y)&
-                                      * (source_bg_drift + source_imp_drift)                                                 * xjac * theta * tstep &
+                                      * (particle_source(ms,mt,ife) + source_pellet + source_bg_drift + source_imp_drift)                                     * xjac * theta * tstep &
                                   !==============================End of friction terms=================
     
                               + tgnum_Ti* 0.25d0 / BigR * vpar0**2                                                         &
@@ -3850,9 +3985,9 @@ module mod_elt_matrix_fft
       
                                   !===================== Additional terms from friction terms============
                                     - v * BigR**3 * (GAMMA - 1.) * (u_x * u0_x + u_y * u0_y)  &
-                                        * ((r0+alpha_e*rimp0)*rn0*Sion_T)                                       * xjac * theta * tstep &
+                                        * ((r0+alpha_e*rimp0)*rn0*Sion_T)                                               * xjac * theta * tstep &
                                     - v * BigR**3 * (GAMMA - 1.) * (u_x * u0_x + u_y * u0_y)  &
-                                        * (source_bg_drift + source_imp_drift)                                              * xjac * theta * tstep &
+                                        * (source_bg_drift + source_imp_drift + particle_source(ms,mt,ife) + source_pellet) * xjac * theta * tstep &
                                   !==============================End of friction terms===================
     
                                     + (GAMMA-1.) * v * BigR**2.d0 * ( u_x * w0_x + u_y * w0_y) * visco_T_heating * visco_fact_old  * BigR * xjac * theta * tstep &
@@ -3999,9 +4134,10 @@ module mod_elt_matrix_fft
                                     + v * (r0 + rimp0*alpha_i) * GAMMA * Ti0 * (vpar_s * ps0_t - vpar_t * ps0_s)   * theta * tstep &
     
                           !===================== Additional terms from friction terms============
-                                    - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * ((r0+rimp0*alpha_e)*rn0*Sion_T) * xjac * theta * tstep &
+                                    - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * ((r0+rimp0*alpha_e)*rn0*Sion_T)             * xjac * theta * tstep &
                                     - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * (source_bg_drift + source_imp_drift)        * xjac * theta * tstep &
-                          !==============================End of friction terms=================
+                                    - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * (particle_source(ms,mt,ife) + source_pellet)    * xjac * theta * tstep &
+                      !==============================End of friction terms=================
     
                           !============================Behold, the parallel viscous heating terms!=============
                                   - (GAMMA - 1.) * v * BigR * visco_par_heating * 2.d0 * (vpar_x*vpar0_x + vpar_y*vpar0_y) * xjac * theta * tstep  &
@@ -4130,12 +4266,12 @@ module mod_elt_matrix_fft
                                   + (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * (vpar0_s * psi_t - vpar0_t * psi_s)              * theta * tstep &
     
                                     ! New diffusive flux of the ionization potential energy for impurities
-                                  - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                  + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                  + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                  - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
-                                  + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp)     * xjac * theta * tstep &
-                                  + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                  - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                  + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                  + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                  - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
+                                  + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp)     * xjac * theta * tstep &
+                                  + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
                         !================= End ionization potential energy ===========================
     
                               + tgnum_Te * 0.25d0 / BigR * vpar0**2                                                         &
@@ -4156,10 +4292,10 @@ module mod_elt_matrix_fft
         
                         !=============== The ionization potential energy term=========================
                           ! New diffusive flux of the ionization potential energy for impurities
-                                      - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                      + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                      - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
-                                      + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                      - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                      + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                      - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)         * xjac * theta * tstep &
+                                      + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2              * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
                         !================= End ionization potential energy ===========================
     
                               + tgnum_Te * 0.25d0 / BigR * vpar0**2                                                       &
@@ -4191,7 +4327,10 @@ module mod_elt_matrix_fft
                               + tgnum_Te * 0.25d0 * BigR**2 * (r0+alpha_e_bis*rimp0) * (Te0_x * u0_y - Te0_y * u0_x)            &
                                                   * ( v_x * u_y - v_y * u_x) * xjac * theta*tstep*tstep 
       
-                        amat(var_Te,var_zj) = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0/(BigR**2.d0) * BigR * xjac * theta * tstep
+                        amat(var_Te,var_zj) = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0     /(BigR**2.d0) * BigR * xjac * theta * tstep &
+                          ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                              + v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * aux_jre /(BigR**2.d0) * BigR * xjac * theta * tstep
+                          ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
       
                         amat(var_Te,var_rho) = v * rho * Te0    * BigR * xjac * (1.d0 + zeta)     &
                                   - v * rho * BigR**2 * ( Te0_s * u0_t - Te0_t * u0_s)                        * theta * tstep &
@@ -4207,14 +4346,18 @@ module mod_elt_matrix_fft
                                   ! Energy exchange term
                                   - v * BigR * ddTe_i_drho * rho                                * xjac * theta * tstep &
     
-                                  + v * BigR * rho * rn0 * ksiion * Sion_T                             * xjac * theta * tstep &
-                                  + v * BigR * rho * rn0_corr * LradDrays_T                            * xjac * theta * tstep &
-                                  + v * BigR * rho * (2d0*r0_corr+(alpha_e-1.)*rimp0_corr)*LradDcont_T * xjac * theta * tstep &
-                                  + v * BigR * rho * frad_bg                                           * xjac * theta * tstep &  
-                                  + v * BigR * rho * dr0_corr_dn * rimp0_corr * Lrad                   * xjac * theta * tstep &
+                                  + v * BigR * rho * rn0 * ksi_ion_norm * Sion_T                             * xjac * theta * tstep &
+                                  + v * BigR * rho * rn0_corr * LradDrays_T                               * xjac * theta * tstep &
+                                  + v * BigR * rho * (2d0*r0_corr+(alpha_e-1.)*rimp0_corr)*LradDcont_corr * xjac * theta * tstep &
+                                  + v * BigR * rho * frad_bg                                              * xjac * theta * tstep &  
+                                  + v * BigR * rho * dr0_corr_dn * rimp0_corr * Lrad                      * xjac * theta * tstep &
                                   ! New term from Z_eff
                                   - v * BigR * rho * ((GAMMA-1.)/BigR**2) * deta_dr0_ohm * zj0**2      * xjac * theta * tstep &
-    
+                                  ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                  + v * BigR * rho * ((GAMMA-1.)/BigR**2) * deta_dr0_ohm * aux_jre**2  * xjac * theta * tstep &
+                                  ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+
+
                         !=============== The ionization potential energy term=========================
                                   + (GAMMA-1.) * v * rho * E_ion_bg * BigR * xjac * (1.d0 + zeta)  &
                                   - (GAMMA-1.) * v * E_ion_bg * BigR**2 * (rho_s * u0_t - rho_t * u0_s) * theta * tstep &
@@ -4226,7 +4369,7 @@ module mod_elt_matrix_fft
                                   + (GAMMA-1.) * v * E_ion_bg * rho * F0 / BigR * vpar0_p        * xjac * theta * tstep &
           
                               ! New diffusive ionization energy flux term
-                                  + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho * xjac * theta * tstep &
+                                  + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho * xjac * theta * tstep &
                                   + (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*rho_x + v_y*rho_y                                          ) * xjac * theta * tstep &
                         !================= End ionization potential energy ===========================
       
@@ -4246,7 +4389,7 @@ module mod_elt_matrix_fft
                         !=============== The ionization potential energy term=========================
                               + (GAMMA - 1.) * v * E_ion_bg * F0 / BigR * Vpar0 * rho_p                                                        * xjac * theta * tstep &
                             ! New diffusive ionization energy flux term
-                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho_n * xjac * theta * tstep &
+                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho_n * xjac * theta * tstep &
                         !================= End ionization potential energy ===========================
     
                               + tgnum_Te * 0.25d0 / BigR * vpar0**2                                                       &
@@ -4256,7 +4399,7 @@ module mod_elt_matrix_fft
                         amat_k(var_Te,var_rho) = &
                         !=============== The ionization potential energy term=========================
                                     ! New diffusive ionization energy flux term
-                                      + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho * xjac * theta * tstep &
+                                      + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
                                     + tgnum_Te * 0.25d0 / BigR * vpar0**2                                                &
@@ -4269,7 +4412,7 @@ module mod_elt_matrix_fft
                         amat_kn(var_Te,var_rho) = &
                         !=============== The ionization potential energy term=========================
                                     ! New diffusive ionization energy flux term
-                                    + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n            * xjac * theta * tstep &
+                                    + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n            * xjac * theta * tstep &
                                     + (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (                                            + v_p*rho_p              /BigR**2 ) * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4288,7 +4431,7 @@ module mod_elt_matrix_fft
                                   + (GAMMA-1.) * v * rimp0 * dE_ion_dT * Vpar0 * (Te_s*ps0_t - Te_t*ps0_s)  * theta * tstep &
           
                                   ! New diffusive ionization energy flux term
-                                  + (GAMMA - 1.) * dE_ion_dT * Te * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep &
+                                  + (GAMMA - 1.) * dE_ion_dT * Te * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep &
                                   + (GAMMA - 1.) * dE_ion_dT * Te * D_prof_imp * BigR  * (v_x*(rimp0_x) + v_y*(rimp0_y)                                           ) * xjac * tstep &
                         !================= End ionization potential energy ===========================
                                   - v * (r0 + rimp0 * alpha_e_bis) * BigR**2  * (Te_s * u0_t - Te_t  * u0_s) * theta * tstep &
@@ -4320,18 +4463,22 @@ module mod_elt_matrix_fft
         
                                   + ZK_e_perp_num_psin*(v_xx + v_x/BigR + v_yy)*(Te_xx + Te_x/BigR + Te_yy) * BigR * xjac * theta * tstep &
       
-                                  - v * Te * (gamma-1.d0) * deta_dT_ohm * (zj0 / BigR)**2.d0 * BigR * xjac * theta * tstep &
-    
-                                  + v * BigR * (r0+alpha_e*rimp0) * rn0 * ksiion * dSion_dT * Te            * xjac * theta * tstep &
-                                  + v * BigR * dalpha_e_dT*rimp0  * rn0 * ksiion * Sion_T   * Te            * xjac * theta * tstep &
+                                  - v * Te * (gamma-1.d0) * deta_dT_ohm * (zj0     / BigR)**2.d0 * BigR * xjac * theta * tstep &
+                                  
+                                  ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                  + v * Te * (gamma-1.d0) * deta_dT_ohm * (aux_jre / BigR)**2.d0 * BigR * xjac * theta * tstep &
+                                  ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+
+                                  + v * BigR * (r0+alpha_e*rimp0) * rn0 * ksi_ion_norm * dSion_dT * Te            * xjac * theta * tstep &
+                                  + v * BigR * dalpha_e_dT*rimp0  * rn0 * ksi_ion_norm * Sion_T   * Te            * xjac * theta * tstep &
                                   + v * BigR * Te * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * dLradDrays_dT * xjac * theta * tstep &
                                   + v * BigR * Te * dalpha_e_dT*rimp0_corr * rn0_corr * LradDrays_T         * xjac * theta * tstep &
-                                  + v * BigR * Te * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * dLradDcont_dT * xjac * theta * tstep &
-                                  + v * BigR * Te * dalpha_e_dT*rimp0_corr * (r0_corr-rimp0_corr) * LradDcont_T         * xjac * theta * tstep &
+                                  + v * BigR * Te * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * dLradDcont_dT_corr * xjac * theta * tstep &
+                                  + v * BigR * Te * dalpha_e_dT*rimp0_corr * (r0_corr-rimp0_corr) * LradDcont_corr           * xjac * theta * tstep &
                                   + v * BigR * Te * (r0_corr+alpha_e*rimp0_corr) * dfrad_bg_dT              * xjac * theta * tstep &
                                   + v * BigR * Te * dalpha_e_dT*rimp0_corr * frad_bg                        * xjac * theta * tstep &
-                                  + v * BigR * Te * (r0_corr + alpha_e*rimp0_corr) * rimp0_corr * dLrad_dT  * xjac * theta * tstep  &
-                                  + v * BigR * Te * dalpha_e_dT * rimp0_corr**2 * Lrad                      * xjac * theta * tstep  &
+                                  + v * BigR * Te * (r0_corr + alpha_e*rimp0_corr) * rimp0_corr * dLrad_dT  * xjac * theta * tstep &
+                                  + v * BigR * Te * dalpha_e_dT * rimp0_corr**2 * Lrad                      * xjac * theta * tstep &
     
       
                                   + tgnum_Te * 0.25d0 * BigR**2 * Te* ((r0_x+alpha_e_bis*rimp0_x)*u0_y &
@@ -4356,7 +4503,7 @@ module mod_elt_matrix_fft
       
                         !=============== The ionization potential energy term=========================
                                       ! New diffusive ionization energy flux term
-                                      + (GAMMA - 1.) * dE_ion_dT * Te * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep &
+                                      + (GAMMA - 1.) * dE_ion_dT * Te * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep &
                                       + (GAMMA - 1.) * dE_ion_dT * Te * D_prof_imp * BigR  * (                                                   + v_p*(rimp0_p) /BigR**2 ) * xjac * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4427,7 +4574,7 @@ module mod_elt_matrix_fft
                                 + (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar_p              * xjac * theta * tstep
                         end if ! (with_vpar)
                         if (with_neutrals) then
-                          amat(var_Te,var_rhon) = + v * BigR * (r0 + rimp0 * alpha_e) * rhon * ksiion * Sion_T * xjac * theta * tstep &
+                          amat(var_Te,var_rhon) = + v * BigR * (r0 + rimp0 * alpha_e) * rhon * ksi_ion_norm * Sion_T * xjac * theta * tstep &
                                                   + v * BigR * rhon * (r0 + rimp0 * alpha_e) * LradDrays_T     * xjac * theta * tstep 
                         endif
                         if (with_impurities) then
@@ -4448,9 +4595,9 @@ module mod_elt_matrix_fft
                                 + (GAMMA-1.) * v * (E_ion-E_ion_bg) * rhoimp * F0 / BigR * vpar0_p       * xjac * theta * tstep&
         
                                 ! New diffusive ionization energy flux term
-                                + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
+                                + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
                                 + (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y                                                      ) * xjac * theta * tstep &
-                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
+                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
                                 - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y                                                   ) * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
                           !=========================New TG_num terms====================================
@@ -4469,7 +4616,11 @@ module mod_elt_matrix_fft
                                   * ( v_x * ps0_y -  v_y * ps0_x                    ) * xjac * theta * tstep * tstep &
                           !===========================End of new TG_num terms===========================
                                 ! New term from Z_eff
-                                - v * BigR * rhoimp*((GAMMA-1.)/BigR**2) * deta_drimp0_ohm * zj0**2 * xjac * theta * tstep &
+                                - v * BigR * rhoimp*((GAMMA-1.)/BigR**2) * deta_drimp0_ohm * zj0**2     * xjac * theta * tstep &
+                          ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                + v * BigR * rhoimp*((GAMMA-1.)/BigR**2) * deta_drimp0_ohm * aux_jre**2 * xjac * theta * tstep &
+                          ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+
                                 - v * rhoimp * BigR**2 * alpha_e_bis * (Te0_s * u0_t - Te0_t * u0_s)       * theta * tstep &
                                 - v * alpha_e * Te0 * BigR**2 * (rhoimp_s * u0_t - rhoimp_t * u0_s)        * theta * tstep &
                                 + v * rhoimp * F0 / BigR * Vpar0 * alpha_e_bis * Te0_p              * xjac * theta * tstep &
@@ -4489,8 +4640,8 @@ module mod_elt_matrix_fft
                           amat_k(var_Te,var_rhoimp) = &
                           !=============== The ionization potential energy term=========================
                                 ! New diffusive ionization energy flux term
-                                + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
-                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
+                                + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
+                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
                                 + tgnum_Te * 0.25d0 / BigR * vpar0**2 &
                                   * Te0 * alpha_e * (rhoimp_x * ps0_y - rhoimp_y * ps0_x                     )           &
@@ -4504,8 +4655,8 @@ module mod_elt_matrix_fft
                           !=============== The ionization potential energy term=========================
                                 + (GAMMA - 1.) * v * (E_ion-E_ion_bg) * F0 / BigR * Vpar0 * rhoimp_p                                                            * xjac * theta * tstep &
                                 ! New diffusive ionization energy flux term
-                                + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
-                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
+                                + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
                                 + v * alpha_e * Te0 * F0 / BigR * Vpar0 * rhoimp_p                    * xjac * theta * tstep &
                                 + tgnum_Te * 0.25d0 / BigR * vpar0**2 &
@@ -4515,9 +4666,9 @@ module mod_elt_matrix_fft
                           amat_kn(var_Te,var_rhoimp) = &
                           !=============== The ionization potential energy term=========================
                                 ! New diffusive ionization energy flux term
-                                + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                                + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                                 + (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (                                                         + v_p*rhoimp_p /BigR**2 ) * xjac * theta * tstep &
-                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
+                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
                                 - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (                        + v_p*rhoimp_p /BigR**2 )                                   * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
                           + tgnum_Te * 0.25d0 / BigR * vpar0**2 &
@@ -4550,17 +4701,17 @@ module mod_elt_matrix_fft
                                               + (GAMMA - 1.) * v * E_ion * rimp0 * (vpar0_s * psi_t - vpar0_t * psi_s)                   * theta * tstep &
                                               + (GAMMA - 1.) * v * E_ion_bg * (r0-rimp0) * (vpar0_s * psi_t - vpar0_t * psi_s)           * theta * tstep &
                                                 ! New diffusive flux of the ionization potential energy for impurities
-                                              - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                              + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                              + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                              - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * theta * tstep &
-                                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2         * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
-                                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2     * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                              - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                              + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                              + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                              - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * theta * tstep &
+                                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2         * Bgrad_rho_star_psi * (Bgrad_rho-Bgrad_rhoimp) * xjac * theta * tstep &
+                                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2     * Bgrad_rho_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
                         !===================== Additional terms from friction terms============
                                               - v * ((GAMMA - 1.) / BigR) * vpar0**2 * (psi_x * ps0_x + psi_y * ps0_y)&
-                                                  * ((r0+alpha_e*rimp0)*rn0*Sion_T + source_bg_drift + source_imp_drift) * xjac * theta * tstep &
+                                                  * ((r0+alpha_e*rimp0)*rn0*Sion_T + particle_source(ms,mt,ife) + source_pellet + source_bg_drift + source_imp_drift) * xjac * theta * tstep &
                         !==============================End of friction terms=================
                       
                               + tgnum_T * 0.25d0 / BigR * vpar0**2                                                        &
@@ -4580,10 +4731,10 @@ module mod_elt_matrix_fft
                                                 + (ZK_par_T-ZK_prof) * BigR / BB2              * Bgrad_T_k_star * Bgrad_T_psi * xjac * theta * tstep &
                         !=============== The ionization potential energy term=========================
                                               ! New diffusive flux of the ionization potential energy for impurities
-                                                - (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
-                                                + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
-                                                - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * theta * tstep &
-                                                + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2     * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                                - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
+                                                + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2          * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                                                - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR * BB2_psi / BB2**2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * theta * tstep &
+                                                + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2     * Bgrad_rho_k_star * (Bgrad_rho_psi-Bgrad_rhoimp_psi) * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
         
@@ -4606,7 +4757,7 @@ module mod_elt_matrix_fft
                         !================= End ionization potential energy ===========================
                         !===================== Additional terms from friction terms============
                                             - v * BigR**3 * (GAMMA - 1.) * (u_x * u0_x + u_y * u0_y)  &
-                                                * ((r0+alpha_e*rimp0)*rn0*Sion_T+source_bg_drift + source_imp_drift)            * xjac * theta * tstep &
+                                                * ((r0+alpha_e*rimp0)*rn0*Sion_T+source_bg_drift + source_imp_drift + particle_source(ms,mt,ife) + source_pellet) * xjac * theta * tstep &
                         !==============================End of friction terms===================
                                     + (GAMMA-1.) * v * BigR**2.d0 * ( u_x * w0_x + u_y * w0_y) * visco_T_heating * visco_fact_old  * BigR * xjac * theta * tstep &
                                     + (GAMMA-1.) * v * 2.d0 * BigR * w0 *  u_x                 * visco_T_heating * visco_fact_new  * BigR * xjac * theta * tstep &
@@ -4623,7 +4774,8 @@ module mod_elt_matrix_fft
 
                         amat_nn(var_T,var_u)= (GAMMA-1.) * v * visco_T_heating *  (u0_x * u_xpp + u0_y * u_ypp) * visco_fact_new  * BigR * xjac * theta * tstep
                         
-                        amat(var_T,var_zj)  = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0/(BigR**2.d0) * BigR * xjac * theta * tstep
+                        amat(var_T,var_zj)  = - v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * zj0     /(BigR**2.d0) * BigR * xjac * theta * tstep &
+                                              + v * (gamma-1.d0) * eta_T_ohm * 2.d0 * zj * aux_jre /(BigR**2.d0) * BigR * xjac * theta * tstep 
       
                         amat(var_T,var_w)   = (GAMMA-1.) * v * BigR**2.d0 * ( u0_x * w_x + u0_y * w_y) * visco_T_heating * visco_fact_old * BigR * xjac * theta * tstep &
                                             + (GAMMA-1.) * v * 2.d0 * BigR * w *  u0_x                 * visco_T_heating * visco_fact_new * BigR * xjac * theta * tstep 
@@ -4640,13 +4792,18 @@ module mod_elt_matrix_fft
                                               + v * rho * GAMMA * T0 * (vpar0_s * ps0_t - vpar0_t * ps0_s)                * theta * tstep &
                                               + v * rho * GAMMA * T0 * F0 / BigR * vpar0_p                         * xjac * theta * tstep &
       
-                                              + v * BigR * rho * rn0 * ksiion * Sion_T                             * xjac * theta * tstep &
-                                              + v * BigR * rho * rn0_corr * LradDrays_T                            * xjac * theta * tstep &
-                                              + v * BigR * rho * (2.d0*r0_corr+(alpha_e-1.)*rimp0_corr)*LradDcont_T* xjac * theta * tstep &
-                                              + v * BigR * rho * frad_bg                                           * xjac * theta * tstep &
-                                              + v * BigR * rho * rimp0_corr * Lrad                                 * xjac * theta * tstep &
+                                              + v * BigR * rho * rn0 * ksi_ion_norm * Sion_T                             * xjac * theta * tstep &
+                                              + v * BigR * rho * rn0_corr * LradDrays_T                                  * xjac * theta * tstep &
+                                              + v * BigR * rho * (2.d0*r0_corr+(alpha_e-1.)*rimp0_corr)*LradDcont_corr   * xjac * theta * tstep &
+                                              + (gamma-1.d0)*v * BigR * rho * r0_corr * Srec_T * T0                      * xjac * theta * tstep & 
+                                              + v * BigR * rho * frad_bg                                                 * xjac * theta * tstep &
+                                              + v * BigR * rho * rimp0_corr * Lrad                                       * xjac * theta * tstep &
                                               ! New term from Z_eff
-                                              - v * BigR * rho * (GAMMA - 1.) * deta_dr0_ohm * (zj0/BigR)**2      * xjac * theta * tstep&
+                                              - v * BigR * rho * (GAMMA - 1.) * deta_dr0_ohm * (zj0/BigR)**2          * xjac * theta * tstep &
+                                              ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                              + v * BigR * rho * (GAMMA - 1.) * deta_dr0_ohm * (aux_jre/BigR)**2      * xjac * theta * tstep &
+                                              ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+
                         !=============== The ionization potential energy term=========================
                                               + (GAMMA - 1.) * v * rho * E_ion_bg * BigR * xjac * (1.d0 + zeta) &
                                               - (GAMMA - 1.) * v * E_ion_bg * BigR**2 * (rho_s * u0_t - rho_t * u0_s)            * theta * tstep &
@@ -4658,7 +4815,7 @@ module mod_elt_matrix_fft
                                               + (GAMMA - 1.) * v * E_ion_bg * rho * F0 / BigR * vpar0_p                   * xjac * theta * tstep &
                           
                                               ! New diffusive ionization energy flux term
-                                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho * xjac * theta * tstep &
+                                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho * xjac * theta * tstep &
                                               + (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*rho_x + v_y*rho_y                                          ) * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4683,7 +4840,7 @@ module mod_elt_matrix_fft
                         !=============== The ionization potential energy term=========================
                               + (GAMMA - 1.) * v * E_ion_bg * F0 / BigR * Vpar0 * rho_p                                                        * xjac * theta * tstep    &
                               ! New diffusive ionization energy flux term
-                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho_n * xjac * theta * tstep &
+                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rho_rho_n * xjac * theta * tstep &
                         !================= End ionization potential energy ===========================
       
                               + tgnum_T * 0.25d0 / BigR * vpar0**2                                                        &
@@ -4693,7 +4850,7 @@ module mod_elt_matrix_fft
                         amat_k(var_T,var_rho) =                                                                           &
                         !=============== The ionization potential energy term=========================
                               ! New diffusive ionization energy flux term
-                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho              * xjac * theta * tstep &
+                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho              * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
                               + tgnum_T * 0.25d0 / BigR * vpar0**2                                                        &
@@ -4706,7 +4863,7 @@ module mod_elt_matrix_fft
                         amat_kn(var_T,var_rho) =                                                                          &
                         !=============== The ionization potential energy term=========================
                               ! New diffusive ionization energy flux term
-                              + (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n * xjac * theta * tstep &
+                              + (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rho_rho_n * xjac * theta * tstep &
                               + (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (                      + v_p*rho_p /BigR**2 )                         * xjac * theta * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4724,7 +4881,7 @@ module mod_elt_matrix_fft
                               + (GAMMA - 1.) * v * rimp0 * dE_ion_dT * Vpar0 * (T_s*ps0_t - T_t*ps0_s)         * theta * tstep &
       
                               ! New diffusive ionization energy flux term
-                              + (GAMMA - 1.) * dE_ion_dT * T * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep &
+                              + (GAMMA - 1.) * dE_ion_dT * T * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * (Bgrad_rhoimp) * xjac * tstep &
                               + (GAMMA - 1.) * dE_ion_dT * T * D_prof_imp * BigR  * (v_x*(rimp0_x) + v_y*(rimp0_y)                                               ) * xjac * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4754,17 +4911,21 @@ module mod_elt_matrix_fft
                                           + ZK_perp_num_psin*(v_xx + v_x/BigR + v_yy)*(T_xx + T_x/BigR + T_yy) * BigR * xjac * theta * tstep &
                                           
                                           - v * T * (gamma-1.d0) * deta_dT_ohm * (zj0 / BigR)**2.d0         * BigR * xjac * theta * tstep &
-      
-                                          + v * BigR * (r0+alpha_e*rimp0) * rn0           * ksiion * dSion_dT * T  * xjac * theta * tstep &
-                                          + v * BigR * dalpha_e_dT*rimp0  * rn0           * ksiion * Sion_T   * T  * xjac * theta * tstep &
+                                          ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                                          + v * T * (gamma-1.d0) * deta_dT_ohm * (aux_jre / BigR)**2.d0     * BigR * xjac * theta * tstep &
+                                          ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+  
+                                          + v * BigR * (r0+alpha_e*rimp0) * rn0           * ksi_ion_norm * dSion_dT * T  * xjac * theta * tstep &
+                                          + v * BigR * dalpha_e_dT*rimp0  * rn0           * ksi_ion_norm * Sion_T   * T  * xjac * theta * tstep &
                                           + v * BigR * T * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * dLradDrays_dT * xjac * theta * tstep &
                                           + v * BigR * T * dalpha_e_dT*rimp0_corr       * rn0_corr * LradDrays_T   * xjac * theta * tstep &
-                                          + v * BigR * T * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * dLradDcont_dT * xjac * theta * tstep &
-                                          + v * BigR * T * dalpha_e_dT*rimp0_corr * (r0_corr-rimp0_corr) * LradDcont_T * xjac * theta * tstep &
+                                          + v * BigR * T * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * dLradDcont_dT_corr * xjac * theta * tstep &
+                                          + v * BigR * T * dalpha_e_dT*rimp0_corr * (r0_corr-rimp0_corr) * LradDcont_corr           * xjac * theta * tstep &
+                                          + (gamma-1.d0)*v * BigR *0.5d0 * T * r0_corr * r0_corr * (Srec_T +T0*dSrec_dT)            * xjac * theta * tstep & 
                                           + v * BigR * T * (r0_corr+alpha_e*rimp0_corr) * dfrad_bg_dT              * xjac * theta * tstep &
                                           + v * BigR * T * dalpha_e_dT*rimp0_corr * frad_bg                        * xjac * theta * tstep &
-                                          + v * BigR * T * (r0_corr + alpha_e*rimp0_corr) * rimp0_corr * dLrad_dT  * xjac * theta * tstep  &
-                                          + v * BigR * T * dalpha_e_dT * rimp0_corr**2 * Lrad                      * xjac * theta * tstep  &
+                                          + v * BigR * T * (r0_corr + alpha_e*rimp0_corr) * rimp0_corr * dLrad_dT  * xjac * theta * tstep &
+                                          + v * BigR * T * dalpha_e_dT * rimp0_corr**2 * Lrad                      * xjac * theta * tstep &
     
                         !===================== Additional terms from friction terms============
                                           - v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 &
@@ -4797,7 +4958,7 @@ module mod_elt_matrix_fft
                                               + dZK_par_dT * T     * BigR / BB2 * Bgrad_T_k_star * Bgrad_T   * xjac * theta * tstep  &
                         !=============== The ionization potential energy term=========================
                                               ! New diffusive ionization energy flux term
-                                              + (GAMMA - 1.) * dE_ion_dT * T * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep &
+                                              + (GAMMA - 1.) * dE_ion_dT * T * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep &
                                               + (GAMMA - 1.) * dE_ion_dT * T * D_prof_imp * BigR  * (                                                 + v_p*(rimp0_p) /BigR**2 ) * xjac * tstep &
     
                         !================= End ionization potential energy ===========================
@@ -4836,7 +4997,14 @@ module mod_elt_matrix_fft
                                                 + v * T0 * Vpar * ((r0_s+rimp0_s*alpha_imp)*ps0_t - (r0_t+rimp0_t*alpha_imp)*ps0_s) * theta * tstep & 
                                                 
                                                 + v * (r0 + rimp0 * alpha_imp) * GAMMA * T0 * (vpar_s * ps0_t - vpar_t * ps0_s)     * theta * tstep &
-                          !=============== The ionization potential energy term=========================
+    
+                                                ! --------------------------------- from kinetic coupling -------------------------------------------------
+                                                - (gamma-1.d0)*v * aux_rho0 * vpar0 * vpar * BB2 * BigR * xjac * theta * tstep &
+                                                + (gamma-1.d0)*v * aux_mom_par0 * vpar * BigR * xjac * theta * tstep & 
+                                                ! ----------------------------end of terms from kinetic coupling ------------------------------------------
+
+
+                      !=============== The ionization potential energy term=========================
                                                 + (GAMMA - 1.) * v * rimp0 * dE_ion_dT * F0 / BigR * Vpar * T0_p        * xjac * theta * tstep &
                                                 + (GAMMA - 1.) * v * E_ion * F0 / BigR * Vpar * rimp0_p                 * xjac * theta * tstep  &
                                                 + (GAMMA - 1.) * v * E_ion_bg * F0 / BigR * Vpar * (r0_p-rimp0_p)       * xjac * theta * tstep &
@@ -4851,7 +5019,7 @@ module mod_elt_matrix_fft
                           !================= End ionization potential energy ===========================
     
                           !===================== Additional terms from friction terms============
-                                - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * ((r0+alpha_e*rimp0)*rn0*Sion_T+source_bg_drift + source_imp_drift) * xjac * theta * tstep &
+                                - v * BigR *(GAMMA - 1.) * vpar0 * Vpar * BB2 * (particle_source(ms,mt,ife) + source_pellet + (r0+alpha_e*rimp0)*rn0*Sion_T+source_bg_drift + source_imp_drift) * xjac * theta * tstep &
                           !==============================End of friction terms=================
     
                           !============================Behold, the parallel viscous heating terms!=============
@@ -4885,7 +5053,7 @@ module mod_elt_matrix_fft
                         end if ! (with_vpar)
                         
                         if (with_neutrals) then
-                          amat(var_T,var_rhon) = + v * BigR * (r0+alpha_e*rimp0) * rhon * ksiion * Sion_T * xjac * theta * tstep &
+                          amat(var_T,var_rhon) = + v * BigR * (r0+alpha_e*rimp0) * rhon * ksi_ion_norm * Sion_T * xjac * theta * tstep &
                                                 + v * BigR * rhon * (r0_corr+alpha_e*rimp0_corr) * LradDrays_T * xjac * theta * tstep &
                           !===================== Additional terms from friction terms============
                                 - v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * ((r0+alpha_e*rimp0)*rhon*Sion_T)     * xjac * theta * tstep &
@@ -4910,9 +5078,9 @@ module mod_elt_matrix_fft
                         + (GAMMA - 1.) * v * (E_ion-E_ion_bg) * rhoimp*(vpar0_s*ps0_t - vpar0_t*ps0_s) * theta * tstep&
                         + (GAMMA - 1.) * v * (E_ion-E_ion_bg) * rhoimp * F0 / BigR * vpar0_p    * xjac * theta * tstep&
                         ! New diffusive ionization energy flux term
-                        + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
+                        + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
                         + (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y                                                  ) * xjac * theta * tstep &
-                        - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
+                        - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
                         - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y                                                   ) * xjac * theta * tstep &
     
                           !================= End ionization potential energy ===========================
@@ -4931,8 +5099,12 @@ module mod_elt_matrix_fft
                                   * ( v_x * ps0_y -  v_y * ps0_x                  ) * xjac * theta * tstep * tstep &
                           !===========================End of new TG_num terms===========================
                         ! New term from Z_eff
-                        - v * BigR * rhoimp * (GAMMA - 1.) * deta_drimp0_ohm * (zj0/BigR)**2 * xjac * theta * tstep &
-    
+                        - v * BigR * rhoimp * (GAMMA - 1.) * deta_drimp0_ohm * (zj0/BigR)**2     * xjac * theta * tstep &
+                        ! -------------------------------------- from kinetic coupling -------------------------------------------------
+                        + v * BigR * rhoimp * (GAMMA - 1.) * deta_drimp0_ohm * (aux_jre/BigR)**2 * xjac * theta * tstep &
+                        ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
+
+
                         - v * rhoimp * BigR**2 * alpha_imp_bis * (T0_s * u0_t - T0_t * u0_s)     * theta * tstep &
                         - v * alpha_imp * T0 * BigR**2 * (rhoimp_s * u0_t - rhoimp_t * u0_s)       * theta * tstep &
                         + v * rhoimp * F0 / BigR * Vpar0 * alpha_imp_bis * T0_p           * xjac * theta * tstep &
@@ -4950,8 +5122,8 @@ module mod_elt_matrix_fft
                           !=============== The ionization potential energy term=========================
                         + (GAMMA - 1.) * v * (E_ion-E_ion_bg) * F0 / BigR * Vpar0 * rhoimp_p   * xjac * theta * tstep &
                         ! New diffusive ionization energy flux term
-                        + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n   * xjac * theta * tstep &
-                        - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n            * xjac * theta * tstep &
+                        + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n   * xjac * theta * tstep &
+                        - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp_n            * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
                           !=========================New TG_num terms====================================
                         + tgnum_T * 0.25d0 / BigR * vpar0**2 &
@@ -4961,8 +5133,8 @@ module mod_elt_matrix_fft
                           amat_k(var_T,var_rhoimp) = &
                           !=============== The ionization potential energy term=========================
                         ! New diffusive ionization energy flux term
-                        + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
-                        - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
+                        + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
+                        - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp          * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
     
                           + tgnum_T * 0.25d0 / BigR * vpar0**2 &
@@ -4975,9 +5147,9 @@ module mod_elt_matrix_fft
                           amat_kn(var_T,var_rhoimp) = &
                           !=============== The ionization potential energy term=========================
                         ! New diffusive ionization energy flux term
-                        + (GAMMA - 1.) * E_ion * ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                        + (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                         + (GAMMA - 1.) * E_ion * D_prof_imp * BigR  * (                        + v_p*rhoimp_p /BigR**2 )                                  * xjac * theta * tstep &
-                        - (GAMMA - 1.) * E_ion_bg * ((D_par+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
+                        - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n          * xjac * theta * tstep &
                         - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (                        + v_p*rhoimp_p /BigR**2 )                                   * xjac * theta * tstep &
                           !================= End ionization potential energy ===========================
     
@@ -5049,7 +5221,7 @@ module mod_elt_matrix_fft
 
                         if (with_impurities) then
                           amat(var_rhon,var_rhoimp) = &
-                                                      + BigR * v * alpha_e * rn0 * rhoimp * Sion_T                          * xjac * theta * tstep &
+                                                      + BigR * v * alpha_e * rn0 * rhoimp * Sion_T                          * xjac * theta * tstep & 
                                                       - v * rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * BigR * Srec_T * xjac * theta * tstep
                         endif 
     
@@ -5067,9 +5239,9 @@ module mod_elt_matrix_fft
                         
                         amat(var_rhoimp,var_psi) = &
                                     !New diffusion scheme for impurities
-                              - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp)   * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star     * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                              - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_star * (Bgrad_rhoimp)   * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star_psi * (Bgrad_rhoimp) * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_star     * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
                               
                               
                               + v * Vpar0 * (rimp0_s * psi_t - rimp0_t * psi_s)                                    * theta * tstep &
@@ -5083,8 +5255,8 @@ module mod_elt_matrix_fft
                               * ( v_x * psi_y -  v_y * psi_x                   ) * xjac * theta * tstep * tstep
     
                         amat_k(var_rhoimp,var_psi) =  &
-                              - ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
+                              - ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR * BB2_psi/ BB2**2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2             * Bgrad_rho_k_star * (Bgrad_rhoimp_psi) * xjac * theta * tstep &
                               
                               + tgnum_rhoimp * 0.25d0 / BigR * vpar0**2                                                               &
                               * (rimp0_x * psi_y - rimp0_y * psi_x)                                                &
@@ -5126,7 +5298,7 @@ module mod_elt_matrix_fft
                               + v * rhoimp * (vpar0_s * ps0_t - vpar0_t * ps0_s)                                  * theta * tstep &
                               + v * F0 / BigR * rhoimp * vpar0_p                                           * xjac * theta * tstep &
                                     ! New diffusion scheme for impurities
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp  * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp  * xjac * theta * tstep &
                               + D_prof_imp * BigR  * (v_x*rhoimp_x + v_y*rhoimp_y ) * xjac * theta * tstep &
                               + tgnum_rhoimp * 0.25d0 * BigR**3 * (rhoimp_x * u0_y - rhoimp_y * u0_x)                                    &
                               * ( v_x  * u0_y - v_y   * u0_x) * xjac * theta * tstep * tstep      &
@@ -5139,7 +5311,7 @@ module mod_elt_matrix_fft
     
                         amat_k(var_rhoimp,var_rhoimp) = &
                                     ! New diffusion scheme for impurities
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp   * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp   * xjac * theta * tstep &
                               
                               + tgnum_rhoimp * 0.25d0 / BigR * vpar0**2                                                             &
                               * (rhoimp_x * ps0_y - rhoimp_y * ps0_x                  )                                  &
@@ -5147,7 +5319,7 @@ module mod_elt_matrix_fft
     
                         amat_n(var_rhoimp,var_rhoimp) = + v * F0 / BigR * Vpar0 * rhoimp_p                      * xjac * theta * tstep                     &
                                     ! New diffusion scheme for impurities
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star   * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                               + tgnum_rhoimp * 0.25d0 / BigR * vpar0**2                                                             &
                               * (                              + F0 / BigR * rhoimp_p)                                 &
                               * ( v_x * ps0_y -  v_y * ps0_x                      ) * xjac * theta * tstep * tstep
@@ -5155,7 +5327,7 @@ module mod_elt_matrix_fft
     
                         amat_kn(var_rhoimp,var_rhoimp) = &
                                     ! New diffusion scheme for impurities
-                              + ((D_par_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
+                              + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                               + D_prof_imp * BigR  * ( v_p*rhoimp_p /BigR**2 )         * xjac * theta * tstep &
                               + tgnum_rhoimp * 0.25d0 / BigR * vpar0**2                                                            &
                               * ( + F0 / BigR * rhoimp_p)                                                              &
@@ -5179,11 +5351,11 @@ module mod_elt_matrix_fft
                         do kl = 1, n_var
                           do ij = 1, n_var
     
-                            ELM_p(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_p(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat(ij,kl)
-                            ELM_n(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_n(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_n(ij,kl)
-                            ELM_k(mp,index_ij+ij-1,index_kl+kl-1, ife)  =  ELM_k(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_k(ij,kl)
-                            ELM_kn(mp,index_ij+ij-1,index_kl+kl-1, ife) =  ELM_kn(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_kn(ij,kl)
-                            ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1, ife)=  ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1, ife) + wst * amat_nn(ij,kl)
+                            ELM_p(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_p(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat(ij,kl)
+                            ELM_n(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_n(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_n(ij,kl)
+                            ELM_k(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_k(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_k(ij,kl)
+                            ELM_kn(mp,index_ij+ij-1,index_kl+kl-1,ife) =  ELM_kn(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_kn(ij,kl)
+                            ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1,ife)=  ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_nn(ij,kl)
                           
                           enddo
                         enddo
@@ -5193,8 +5365,8 @@ module mod_elt_matrix_fft
                         do kl = 1, n_var
                           do ij = 1, n_var
     
-                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local), ife) = &
-                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local), ife)   &
+                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local),ife) = &
+                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local),ife)   &
                               + (amat(ij,kl) + amat_k(ij,kl) + amat_n(ij,kl) + amat_kn(ij,kl) + amat_nn(ij,kl)) * wst
                           
                           enddo
@@ -5401,7 +5573,7 @@ module mod_elt_matrix_fft
                + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (r0_corr*rn0*Sion_T) &
                + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))
         src_pe = src_pe                                        &
-               - ksiion  * r0_corr * rn0_corr * Sion_T         &
+               - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
                - r0_corr * rn0_corr * LradDrays_T              &
                - r0_corr * r0_corr  * LradDcont_T
       endif
@@ -5419,7 +5591,7 @@ module mod_elt_matrix_fft
       if(with_neutrals)then
         src_p = src_p                                                      &
               + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
-              - ksiion  * r0_corr * rn0_corr * Sion_T                      &
+              - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
               - r0_corr * rn0_corr * LradDrays_T                           &
               - r0_corr * r0_corr  * LradDcont_T                           &
               - r0_corr * frad_bg
@@ -5537,6 +5709,12 @@ module mod_elt_matrix_fft
   
     dZ_imp_dT = dZ_imp_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
   
+  ! Convert gradient in T(K) in to gradient in T (eV)
+  d2Z_imp_dT2 = d2Z_imp_dT2 * (EL_CHG / K_BOLTZ)**2.
+  ! Derivative wrt to T, with T in JOREK units
+  d2Z_imp_dT2 = d2Z_imp_dT2 / ((EL_CHG*MU_ZERO*central_density*1.d20)**2.)
+  d2Z_imp_dT2 = d2Z_imp_dT2 * d2Te0_corr_dT2 
+
     if (Te_corr_eV < 0.1) then
        Z_imp       = 0.
        dZ_imp_dT   = 0.

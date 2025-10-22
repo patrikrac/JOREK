@@ -3,7 +3,8 @@ module pellet_module
   use constants
   use data_structure
   use phys_module
-  
+  use mod_interp, only: interp, interp_PRZ
+
   
   real*8 :: total_pellet_particles    !< the (total) pellet particles added in this timestep
   real*8 :: total_plasma_particles    !< the total plasma density (before this timestep)
@@ -133,7 +134,6 @@ module pellet_module
     use data_structure
     use phys_module
     use mpi_mod
-    use mod_interp, only: interp
     !use mod_integrals3D
     
     implicit none
@@ -562,14 +562,14 @@ module pellet_module
   
           B0 = abs(F0 / R_geo)
           nu = 0.843
-          if (B0 > 2.) pellets(i_p)%spi_abl = pellets(i_p)%spi_abl * (2./B0)**nu
+          if (B0 > 2. .and. spi_abl_mag_reduction) pellets(i_p)%spi_abl = pellets(i_p)%spi_abl * (2./B0)**nu
   
         else if (spi_abl_model(i_inj) == 3) then ! .not. with_impurities
           pellets(i_p)%spi_abl = 39.0023 * 2. * MOLE_NUMBER * ((pellets(i_p)%spi_radius*1.d2 / 0.2)**(4./3.)) &
                                  * ((n_SI*1.d-20)**(1./3.)) * ((T_eV/2.d3)**(5./3.)) / 4.0282
           B0 = abs(F0 / R_geo)
           nu = 0.843
-          if (B0 > 2.) pellets(i_p)%spi_abl = pellets(i_p)%spi_abl * (2./B0)**nu
+          if (B0 > 2. .and. spi_abl_mag_reduction) pellets(i_p)%spi_abl = pellets(i_p)%spi_abl * (2./B0)**nu
         else 
           write(*,*) "Unknown ablation model, terminating now!"
           stop

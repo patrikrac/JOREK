@@ -175,7 +175,7 @@ do ib = 1, n_batch
 #ifdef USE_GPU
 !TODO: Fix private variable list
 !$omp target update to(group_start_idx(ib))
-!$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+!$omp target teams distribute parallel do map(to: node_list%node, a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
 !$omp                                     private(T0, Ti0, Te0, Vpar0, bigR, R_s, R_t, Z, Z_s, Z_t, R_tt, Z_tt, ps0, ps0_s, ps0_t, ps0_tt, ps0_x, ps0_y, direction, xjac, &
 !$omp                                               ps0_b, T0_b, Ti0_b, Te0_b, u0_b, Vpar0_b, Vpar0_bb, T0_bb, Ti0_bb, Te0_bb, u0_bb, R_b, Z_b, R_bb, Z_bb, ps0_bb, grad_b, &
 !$omp                                               Btot, grad_psi, u0_s, u0_t, u0_x, u0_y, element_size_s, element_size_t, element_size_0, element_size_3, H1, H1_s, H1_ss, &

@@ -5,13 +5,14 @@ implicit none
 contains
 
 !> Initialize solvers, parameters, MPI, threads etc.
-subroutine initialise(my_id, n_cpu, skip_help)
+subroutine initialise(my_id, n_mpi, skip_help)
   use tr_module, only: tr_meminit
   use mod_clock, only: clck_init
   use data_structure, only: init_threads
   use basis_at_gaussian
   use mod_openadas, only : read_adf11
   use mod_impurity, only : init_imp_adas
+  use mod_plasma_functions, only: initialise_reference_parameters
 
 #if ((defined WITH_Neutrals) && (!defined WITH_Impurities))
   use mod_neutral_source
@@ -22,7 +23,7 @@ subroutine initialise(my_id, n_cpu, skip_help)
 
 #include "r3_info.h"
 ! Necessary for dependency reasons... should clean that up a bit and create a module
-  integer, intent(out) :: my_id, n_cpu
+  integer, intent(out) :: my_id, n_mpi
   logical, optional, intent(in) :: skip_help
   integer :: ierr
   integer :: required, provided
@@ -49,14 +50,14 @@ subroutine initialise(my_id, n_cpu, skip_help)
   call init_threads()
   
   ! --- Determine number of MPI procs, ID of this proc
-  call MPI_COMM_SIZE(MPI_COMM_WORLD, n_cpu, ierr)
+  call MPI_COMM_SIZE(MPI_COMM_WORLD, n_mpi, ierr)
   call MPI_COMM_RANK(MPI_COMM_WORLD, my_id, ierr)
   
   ! --- Process command line arguments
   if (present(skip_help)) then
-    if ( my_id == 0 .and. .not. skip_help) call jorek2help(n_cpu, nbthreads)
+    if ( my_id == 0 .and. .not. skip_help) call jorek2help(n_mpi, nbthreads)
   else
-    if ( my_id == 0) call jorek2help(n_cpu, nbthreads)
+    if ( my_id == 0) call jorek2help(n_mpi, nbthreads)
   end if
   
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
@@ -65,7 +66,7 @@ subroutine initialise(my_id, n_cpu, skip_help)
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
 
   ! --- Initialise memory tracing
-  call tr_meminit(my_id, n_cpu)
+  call tr_meminit(my_id, n_mpi)
 
   ! --- Initialise timing
   call clck_init()
@@ -95,6 +96,8 @@ subroutine initialise(my_id, n_cpu, skip_help)
   call init_imp_adas(my_id)
 #endif
 
+  ! --- Initialize derived reference parameters
+  call initialise_reference_parameters()
   
   ! --- Define the basis functions at the Gaussian points
   call initialise_basis()
@@ -107,13 +110,13 @@ end subroutine initialise
 
 !> Verify that we are not doing stupid things. Run this after loading parameters
 !> from the input file.
-subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
+subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
   use mod_parameters, only: n_tor, n_plane
   use phys_module
   use gauss
 
   integer :: ierr, i
-  integer, intent(in) :: my_id, n_cpu
+  integer, intent(in) :: my_id, n_mpi
   integer :: nsolvers=0
   logical :: solvers(4), solvers_eq(3)
   integer :: mpi_required, mpi_provided
@@ -166,16 +169,16 @@ subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
   endif
 
 #if (!defined(USE_PASTIX))&&(!defined(USE_PASTIX6))
-  if (use_pastix.or.use_pastix_eq) then
-    write(*,*) ' FATAL : use_pastix requires defined USE_PASTIX or USE_PASTIX6'
+  if (use_pastix.or.use_pastix_eq.or.use_pastix_prj) then
+    write(*,*) ' FATAL : use_pastix/use_pastix_eq/use_pastix_prj requires defined USE_PASTIX or USE_PASTIX6'
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
 #endif
 
 #ifndef USE_MUMPS
-  if (use_mumps.or.use_mumps_eq) then
-    write(*,*) ' FATAL : use_mumps requires defined USE_MUMPS'
+  if (use_mumps.or.use_mumps_eq.or.use_mumps_prj) then
+    write(*,*) ' FATAL : use_mumps/use_mumps_eq/use_mumps_prj requires defined USE_MUMPS'
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -189,13 +192,13 @@ subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
   endif
 #endif
 
-!#ifndef USE_STRUMPACK
-!  if (use_strumpack.or.use_strumpack_eq) then
-!    write(*,*) ' FATAL : use_strumpack requires defined USE_STRUMPACK'
-!    call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
-!    stop
-!  endif
-!#endif
+#ifndef USE_STRUMPACK
+  if (use_strumpack.or.use_strumpack_eq.or.use_strumpack_prj) then
+    write(*,*) ' FATAL : use_strumpack/use_strumpack_eq/use_strumpack_prj requires defined USE_STRUMPACK'
+    call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
+    stop
+  endif
+#endif
   
   ! --- Check solver consistency
   solvers = (/use_mumps,use_pastix,use_wsmp,use_strumpack/)
@@ -231,6 +234,10 @@ subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
   ! --- Some checks not to waste any cpu time
   if ( (n_tor < 1) .or. (mod(n_tor,2) == 0) ) then
     write(*,*) 'FATAL : Hard-coded parameter n_tor has an illegal value', n_tor
+    call MPI_Abort(MPI_COMM_WORLD, 23, ierr)
+    stop
+  else if ( (n_coord_tor < 1) .or. (mod(n_coord_tor,2) == 0) ) then
+    write(*,*) 'FATAL : Hard-coded parameter n_coord_tor has an illegal value', n_coord_tor
     call MPI_Abort(MPI_COMM_WORLD, 23, ierr)
     stop
   else if ( (n_coord_tor > 1) .and. (rst_hdf5_version .eq. 1) ) then
@@ -361,6 +368,8 @@ end subroutine sanity_checks
 subroutine finalize(my_id)
   use phys_module, only: xtime, energies, energies2, energies3, energies4, fftw_plan
   use tr_module, only: tr_deallocate, CAT_UNKNOWN
+  use nodes_elements
+  use data_structure, only: dealloc_node_list
 
   integer, intent(in) :: my_id
   integer :: ierr
@@ -381,6 +390,9 @@ subroutine finalize(my_id)
 #ifdef USE_FFTW
   call dfftw_destroy_plan(fftw_plan)
 #endif
+
+if (allocated(node_list%node)) call dealloc_node_list(node_list)
+if (allocated(aux_node_list%node)) call dealloc_node_list(aux_node_list)
 
   call r3_info_summary()                                 ! timing
   call MPI_Finalize(ierr)                                ! clean up MPI

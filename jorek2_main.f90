@@ -152,7 +152,7 @@ use matio_module, only: save_mat_h5
 #endif
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
-  integer                  :: n_cpu
+  integer                  :: n_mpi
   character*8              :: label, itlabel
   character*14             :: fileout
   integer                  :: mpi_required,mpi_provided,StatInfo
@@ -232,10 +232,11 @@ use matio_module, only: save_mat_h5
   call init_expr()
   allocate(res(exprs_all_int%n_expr+1))
   res = 0.d0   
+  
+  !***********************************************************************
+  !*                  initialisation                                      *
+  !***********************************************************************
 
-  !***********************************************************************
-  !*                  intialisation                                      *
-  !***********************************************************************
   ! --- Initialize OpenMP threads before MPI_init
   !call init_threads()
   
@@ -254,7 +255,7 @@ mpi_required = 0
   
   ! --- Determine number of MPI procs
   call MPI_COMM_SIZE(MPI_COMM_WORLD, comm_size, ierr)
-  n_cpu = comm_size
+  n_mpi = comm_size
   
   ! --- Determine ID of each MPI proc
   call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
@@ -290,7 +291,7 @@ mpi_required = 0
 #endif
   
   ! --- Process command line arguments
-  if ( my_id == 0 ) call jorek2help(n_cpu, nbthreads)
+  if ( my_id == 0 ) call jorek2help(n_mpi, nbthreads)
   
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
   CALL MPI_GET_PROCESSOR_NAME (name,resultlength,ierr)
@@ -298,7 +299,7 @@ mpi_required = 0
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
 
   ! --- Initialise memory tracing
-  call tr_meminit(my_id, n_cpu)
+  call tr_meminit(my_id, n_mpi)
 
   ! --- Initialise timing
   call clck_init()
@@ -317,7 +318,7 @@ mpi_required = 0
   call set_trap_sigterm()
   
   ! --- Preset input parameters to reasonable defaults, then read the input file.
-  call initialise_and_broadcast_parameters(my_id, "__NO_FILENAME__")
+  call initialise_and_broadcast_parameters(my_id, "__NO_FILENAME__", .false.)
   
   ! --- Initialize the vacuum part.
   call vacuum_init(my_id, freeboundary_equil, freeboundary, resistive_wall)
@@ -355,7 +356,7 @@ mpi_required = 0
  
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
   
-  call sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
+  call sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
 
   call tr_print_memsize("InitStep")
 
@@ -421,7 +422,7 @@ mpi_required = 0
 
     end if
 
-    if ( freeboundary .and. freeb_change_indices) call exchange_indices(node_list, my_id, n_cpu, .false.)
+    if ( freeboundary .and. freeb_change_indices) call exchange_indices(node_list, my_id, n_mpi, .false.)
     
  end if !   if ( restart .and. (my_id == 0) ) then
 
@@ -442,15 +443,19 @@ mpi_required = 0
   !***********************************************************************
   !*                  define grid / equilibrium                          *
   !***********************************************************************
-#if JOREK_MODEL == 180
-  call initialise_equilibrium(my_id,node_list,element_list,bnd_node_list, bnd_elm_list)
-#else
   if_not_restart: if (.not. restart) then
+
     call tr_resetfile()
+    call init_node_list(node_list, n_nodes_max, node_list%n_dof, n_var)
 
+#if JOREK_MODEL == 180
+    call initialise_equilibrium(my_id,node_list,element_list,bnd_node_list, bnd_elm_list)
+#else
     if_not_regrid_from_rz: if(.not. regrid_from_rz) then
+      
+      ! --- allocate values of nodes
 
-      call initial_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id, n_cpu)
+      call initial_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id, n_mpi)
 
       ! --- Synchronizing MPI processes avoid deadlock issues on some machine
       call MPI_Barrier(MPI_COMM_WORLD,ierr)
@@ -501,8 +506,8 @@ mpi_required = 0
     ! --- Determine a flux surface aligned grid and re-calculate the equilibrium on it
     if (n_flux > 1) then
 
-      call flux_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id, n_cpu)
-      
+      call flux_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id, n_mpi)
+            
       if ( freeb_equil2) then
         freeboundary_equil = .true.
         call get_vacuum_response(my_id, node_list, bnd_elm_list, bnd_node_list, freeboundary_equil,  &
@@ -522,7 +527,7 @@ mpi_required = 0
         call export_boundary(node_list, bnd_elm_list, bnd_node_list)
       endif
     end if ! if (n_flux > 1) then
- 
+      
     if (my_id == 0) then
           
       ! --- Update the status of the equilibrium
@@ -538,8 +543,8 @@ mpi_required = 0
       write(*,'(A,12e16.8)') ' initial energies : ', W_mag, W_kin
 
     end if ! (my_id == 0)
-  end if if_not_restart
 #endif
+  end if if_not_restart
   
   ! --- Print some grid information
   if ( my_id == 0 ) call log_grid_info(.false., node_list, element_list)
@@ -561,27 +566,30 @@ mpi_required = 0
   ! --- Determine boundary information from the grid
   if ( my_id == 0 ) call boundary_from_grid(node_list, element_list, bnd_node_list, bnd_elm_list, output_bnd_elements)
   call broadcast_boundary(my_id, bnd_elm_list, bnd_node_list)
-  
+    
   ! --- Fill the vacuum response matrices for freeboundary computations
-  if ( freeboundary ) then
-    call get_vacuum_response(my_id, node_list, bnd_elm_list, bnd_node_list, freeboundary_equil,    &
-        resistive_wall)
-    call update_response(my_id,tstep,  resistive_wall)
-    call import_external_fields('coil_field.dat', my_id)
-    call set_coil_curr_time_trace()
-    call read_Z_axis_profile() 
-    if ( (.not. restart) .or. (.not. wall_curr_initialized) ) call init_wall_currents(my_id, resistive_wall)
-  end if
+if ( freeboundary ) then
+  call get_vacuum_response(my_id, node_list, bnd_elm_list, bnd_node_list, freeboundary_equil,    &
+      resistive_wall)
+  call update_response(my_id,tstep,  resistive_wall)
+  call import_external_fields('coil_field.dat', my_id)
+  call set_coil_curr_time_trace()
+  call read_Z_axis_profile() 
+  if ( (.not. restart) .or. (.not. wall_curr_initialized) ) call init_wall_currents(my_id, resistive_wall)
+end if
   
-  call tr_print_memsize("AfterEquilibrium")
+call tr_print_memsize("AfterEquilibrium")
 
-  if (RMP_on) then
-     if (my_id == 0) then
-        call read_RMP_profiles(bnd_node_list)
-     endif
+if (RMP_on) then
+  if (my_id == 0) then
+    call read_RMP_profiles(bnd_node_list)
   endif
-  
-  ! --- Broadcast grid information and input parameters to other MPI procs
+endif
+
+
+write(*,*) "n elements:", element_list%n_elements
+
+! --- Broadcast grid information and input parameters to other MPI procs
   call broadcast_elements(my_id, element_list)                ! elements
   
   if (RMP_on) call broadcast_RMP_profiles(my_id, bnd_node_list)        ! psi_RMP profiles
@@ -592,8 +600,10 @@ mpi_required = 0
 #ifdef USE_NO_TREE
   call no_tree_init(node_list, element_list)
 #elif USE_QUADTREE
+
   call quadtree_init(node_list, element_list)
 #else
+
   call populate_element_rtree(node_list, element_list)
 #endif
 
@@ -606,7 +616,7 @@ mpi_required = 0
   if ( freeboundary ) call broadcast_vacuum(my_id, resistive_wall)
 
   mhd_sim%my_id = my_id
-  mhd_sim%n_cpu = n_cpu
+  mhd_sim%n_mpi = n_mpi
   mhd_sim%n_tor = n_tor
   mhd_sim%freeboundary = freeboundary
   mhd_sim%restart = restart
@@ -617,12 +627,12 @@ mpi_required = 0
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
 #ifdef USE_GPU
-  !$omp target enter data map(to: element_list, node_list, bnd_node_list, bnd_elm_list) device(my_gpu)
+  !$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
 #endif
 
   ! --- Load deuterium ADAS data if required
-  if (deuterium_adas) ad_deuterium = read_adf11(my_id,'96_h') 
-
+  if (deuterium_adas) ad_deuterium = read_adf11(my_id,'96_h')  
+  
    ! --- Initialize FFTW
 #ifdef USE_FFTW
   call dfftw_plan_dft_r2c_1d(fftw_plan,n_plane,in_fft,out_fft,FFTW_PATIENT)
@@ -670,20 +680,20 @@ mpi_required = 0
   if (nstep > 0) then
 
     !***********************************************************************
-    !*  	  distribute nodes and elements over cpu's		   *
+    !*  	  distribute nodes and elements over mpi's		   *
     !***********************************************************************
-    index_size  = n_cpu
+    index_size  = n_mpi
     id_elements = my_id
 
     call tr_allocatep(local_elms,1,element_list%n_elements,"local_elms",CAT_FEM)
     
     a_mat%comm = MPI_COMM_WORLD
-    a_mat%ncpu = n_cpu
+    a_mat%nmpi = n_mpi
     
     mhd_sim%local_elms    => local_elms
     mhd_sim%sr_n_tor      = sr%n_tor
     
-    call distribute_nodes_elements(id_elements, n_cpu, index_size, mhd_sim%node_list, mhd_sim%element_list, .false., mhd_sim%local_elms, & 
+    call distribute_nodes_elements(id_elements, n_mpi, index_size, mhd_sim%node_list, mhd_sim%element_list, .false., mhd_sim%local_elms, & 
                                    mhd_sim%n_local_elms, restart, freeboundary, a_mat)    
     
     call global_matrix_structure(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%bnd_elm_list, freeboundary,&
@@ -722,11 +732,11 @@ mpi_required = 0
     call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
                           mhd_sim%element_list, use_coloring)
 
-    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max) device(my_gpu)
-    !$omp target enter data map(to: a_mat) device(my_gpu)
-    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:)) device(my_gpu)
-    !$omp target enter data map(to: mhd_sim) device(my_gpu)
-    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:)) device(my_gpu)
+    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max)
+    !$omp target enter data map(to: a_mat)
+    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:))
+    !$omp target enter data map(to: mhd_sim)
+    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
 
  
     ! Print various metrics about the setup for each process (for debugging and user information) 
@@ -790,12 +800,11 @@ mpi_required = 0
 #endif
   
   ! --- Export a restart file before the first timestep
-  !if ( (my_id == 0) .and. (.not. restart) ) then
-  if ( (my_id == 0)) then
-    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(node_list, my_id, n_cpu, .true.)
-    fileout = 'jorek00000'
+  if ( (my_id == 0) .and. (.not. restart) ) then
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(node_list, my_id, n_mpi, .true.)
+    write(fileout,rst_file_ind_fmt(1)) 'jorek',0
     call export_restart(node_list, element_list, fileout)
-    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(node_list, my_id, n_cpu, .false.)
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(node_list, my_id, n_mpi, .false.)
   end if
   
   if ( ( my_id == 0 ) .and. ( (node_list%n_nodes > n_nodes_max+1000)                               &
@@ -826,9 +835,10 @@ mpi_required = 0
   call r3_info_print (-2, -2, 'INITIALIZATION')    ! timing
 
   if (.not. associated(aux_node_list)) then
-    allocate(aux_node_list) ! information of particle moments is stored in aux_list
+    allocate(aux_node_list)
+    call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
 #ifdef USE_GPU
-    !$omp target enter data map(to: aux_node_list) device(my_gpu)
+    !$omp target enter data map(to: aux_node_list)
 #endif
   endif
 
@@ -881,8 +891,8 @@ mpi_required = 0
     endif
   
 #ifdef USE_GPU
-    !$omp target update to(minRad) device(my_gpu)
-    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements)) device(my_gpu)
+    !$omp target update to(minRad)
+    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements))
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
@@ -1059,7 +1069,7 @@ mpi_required = 0
 #endif
 
        ! --- Output some information about the current timestep
-       130 format(1x,a,i5.5,a,es10.3,a)
+       130 format(1x,a,i6.6,a,es10.3,a)
        131 format(1x,a,2(2(es10.2,' ...',es10.2,',')))
        132 format(1x,'-------------------------------------------------------------------')
        133 format(1x,a,2(es10.2,' at ',i10,','))
@@ -1089,7 +1099,7 @@ mpi_required = 0
        write(*,*)
     endif   !--- my_id=0
 
-#ifndef USE_DOMM
+#if (!defined STELLARATOR_MODEL) || (!defined USE_DOMM)
     call int3d_new(my_id, mhd_sim%node_list, mhd_sim%element_list, bnd_node_list, bnd_elm_list, exprs_all_int, res, 1)
 #endif
 
@@ -1106,7 +1116,6 @@ mpi_required = 0
 #endif
 #endif
     endif
-
     call clck_time_barrier(t1)
     call clck_ldiff(t0,t1,tsecond)
     if (my_id .eq. 0) then
@@ -1128,10 +1137,10 @@ mpi_required = 0
     
     ! --- Write a restart file every nout timesteps
     if ( (my_id == 0) .and. (mod(index_now,nout) == 0) ) then
-      if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_cpu, .true.)
-      write(fileout,'(A5,i5.5)') 'jorek',index_now
+      if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_mpi, .true.)
+      write(fileout,rst_file_ind_fmt(1)) 'jorek',index_now
       call export_restart(mhd_sim%node_list, mhd_sim%element_list, fileout)
-      if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_cpu, .false.)
+      if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_mpi, .false.)
     endif
     
     ! --- Exit the code if a file "STOP_NOW" exists in the run directory.
@@ -1226,10 +1235,10 @@ mpi_required = 0
   !***********************************************************************
 
   if (my_id .eq. 0)  then
-    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_cpu, .true.)
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_mpi, .true.)
     fileout = 'jorek_restart'
     call export_restart(mhd_sim%node_list, mhd_sim%element_list, fileout)
-    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_cpu, .false.)
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(mhd_sim%node_list, my_id, n_mpi, .false.)
     if ( write_ps ) then
       if (.not. bench_without_plot) then
         do ivar=1,n_var
@@ -1395,6 +1404,9 @@ mpi_required = 0
 #ifdef USE_FFTW
   call dfftw_destroy_plan(fftw_plan)
 #endif
+
+if (allocated(node_list%node)) call dealloc_node_list(node_list)
+if (allocated(aux_node_list%node)) call dealloc_node_list(aux_node_list)
 
   call r3_info_summary ()                                ! timing
   call MPI_FINALIZE(IERR)                                ! clean up MPI

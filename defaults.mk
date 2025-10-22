@@ -39,7 +39,8 @@ GCPP ?= cpp
 
 # Default flags for GCC
 ifeq ($(COMPILER_FAMILY), gnu)
-  FLAGS += -cpp -fopenmp
+  GCPP = $(FC) -cpp -E # use gfortran precompiler to generate dependencies with  __GFORTRAN__  flag
+  FLAGS += -cpp -fopenmp 
   FLAGS += -Wall -Wextra
   FLAGS += -Wno-unused-variable
   FFLAGS += -Wintrinsics-std
@@ -91,10 +92,10 @@ ifeq ($(COMPILER_FAMILY), intel)
   ifeq ($(DEBUG), 1)
     # Debug flags for ifort, see http://www.nas.nasa.gov/hecc/support/kb/recommended-intel-compiler-debugging-options_92.html
     FLAGS += -O0 -g -traceback
-    FLAGS += -ftrapuv
     FLAGS += -debug all -debug-parameters
     FLAGS += -fstack-security-check
-    FLAGS += -fpe0
+    FFLAGS += -ftrapuv
+    FFLAGS += -fpe0
     FFLAGS += -check all,noarg_temp_created
     FFLAGS += -check bounds
     FFLAGS += -check uninit
@@ -233,7 +234,7 @@ ifeq (1, $(USE_GPU))
   ifeq ($(COMPILER_FAMILY), intel)
     FLAGS += -qopenmp -qopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), nvidia)
-    FLAGS += -mp=gpu -Minfo=mp -gpu=cc80
+    FLAGS += -mp=gpu -Minfo=mp -gpu=cc90
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
@@ -254,7 +255,17 @@ ifeq (1, $(USE_GPU))
   endif
 endif
 
+ifeq (1, $(USE_GPU_TEST))
+  DEFINES  := $(DEFINES) -DUSE_GPU_TEST
+endif
 
+ifeq (1, $(USE_RHS_INV))
+  DEFINES  := $(DEFINES) -DUSE_RHS_INV
+endif
+
+ifeq (1, $(USE_ORDERING))
+  DEFINES  := $(DEFINES) -DUSE_ORDERING 
+endif 
 
 # polynomial order > 3 requires more Gauss points
 N_ORDER_PARAMETER = $(shell cat models/mod_settings.f90 |grep n_order |grep -v n_degrees | grep -v SETTINGS | awk '{print $$6}' | bc)

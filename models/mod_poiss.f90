@@ -53,10 +53,11 @@ logical,                  intent(in)    :: freeboundary_equil
 logical,                  intent(in)    :: refinement       
 
 ! --- Local variables
-type (type_element)      :: element
-type (type_node)         :: nodes(n_vertex_max)
+type (type_element)               :: element
+! Make it allocatable to fix nvfortran bug when entering in the parallel region
+type (type_node), allocatable     :: nodes(:) 
+type (type_node), allocatable     :: nodes_father(:)
 type (type_element)      :: element_father
-type (type_node)         :: nodes_father(n_vertex_max)
 type (type_bnd_node_list)    :: bnd_node_list
 type (type_bnd_element_list) :: bnd_elm_list
 
@@ -130,7 +131,7 @@ if (my_id == 0) then
   endif
 
   call tr_debug_write("Deb_poisson",nz_AA)
-  
+
   n_border = 0
   if (itype .ne. 0) then
     do i=1,node_list%n_nodes
@@ -165,7 +166,19 @@ if (my_id == 0) then
       if (node_list%node(i)%boundary .eq.21) n_border = n_border + n_degrees_per_boundary_node
     enddo
   endif
-  
+
+  if (.not. use_pastix_eq .and. (itype .eq. 0 .and. ivar_out .eq. 710)) then
+    do i=1,node_list%n_nodes
+      if(treat_axis)then
+        ! --- Only one fixed for fixed-axis (only valid for G1-cases at the moment!!!)
+        if (node_list%node(i)%axis_node    ) n_border = n_border+1
+      else
+        ! --- t-derivatives and cross derivatives are switched off on axis, so (n_order+1)/2 are not fixed
+        if (node_list%node(i)%axis_node    ) n_border = n_border + n_degrees - (n_order+1)/2
+      endif
+    enddo
+  endif
+
   if ((.not. freeboundary_equil) .or. (itype .ne. -1)) then
     nz_AA = nz_AA + n_border
   elseif  (freeboundary_equil .and. (itype .eq. -1)) then
@@ -243,12 +256,21 @@ if (my_id == 0) then
   
   endif   !--- end type -1 (GS equilibrium)
   
+  ! --- Allocate nodes and nodes_father arrays before entering parallel region
+  allocate(nodes(n_vertex_max), nodes_father(n_vertex_max))
+
   !$omp parallel default(none) &
-  !$omp shared(node_list, element_list, refinement, itype, ivar_in, ivar_out, i_harm, psi_axis, psi_bnd, xpoint, xcase, Z_xpoint, psi_axis_kl, &
-  !$omp        psi_bnd_kl, newton_method_GS, treat_axis, ES, a_mat, rhs_vec, ilarge) &
-  !$omp private(element, nodes, inode, ife, i_father, element_father, iv, inode_father, nodes_father, ELM, RHS, ELM_axis, ELM_bnd, node_out, i, j, &
-  !$omp         i_tor, index_ij, index_large_i, k, l, knode, k_tor, index_kl, index_large_k)
-  
+  !$omp shared(node_list, element_list, refinement, itype, ivar_in, ivar_out, i_harm, psi_axis, psi_bnd, xpoint, xcase, Z_xpoint, psi_axis_kl,  &
+  !$omp        psi_bnd_kl, newton_method_GS, treat_axis, ES, a_mat, rhs_vec, ilarge)                                                            &
+  !$omp private(element, inode, ife, i_father, element_father, iv, inode_father, ELM, RHS, ELM_axis, ELM_bnd, node_out, i, j,                   &
+  !$omp         i_tor, index_ij, index_large_i, k, l, knode, k_tor, index_kl, index_large_k)                                                    &
+  !$omp private(nodes, nodes_father) 
+
+  do iv = 1, n_vertex_max
+    call init_node(nodes(iv), n_var)
+    call init_node(nodes_father(iv), n_var)
+  enddo
+
   !$omp do
   do ife =1, element_list%n_elements
   
@@ -422,6 +444,12 @@ if (my_id == 0) then
   
   enddo ! ife
   !$omp end do
+
+  do iv = 1, n_vertex_max
+    call dealloc_node(nodes(iv))
+    call dealloc_node(nodes_father(iv))
+  enddo
+
   !$omp end parallel
 
   nz_AA_old = nz_AA
@@ -429,7 +457,7 @@ if (my_id == 0) then
   a_mat%nnz = nz_AA
   
   zbig = 1.d10
-  
+
 end if ! my_id == 0
 
 !----------------------- boundary conditions
@@ -534,8 +562,48 @@ elseif (itype .eq. 4) then
   write(*,*) "itype == 4 is only possible for model 180"
   stop
 #endif
-elseif (itype .ne. 0) then        ! apply fixed boundary conditions (not for variable projection)
 
+elseif (.not. use_pastix_eq .and. (itype .eq. 0 .and. ivar_out .eq. 710)) then
+  if (my_id == 0 ) then
+
+    ! --- calculate node_indices
+    call calculate_node_indices(node_indices)
+
+    do i=1,node_list%n_nodes
+  
+      ! --- On axis, we fix the t-derivatives, plus all cross-derivatives
+      if (node_list%node(i)%axis_node) then
+      
+        if (treat_axis) then ! For G1 elements only at the moment !
+          ! penalize 4th DoF to enforce C0 continuity at the grid center        
+          index_i = node_list%node(i)%index(4)  ! base index in the main matrix
+          a_mat%irn(ilarge+1) = index_i
+          a_mat%jcn(ilarge+1) = index_i
+          a_mat%val(ilarge+1)   = zbig
+          ilarge = ilarge + 1
+        endif
+
+        if(fix_axis_nodes)then
+          do k = 1,(n_order+1)/2
+            do l = 2,(n_order+1)/2 ! start t-index from 2 to keep only the pure s-derivatives
+              index = node_indices(k,l)
+              index_i = node_list%node(i)%index(index)  ! base index in the main matrix
+              a_mat%irn(ilarge+1) = index_i
+              a_mat%jcn(ilarge+1) = index_i
+              a_mat%val(ilarge+1)   = zbig
+              ilarge = ilarge + 1
+            enddo
+          enddo
+        endif
+
+      endif
+    enddo
+    nz_AA_old = nz_AA
+    nz_AA     = ilarge
+    a_mat%nnz = nz_AA
+  endif
+
+elseif (itype .ne. 0) then        ! apply fixed boundary conditions (not for variable projection)
   if (my_id == 0 ) then
 
     ! --- calculate node_indices
@@ -648,9 +716,10 @@ if (my_id == 0) then
   elseif (use_pastix_eq) then
     solver%library = pastix
   endif
+
   call solve_sparse_system(a_mat, rhs_vec, rhs_vec, solver)
   call solver%finalize()
-  
+
   call tr_debug_write("a_mat%ng",int(a_mat%ng))
   call tr_debug_write("a_mat%nnz",int(a_mat%nnz))
   
@@ -795,7 +864,7 @@ if (my_id == 0) then
         h_u = 1
         h_v = 1
         h_w = h_u*h_v
-  
+        
         node_list%node(i)%values(i_harm,1,ivar_out) = Psi
         node_list%node(i)%values(i_harm,2,ivar_out) = (dPsi_ds) /(3.*h_u)
         node_list%node(i)%values(i_harm,3,ivar_out) = (dPsi_dt) /(3.*h_v)
@@ -810,6 +879,8 @@ if (my_id == 0) then
   !if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"a_mat_eq",CAT_DMATRIX)
   call a_mat%reset  
   if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs_eq",CAT_DMATRIX)
+
+  deallocate(nodes, nodes_father)
 
 end if ! my_id == 0
   

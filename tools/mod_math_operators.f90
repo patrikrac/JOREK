@@ -28,6 +28,9 @@ contains
 pure function cross_product_r4(a, b)
   real*4, dimension(3) :: cross_product_r4
   real*4, dimension(3), intent(in) :: a, b
+#ifdef USE_GPU
+  !$omp declare target 
+#endif
 
   cross_product_r4(1) = a(2) * b(3) - a(3) * b(2)
   cross_product_r4(2) = a(3) * b(1) - a(1) * b(3)
@@ -39,6 +42,9 @@ end function cross_product_r4
 pure function cross_product_r8(a, b)
   real*8, dimension(3) :: cross_product_r8
   real*8, dimension(3), intent(in) :: a, b
+#ifdef USE_GPU
+  !$omp declare target 
+#endif
 
   cross_product_r8(1) = a(2) * b(3) - a(3) * b(2)
   cross_product_r8(2) = a(3) * b(1) - a(1) * b(3)

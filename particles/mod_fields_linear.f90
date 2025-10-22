@@ -9,6 +9,7 @@ use mod_interp
 implicit none
 private
 public jorek_fields_interp_linear, read_jorek_fields_interp_linear, last_file_before_time
+public calc_EBpsiU_linear_gpu, calc_EBpsiU_linear_gpu_inlined, calc_EBpsiU_linear_gpu_inlined_enhanced
 
 !> Action to read in the fields into sim%fields
 type, extends(action) :: read_jorek_fields_interp_linear
@@ -36,10 +37,535 @@ type, extends(fields_base) :: jorek_fields_interp_linear
   real*8 :: time_now  = 0.d0 !< Time of current restart file (SI units)
   real*8 :: time_prev = 0.d0!< Time of previous restart file (SI units)
   contains
-    procedure :: interp_PRZ => do_interp_PRZ_1
-    procedure :: interp_PRZ_2 => do_interp_PRZ_2
+    procedure :: interp_PRZ     => do_interp_PRZ_1
+    procedure :: interp_PRZ_2   => do_interp_PRZ_2
+    procedure :: interp_PRZP_1  => do_interp_PRZP_1
 end type jorek_fields_interp_linear
 contains
+
+
+pure subroutine calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, &
+                                                        time_now, time_prev, static, flag_zero_dpsidt, time, i_elm, st, phi, &
+                                                        E, B, psi, U)
+  use phys_module,     only: F0, central_mass, central_density
+  use constants,       only: mu_zero, mass_proton
+  use mod_basisfunctions, only: basisfunctions_T
+  use mod_interp,      only: sincosperiod_moivre
+
+  ! Routine parameters
+  real*8,  allocatable, intent(in)  :: nodes_x(:,:,:,:)       
+  real*8,  allocatable, intent(in)  :: nodes_values(:,:,:,:)  
+  real*8,  allocatable, intent(in)  :: nodes_deltas(:,:,:,:)  
+  integer, allocatable, intent(in)  :: elm_vertex(:,:)      
+  real*8, allocatable, intent(in)   :: elm_size(:,:,:)
+  real*8, intent(in)  :: time_now, time_prev, time, phi
+  logical, intent(in) :: static, flag_zero_dpsidt
+  integer, intent(in) :: i_elm
+  real*8, intent(in)  :: st(2)
+  real*8, intent(out) :: E(3), B(3)
+  real*8, intent(out) :: psi, U
+
+  ! Internal variables
+  integer            :: kv, iv, kf
+  real*8             :: P(2), P_s(2), P_t(2), P_phi(2), P_time(2)
+  real*8             :: Pd(2), Pd_s(2), Pd_t(2), Pd_phi(2)
+  real*8             :: R, R_s, R_t, Z, Z_s, Z_t, R_inv, inv_st_jac
+  real*8             :: psi_R, psi_Z, U_R, U_Z, U_phi, t_norm
+  real*8             :: df, dt, v, vp
+  real*8             :: H(n_degrees,4), H_s(n_degrees,4), H_t(n_degrees,4)
+  real*8             :: HZ(n_tor), dHZ(n_tor)
+  real*8             :: xR(n_degrees,n_vertex_max), xZ(n_degrees,n_vertex_max)
+
+#ifdef USE_GPU
+  !$omp declare target 
+#endif
+
+  ! JOREK normalization factor
+  t_norm = sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20)
+
+  P      = 0.d0;  P_s   = 0.d0;  P_t   = 0.d0;  P_phi  = 0.d0
+  P_time = 0.d0
+
+  call basisfunctions_T(st(1), st(2), H, H_s, H_t)
+  call sincosperiod_moivre(phi, HZ, dHZ)
+
+  ! --- Interpolation of values ---
+  do kv = 1, n_vertex_max
+    iv = elm_vertex(i_elm,kv)
+
+    do kf = 1, n_degrees
+      v  = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), HZ)
+      P(1)   = P(1)   + v  * H(kf, kv)
+      P_s(1) = P_s(1) + v  * H_s(kf, kv)
+      P_t(1) = P_t(1) + v  * H_t(kf, kv)
+
+      vp     = dot_product(nodes_values(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), dHZ)
+      P_phi(1) = P_phi(1) + vp * H(kf, kv)
+
+      v  = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), HZ)
+      P(2)   = P(2)   + v  * H(kf, kv)
+      P_s(2) = P_s(2) + v  * H_s(kf, kv)
+      P_t(2) = P_t(2) + v  * H_t(kf, kv)
+
+      vp     = dot_product(nodes_values(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), dHZ)
+      P_phi(2) = P_phi(2) + vp * H(kf, kv)
+    enddo
+
+    xR(:,kv) = nodes_x(1,:,1,iv) * elm_size(i_elm,kv,1)
+    xZ(:,kv) = nodes_x(1,:,2,iv) * elm_size(i_elm,kv,2)
+  enddo
+
+  R   = sum(xR*H);   R_s = sum(xR*H_s);   R_t = sum(xR*H_t)
+  Z   = sum(xZ*H);   Z_s = sum(xZ*H_s);   Z_t = sum(xZ*H_t)
+
+  ! --- Interpolation of differentials ---
+  if(t_norm > 0.d0) then
+    Pd    = 0.d0;  Pd_s = 0.d0;  Pd_t = 0.d0;  Pd_phi = 0.d0
+
+    do kv = 1, n_vertex_max
+      iv = elm_vertex(i_elm,kv)
+
+      do kf = 1, n_degrees
+        v  = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), HZ)
+        Pd(1)   = Pd(1)   + v  * H(kf, kv)
+        Pd_s(1) = Pd_s(1) + v  * H_s(kf, kv)
+        Pd_t(1) = Pd_t(1) + v  * H_t(kf, kv)
+
+        vp      = dot_product(nodes_deltas(1:n_tor,kf,1,iv) * elm_size(i_elm,kv,kf), dHZ)
+        Pd_phi(1) = Pd_phi(1) + vp * H(kf, kv)
+
+        v  = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), HZ)
+        Pd(2)   = Pd(2)   + v  * H(kf, kv)
+        Pd_s(2) = Pd_s(2) + v  * H_s(kf, kv)
+        Pd_t(2) = Pd_t(2) + v  * H_t(kf, kv)
+
+        vp      = dot_product(nodes_deltas(1:n_tor,kf,2,iv) * elm_size(i_elm,kv,kf), dHZ)
+        Pd_phi(2) = Pd_phi(2) + vp * H(kf, kv)
+      enddo
+    enddo
+
+    if(abs(time_now-time_prev) > 1d-10 .and. .not. static) then
+      dt = 1.d0/(time_now - time_prev)
+      df = (time_now - time) * dt
+      P     = P     - Pd    * df
+      P_s   = P_s   - Pd_s  * df
+      P_t   = P_t   - Pd_t  * df
+      P_phi = P_phi - Pd_phi* df
+    else
+      dt = 1.d0 / t_norm
+    endif
+
+    P_time = Pd * dt
+  endif
+
+  ! --- Derivatives in R,Z ---
+  R_inv     = 1.d0 / R
+  inv_st_jac = 1.d0 / (R_s * Z_t - R_t * Z_s)
+
+  psi_R = (  P_s(1) * Z_t - P_t(1) * Z_s ) * inv_st_jac
+  psi_Z = (- P_s(1) * R_t + P_t(1) * R_s ) * inv_st_jac
+  U_R   = (  P_s(2) * Z_t - P_t(2) * Z_s ) * inv_st_jac
+  U_Z   = (- P_s(2) * R_t + P_t(2) * R_s ) * inv_st_jac
+  U_phi = P_phi(2) - (0.d0*U_R + 0.d0*U_Z)  ! R_phi, Z_phi always 0
+
+  psi = P(1)
+  U   = P(2)/t_norm
+
+  if(flag_zero_dpsidt) P_time(1) = 0.d0
+
+  ! --- Magnetic field ---
+  B = [psi_Z, -psi_R, F0] * R_inv
+
+  ! --- Electric field ---
+  E = [-F0*U_R, -F0*U_Z, -F0*U_phi*R_inv] / t_norm
+  E(3) = E(3) - R_inv*P_time(1)
+
+  ! Projection to perpendicular component
+  E = E - E * B / sqrt(dot_product(B,B))
+
+end subroutine calc_EBpsiU_linear_gpu_inlined_enhanced
+
+
+!> Calculates the electric and magnetic fields at a specific position
+!> in the jorek element `i_elm` at `st`.
+pure subroutine calc_EBpsiU_linear_gpu_inlined(node_list, element_list, time_now, time_prev, static, flag_zero_dpsidt, time, i_elm, st, phi, E, B, psi, U)
+  use phys_module, only: F0, central_mass, central_density
+  use constants, only: mu_zero, mass_proton
+  use data_structure, only: type_node_list
+  ! inline
+  use mod_linear, only: linear_interp_differentials
+  use mod_linear, only: linear_interp_differentials_dt
+  use mod_basisfunctions, only: basisfunctions_T
+  use mod_interp, only: sincosperiod_moivre
+
+  ! Routine parameters
+  type (type_node_list),intent(in)  :: node_list
+  type (type_element_list), intent(in)  :: element_list
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+  logical,                  intent(in)  :: flag_zero_dpsidt
+  real*8, intent(in)  :: time
+  integer, intent(in) :: i_elm !< JOREK element index
+  real*8, intent(in)  :: st(2) !< element-local coordinates
+  real*8, intent(in)  :: phi !< toroidal angle
+  real*8, intent(out) :: E(3) !< Electric field [V/m]
+  real*8, intent(out) :: B(3) !< Magnetic field [T]
+  real*8, intent(out) :: psi !< psi in JOREK units
+  real*8, intent(out) :: u !< velocity stream function in m/s
+
+  ! Internal parameters
+  !> Variab
+  !integer, parameter :: i_var(2) = [1,2]
+  integer            :: i_var(2)
+  real*8             :: P(2), P_s(2), P_t(2), P_phi(2), P_time(2) ! Placeholder for evaluating variables and derivatives locally
+  ! Values
+  real*8             :: R, R_s, R_t, R_phi, Z, Z_s, Z_t, Z_phi
+  ! Others
+  real*8             :: inv_st_jac, R_inv
+  real*8             :: psi_R, psi_Z, psi_phi, U_R, U_Z, U_phi, t_norm
+  ! inlined function variables
+  ! do_interp_PRZ_1_gpu
+  real*8                 :: df, dt
+  real*8, dimension(2) :: Pd, Pd_s, Pd_t, Pd_phi
+  ! interp_PRZ_1_gpu
+  real*8  :: H(n_degrees,4), H_s(n_degrees,4), H_t(n_degrees,4), HZ(n_tor), dHZ(n_tor)
+  integer :: kv, iv, kf, i
+  real*8  :: values(n_tor,n_degrees,2,n_vertex_max)
+  real*8  :: xR(n_degrees,n_vertex_max), xZ(n_degrees,n_vertex_max)
+  real*8  :: sizes(n_degrees), v, vp
+
+#ifdef USE_GPU
+  !$omp declare target 
+#endif
+
+  t_norm  = sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20) ! 1 jorek time unit in seconds
+
+  ! Interpolate the fields to get psi and U at the current position (and the
+  ! changes u_n - u(n-1))
+
+  !> TODO: this is a workaround for the compiler not being able to handle the parameter array i_var.
+  i_var(1) = 1
+  i_var(2) = 2
+
+  R_phi = 0.0; Z_phi = 0.0
+
+  !call do_interp_PRZ_1_gpu(node_list, element_list, time_now, time_prev, static, &
+  !            time, i_elm, i_var, 2, st(1), st(2), phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
+  
+  !> do_interp_PRZ_1_gpu {
+  ! JOREK time step in seconds
+  !t_jorek = tstep*sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20)
+
+  P_time = 0.d0
+  
+  !> interpolate values
+  !call interp_PRZ_1_gpu(node_list,element_list, i_elm, i_var,2,st(1),st(2),phi,P,P_s,P_t, P_phi, R, R_s, R_t, Z, Z_s, Z_t)
+
+  !> interp_PRZ_1_gpu {
+  call basisfunctions_T(st(1),st(2),H,H_s,H_t)
+
+  P = 0.d0; P_s = 0.d0; P_t = 0.d0; P_phi = 0.d0
+
+  call sincosperiod_moivre(phi, HZ, dHZ)
+
+  ! Preload values and premultiply with sizes(:,kv)
+  do kv = 1,n_vertex_max  ! 4 vertices
+    iv = element_list%element(i_elm)%vertex(kv)
+    sizes(:) = element_list%element(i_elm)%size(kv,:)
+
+    ! running without deltas
+    do i = 1, 2
+      do kf=1,n_degrees
+        values(1:n_tor,kf,i,kv) = node_list%node(iv)%values(1:n_tor,kf,i_var(i)) * sizes(kf)
+      end do
+    end do
+    
+    xR(:,kv) = node_list%node(iv)%x(1,:,1) * sizes(:)
+    xZ(:,kv) = node_list%node(iv)%x(1,:,2) * sizes(:)
+  end do
+
+  R   = sum(xR*H)
+  R_s = sum(xR*H_s)
+  R_t = sum(xR*H_t)
+  Z   = sum(xZ*H)
+  Z_s = sum(xZ*H_s)
+  Z_t = sum(xZ*H_t)
+
+  do kv = 1, n_vertex_max
+    !do i = 1, 2
+      do kf = 1, n_degrees
+        !i = 1
+        v = dot_product(values(1:n_tor,kf,1,kv),HZ(1:n_tor))
+        P(1)     = P(1)     + v * H(kf, kv)
+        P_s(1)   = P_s(1)   + v * H_s(kf, kv)
+        P_t(1)   = P_t(1)   + v * H_t(kf, kv)
+        vp = dot_product(values(1:n_tor,kf,1,kv),dHZ(1:n_tor))
+        P_phi(1) = P_phi(1) + vp * H(kf, kv)
+        ! i = 2
+        v = dot_product(values(1:n_tor,kf,2,kv),HZ(1:n_tor))
+        P(2)     = P(2)     + v * H(kf, kv)
+        P_s(2)   = P_s(2)   + v * H_s(kf, kv)
+        P_t(2)   = P_t(2)   + v * H_t(kf, kv)
+        vp = dot_product(values(1:n_tor,kf,2,kv),dHZ(1:n_tor))
+        P_phi(2) = P_phi(2) + vp * H(kf, kv)
+      enddo
+    !enddo
+  enddo
+  !> } interp_PRZ_1_gpu
+
+  !> interpolate differentials
+  if(t_norm .gt. 0.d0) then
+    !call interp_PRZ_1_gpu(node_list, element_list, i_elm,i_var,2,st(1),st(2),phi, &
+    !  Pd, Pd_s,Pd_t,Pd_phi,R, R_s, R_t, Z, Z_s, Z_t, deltas=.true.)
+    !     interp_PRZ_1_gpu(node_list, element_list, i_elm, i_v, n_v, s, t, phi, 
+    !  P, P_s, P_t, P_phi,  R, R_s, R_t, Z, Z_s, Z_t, deltas)
+    !> interp_PRZ_1_gpu {
+
+    !> TODO: remove
+    call basisfunctions_T(st(1),st(2),H,H_s,H_t)
+
+    Pd = 0.d0; Pd_s = 0.d0; Pd_t = 0.d0; Pd_phi = 0.d0
+    
+    !> TODO: remove
+    call sincosperiod_moivre(phi, HZ, dHZ)
+
+    ! Preload values and premultiply with sizes(:,kv)
+    do kv = 1,n_vertex_max  ! 4 vertices
+      iv = element_list%element(i_elm)%vertex(kv)
+      sizes(:) = element_list%element(i_elm)%size(kv,:)
+      do i = 1, 2
+        do kf=1,n_degrees
+          values(1:n_tor,kf,i,kv) = node_list%node(iv)%deltas(1:n_tor,kf,i_var(i)) * sizes(kf)
+        end do
+      end do
+      xR(:,kv) = node_list%node(iv)%x(1,:,1) * sizes(:)
+      xZ(:,kv) = node_list%node(iv)%x(1,:,2) * sizes(:)
+    end do
+
+    R   = sum(xR*H)
+    R_s = sum(xR*H_s)
+    R_t = sum(xR*H_t)
+    Z   = sum(xZ*H)
+    Z_s = sum(xZ*H_s)
+    Z_t = sum(xZ*H_t)
+
+    do kv = 1, n_vertex_max
+      !do i = 1, 2
+        do kf = 1, n_degrees
+          !i = 1
+          v = dot_product(values(1:n_tor,kf,1,kv),HZ(1:n_tor))
+          Pd(1)     = Pd(1)     + v * H(kf, kv)
+          Pd_s(1)   = Pd_s(1)   + v * H_s(kf, kv)
+          Pd_t(1)   = Pd_t(1)   + v * H_t(kf, kv)
+          vp = dot_product(values(1:n_tor,kf,1,kv),dHZ(1:n_tor))
+          Pd_phi(1) = Pd_phi(1) + vp * H(kf, kv)
+          ! i = 2
+          v = dot_product(values(1:n_tor,kf,2,kv),HZ(1:n_tor))
+          Pd(2)       = Pd(2)     + v * H(kf, kv)
+          Pd_s(2)     = Pd_s(2)   + v * H_s(kf, kv)
+          Pd_t(2)     = Pd_t(2)   + v * H_t(kf, kv)
+          vp = dot_product(values(1:n_tor,kf,2,kv),dHZ(1:n_tor))
+          Pd_phi(2) = Pd_phi(2) + vp * H(kf, kv)
+        enddo
+      !enddo
+    enddo
+
+    !> } interp_PRZ_1_gpu
+    if(abs(time_now-time_prev) .gt. 1d-10 .and. .not. static) then
+      !> compute time fraction df
+      dt = 1.d0/(time_now - time_prev)
+      df = (time_now - time)*dt
+      !> apply linear interpolation
+      !P     = linear_interp_differentials(2,P,Pd,df)
+      P     = P-Pd*df
+      !P_s   = linear_interp_differentials(2,P_s,Pd_s,df)
+      P_s   = P_s-Pd_s*df
+      !P_t   = linear_interp_differentials(2,P_t,Pd_t,df)
+      P_t   = P_t-Pd_t*df
+      !P_phi = linear_interp_differentials(2,P_phi,Pd_phi,df)
+      P_phi = P_phi-Pd_phi*df
+    else
+      dt = 1.d0/t_norm
+    endif
+    !> compute time derivative
+    !P_time = linear_interp_differentials_dt(2,Pd,dt) 
+    P_time = Pd*dt
+  endif
+  !> } do_interp_PRZ_1_gpu
+
+  ! Calculate the derivatives to R and Z
+  R_inv = 1.d0/R
+  inv_st_jac = 1.d0/(R_s * Z_t - R_t * Z_s)
+  
+  psi_R    = (  P_s(1) * Z_t - P_t(1) * Z_s ) * inv_st_jac
+  psi_Z    = (- P_s(1) * R_t + P_t(1) * R_s ) * inv_st_jac
+  psi_phi  = P_phi(1) - R_phi*psi_R - Z_phi*psi_Z
+  U_R      = (  P_s(2) * Z_t - P_t(2) * Z_s ) * inv_st_jac
+  U_Z      = (- P_s(2) * R_t + P_t(2) * R_s ) * inv_st_jac
+  U_phi    = P_phi(2) - R_phi*U_R - Z_phi*U_Z
+  
+  ! Update psi and U
+  psi = P(1)
+  U   = P(2)/t_norm
+
+  ! Set dpsi/dt to 0 if flag is true
+  if(flag_zero_dpsidt) P_time(1) = 0.d0
+
+  ! Calculate the magnetic field (see http://jorek.eu/wiki/doku.php?id=reduced_mhd)
+  B     = [+psi_Z, -psi_R, F0] * R_inv
+
+  ! The local electric field, obtained from E=-Grad (u F0)-\partial_t A
+  ! See http://jorek.eu/wiki/doku.php?id=u_phi
+  E     = [-F0*U_R, -F0*U_Z, -F0*U_phi*R_inv]/t_norm
+  E(3)  = E(3) - R_inv*P_time(1) ! because this is not normalized with t_norm
+
+  E = E - E * B / sqrt(dot_product(B,B))
+  !E = 0
+
+end subroutine calc_EBpsiU_linear_gpu_inlined
+
+
+!> Calculates the electric and magnetic fields at a specific position
+!> in the jorek element `i_elm` at `st`.
+pure subroutine calc_EBpsiU_linear_gpu(node_list, element_list, time_now, time_prev, static, flag_zero_dpsidt, time, i_elm, st, phi, E, B, psi, U)
+  use phys_module, only: F0, central_mass, central_density
+  use constants, only: mu_zero, mass_proton
+  use data_structure, only: type_node_list
+
+  ! Routine parameters
+  type (type_node_list),intent(in)  :: node_list
+  type (type_element_list), intent(in)  :: element_list
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+  logical,                  intent(in)  :: flag_zero_dpsidt
+  real*8, intent(in)  :: time
+  integer, intent(in) :: i_elm !< JOREK element index
+  real*8, intent(in)  :: st(2) !< element-local coordinates
+  real*8, intent(in)  :: phi !< toroidal angle
+  real*8, intent(out) :: E(3) !< Electric field [V/m]
+  real*8, intent(out) :: B(3) !< Magnetic field [T]
+  real*8, intent(out) :: psi !< psi in JOREK units
+  real*8, intent(out) :: u !< velocity stream function in m/s
+
+  ! Internal parameters
+  !> Variab
+  !integer, parameter :: i_var(2) = [1,2]
+  integer            :: i_var(2)
+  real*8             :: P(2), P_s(2), P_t(2), P_phi(2), P_time(2) ! Placeholder for evaluating variables and derivatives locally
+  ! Values
+  real*8             :: R, R_s, R_t, R_phi, Z, Z_s, Z_t, Z_phi
+  ! Others
+  real*8             :: inv_st_jac, R_inv
+  real*8             :: psi_R, psi_Z, psi_phi, U_R, U_Z, U_phi, t_norm
+#ifdef USE_GPU
+  !$omp declare target 
+#endif
+
+  t_norm  = sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20) ! 1 jorek time unit in seconds
+
+  ! Interpolate the fields to get psi and U at the current position (and the
+  ! changes u_n - u(n-1))
+
+  !> TODO: this is a workaround for the compiler not being able to handle the parameter array i_var.
+  i_var(1) = 1
+  i_var(2) = 2
+
+  R_phi = 0.0; Z_phi = 0.0
+
+  call do_interp_PRZ_1_gpu(node_list, element_list, time_now, time_prev, static, &
+              time, i_elm, i_var, 2, st(1), st(2), phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
+
+  !call do_interp_PRZ_1_gpu(node_list, fields%element_list, fields%time_now, fields%time_prev, fields%static, &
+  !            time, i_elm, i_var, 2, st(1), st(2), phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
+  !call do_interp_PRZ_1(fields, time, i_elm, [1,2], 2, st(1), st(2), phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
+
+  ! Calculate the derivatives to R and Z
+  R_inv = 1.d0/R
+  inv_st_jac = 1.d0/(R_s * Z_t - R_t * Z_s)
+  
+  psi_R    = (  P_s(1) * Z_t - P_t(1) * Z_s ) * inv_st_jac
+  psi_Z    = (- P_s(1) * R_t + P_t(1) * R_s ) * inv_st_jac
+  psi_phi  = P_phi(1) - R_phi*psi_R - Z_phi*psi_Z
+  U_R      = (  P_s(2) * Z_t - P_t(2) * Z_s ) * inv_st_jac
+  U_Z      = (- P_s(2) * R_t + P_t(2) * R_s ) * inv_st_jac
+  U_phi    = P_phi(2) - R_phi*U_R - Z_phi*U_Z
+  
+  ! Update psi and U
+  psi = P(1)
+  U   = P(2)/t_norm
+
+  ! Set dpsi/dt to 0 if flag is true
+  if(flag_zero_dpsidt) P_time(1) = 0.d0
+
+  ! Calculate the magnetic field (see http://jorek.eu/wiki/doku.php?id=reduced_mhd)
+  B     = [+psi_Z, -psi_R, F0] * R_inv
+
+  ! The local electric field, obtained from E=-Grad (u F0)-\partial_t A
+  ! See http://jorek.eu/wiki/doku.php?id=u_phi
+  E     = [-F0*U_R, -F0*U_Z, -F0*U_phi*R_inv]/t_norm
+  E(3)  = E(3) - R_inv*P_time(1) ! because this is not normalized with t_norm
+
+end subroutine calc_EBpsiU_linear_gpu
+
+pure subroutine do_interp_PRZ_1_gpu(node_list, element_list, time_now, time_prev, static, &
+              time, i_elm, i_v, n_v, s, t, phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
+  use mod_interp, only: interp_PRZ_1_gpu
+  use constants, only: mu_zero, mass_proton
+  use phys_module, only: tstep, central_mass, central_density
+  use mod_linear, only: linear_interp_differentials
+  use mod_linear, only: linear_interp_differentials_dt
+
+
+  type (type_node_list),intent(in)  :: node_list
+  type (type_element_list), intent(in)  :: element_list
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+
+  real*8,                   intent(in)  :: time !< Time at which to calculate this variable
+  integer,                  intent(in)  :: i_elm
+  integer,                  intent(in)  :: n_v, i_v(n_v)
+  real*8,                   intent(in)  :: s, t, phi
+  real*8,                   intent(out) :: P(n_v), P_s(n_v), P_t(n_v), P_phi(n_v), P_time(n_v)
+  real*8,                   intent(out) :: R, R_s, R_t, Z, Z_s, Z_t
+
+  real*8                 :: df, dt
+  real*8, dimension(n_v) :: Pd, Pd_s, Pd_t, Pd_phi
+  real*8                 :: t_jorek
+#ifdef USE_GPU
+  !$omp declare target
+#endif
+  
+  ! JOREK time step in seconds
+  t_jorek = tstep*sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20)
+
+  P_time = 0.d0
+  
+  !> interpolate values
+  call interp_PRZ_1_gpu(node_list,element_list,i_elm,i_v,n_v,s,t,phi,P,P_s,P_t,P_phi,R,R_s,R_t,Z,Z_s,Z_t)
+
+  !> interpolate differentials
+  if(t_jorek .gt. 0.d0) then
+    call interp_PRZ_1_gpu(node_list,element_list,i_elm,i_v,n_v,s,t,phi, &
+      Pd,Pd_s,Pd_t,Pd_phi,R,R_s,R_t,Z,Z_s,Z_t,deltas=.true.)
+    if(abs(time_now-time_prev) .gt. 1d-10 .and. .not. static) then
+      !> compute time fraction df
+      dt = 1.d0/(time_now - time_prev)
+      df = (time_now - time)*dt
+      !> apply linear interpolation
+      P     = linear_interp_differentials(n_v,P,Pd,df)
+      P_s   = linear_interp_differentials(n_v,P_s,Pd_s,df)
+      P_t   = linear_interp_differentials(n_v,P_t,Pd_t,df)
+      P_phi = linear_interp_differentials(n_v,P_phi,Pd_phi,df)
+    else
+      dt = 1.d0/t_jorek
+    endif
+    !> compute time derivative
+    P_time = linear_interp_differentials_dt(n_v,Pd,dt) 
+  endif
+end subroutine do_interp_PRZ_1_gpu
 
 !> Interpolate a variable at a specific position (with phi), with first derivatives only
 pure subroutine do_interp_PRZ_1(this, time, i_elm, i_v, n_v, s, t, phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, Z, Z_s, Z_t)
@@ -185,6 +711,56 @@ pure subroutine do_interp_PRZ_2(this,time,i_elm,i_v,n_v,s,t,phi, &
  
 end subroutine do_interp_PRZ_2
 
+
+!> Interpolate a variable at a specific position (with phi), with first derivatives only, including phi derivatives
+pure subroutine do_interp_PRZP_1(this, time, i_elm, i_v, n_v, s, t, phi, P, P_s, P_t, P_phi, P_time, R, R_s, R_t, R_phi, Z, Z_s, Z_t, Z_phi)
+  use mod_interp
+  use constants, only: mu_zero, mass_proton
+  use phys_module, only: tstep, central_mass, central_density
+  use mod_linear, only: linear_interp_differentials
+  use mod_linear, only: linear_interp_differentials_dt
+  class(jorek_fields_interp_linear),  intent(in)  :: this
+  real*8,                   intent(in)  :: time !< Time at which to calculate this variable
+  integer,                  intent(in)  :: i_elm
+  integer,                  intent(in)  :: n_v, i_v(n_v)
+  real*8,                   intent(in)  :: s, t, phi
+  real*8,                   intent(out) :: P(n_v), P_s(n_v), P_t(n_v), P_phi(n_v), P_time(n_v)
+  real*8,                   intent(out) :: R, R_s, R_t, R_phi, Z, Z_s, Z_t, Z_phi
+
+  real*8                 :: df, dt
+  real*8, dimension(n_v) :: Pd, Pd_s, Pd_t, Pd_phi
+  real*8                 :: t_jorek
+  
+  ! JOREK time step in seconds
+  t_jorek = tstep*sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20)
+
+  P_time = 0.d0
+  
+  !> interpolate values
+  call interp_PRZP(this%node_list,this%element_list,i_elm,i_v,n_v,s,t,phi,P,P_s,P_t,P_phi,R,R_s,R_t,R_phi,Z,Z_s,Z_t,Z_phi)
+
+  !> interpolate differentials
+  if(t_jorek .gt. 0.d0) then
+    call interp_PRZP(this%node_list,this%element_list,i_elm,i_v,n_v,s,t,phi, &
+      Pd,Pd_s,Pd_t,Pd_phi,R,R_s,R_t,R_phi,Z,Z_s,Z_t,Z_phi,deltas=.true.)
+    if(abs(this%time_now-this%time_prev) .gt. 1d-10 .and. .not. this%static) then
+      !> compute time fraction df
+      dt = 1.d0/(this%time_now - this%time_prev)
+      df = (this%time_now - time)*dt
+      !> apply linear interpolation
+      P     = linear_interp_differentials(n_v,P,Pd,df)
+      P_s   = linear_interp_differentials(n_v,P_s,Pd_s,df)
+      P_t   = linear_interp_differentials(n_v,P_t,Pd_t,df)
+      P_phi = linear_interp_differentials(n_v,P_phi,Pd_phi,df)
+    else
+      dt = 1.d0/t_jorek
+    endif
+    !> compute time derivative
+    P_time = linear_interp_differentials_dt(n_v,Pd,dt) 
+  endif
+
+end subroutine do_interp_PRZP_1
+
 !> Constructor to allow for optional and default variables
 function new_read_jorek_fields_interp_linear(basename, i, rst_format, stop_at_end,mode_divisor) result(new)
   character(len=*), intent(in), optional :: basename
@@ -309,7 +885,7 @@ subroutine do_read(this, sim, ev)
   class(read_jorek_fields_interp_linear), intent(inout) :: this
   type(particle_sim), intent(inout) :: sim
   type(event), intent(inout), optional :: ev
-  character(len=80) :: restart_file
+  character(len=80) :: restart_file, tmp_name
   integer :: i, ierr, my_id,i_nodes,n_nodes
   logical :: file_exists, next_file_found
 
@@ -345,7 +921,8 @@ subroutine do_read(this, sim, ev)
         if (this%i .eq. -1) then
           write(restart_file,'(A,A)') trim(this%basename), '_restart.h5'
         else
-          write(restart_file,'(A,i5.5,A)') trim(this%basename), this%i, '.h5'
+          write(tmp_name,rst_file_ind_fmt(1)) trim(this%basename), this%i
+          write(restart_file,'(A,A)') trim(tmp_name), '.h5'
         end if
         inquire(file=trim(restart_file), exist=file_exists)
         if (file_exists) then
@@ -377,7 +954,8 @@ subroutine do_read(this, sim, ev)
       else ! Linearly interpolating case
         ! If nothing has been loaded (i.e. fields%time_prev = 0.d0) load the initial file
         if (abs(f%time_prev) .lt. 1.d-50) then
-          write(restart_file,'(A,i5.5,A)') trim(this%basename), this%i, '.h5'
+          write(tmp_name,rst_file_ind_fmt(1)) trim(this%basename), this%i
+          write(restart_file,'(A,A)') trim(tmp_name), '.h5'
           inquire(file=trim(restart_file), exist=file_exists)
           if (file_exists) then
             call import_hdf5_restart(f%node_list,f%element_list,trim(restart_file),this%rst_format,ierr)
@@ -405,7 +983,8 @@ subroutine do_read(this, sim, ev)
         ! Find the following file (next timestep number)
         next_file_found=.false.
         do i=this%i+1,this%i+20 ! check 20 files ahead
-          write(restart_file,'(A,i5.5,A)') trim(this%basename), i, '.h5'
+          write(tmp_name,rst_file_ind_fmt(1)) trim(this%basename), i
+          write(restart_file,'(A,A)') tmp_name, '.h5'
           inquire(file=trim(restart_file), exist=file_exists)
           if (file_exists) then
             next_file_found=.true.
@@ -504,7 +1083,7 @@ subroutine merge_restart(node_list,element_list, restart_file, format_rst,my_id,
   !$omp end parallel do
 
   ! Set timestep to time between restart files
-  tstep = t_start - tstart_old
+  tstep_rst = t_start - tstart_old
 
   deallocate(values)
 end subroutine merge_restart

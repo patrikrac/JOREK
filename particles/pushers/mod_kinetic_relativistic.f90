@@ -10,7 +10,9 @@ use constants, only: EL_CHG,ATOMIC_MASS_UNIT,SPEED_OF_LIGHT
 implicit none
 
 private
-public :: volume_preserving_push_cartesian,volume_preserving_push_jorek
+public :: volume_preserving_push_cartesian, volume_preserving_push_jorek
+public :: volume_preserving_push_jorek_gpu, volume_preserving_push_jorek_gpu_SoA
+public :: volume_preserving_push_jorek_gpu_SoA_enhanced
 public :: volume_preserving_radiation_push_jorek
 public :: relativistic_kinetic_to_particle
 public :: gc_to_relativistic_kinetic
@@ -43,6 +45,9 @@ pure subroutine volume_preserving_first_half_step_jorek(particle,half_position,&
   class(particle_kinetic_relativistic), intent(inout) :: particle !< relativistic particle
   ! output variables
   real(kind=8), intent(out) :: scaling_factor
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
   scaling_factor = 5.d-1*dt*particle%q*EL_CHG/(ATOMIC_MASS_UNIT*mass*SPEED_OF_LIGHT)
   ! compute dimensionless momentum
@@ -74,6 +79,9 @@ pure subroutine volume_preserving_second_half_step_jorek(particle,&
   ! define input variables
   real(kind=8),dimension(3),intent(in) :: B, E
   real(kind=8),intent(in) :: scaling_factor, mass, dt
+#ifdef USE_GPU
+  !$omp declare target
+#endif
 
   ! compute momentum at t_(i+1/2)
   particle%p = particle%p + scaling_factor*E
@@ -89,6 +97,355 @@ pure subroutine volume_preserving_second_half_step_jorek(particle,&
   particle%p = particle%p*mass*SPEED_OF_LIGHT
 end subroutine volume_preserving_second_half_step_jorek
 
+
+!---------------------------------------------------------------------------
+!> This subroutine integrates a relativistic particle trajectory in JOREK
+!> fields using the Volume Preserving Algorithm (VPA)
+subroutine volume_preserving_push_jorek_gpu_SoA_enhanced(x, p, st, i_elm, q, nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, elm_neighbours, n_elements, &
+                                              time_now, time_prev, static, flag_zero_dpsidt, &
+                                              mass, time, timestep, ifail, E_old, B_old)
+  ! load functions
+  use mod_coordinate_transforms, only: cartesian_to_cylindrical
+  use mod_coordinate_transforms, only: cylindrical_to_cartesian
+  use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
+  use mod_fields
+  use mod_find_rz_nearby, only: find_RZ_nearby_gpu_enhanced
+  use mod_fields_linear, only: jorek_fields_interp_linear, &
+       calc_EBpsiU_linear_gpu_inlined, calc_EBpsiU_linear_gpu_inlined_enhanced
+  use data_structure, only: type_node_list, type_element_list
+  !> inline functions
+  use mod_pusher_tools, only: cayley_transform
+
+
+  ! declare input/output variables
+  integer(kind=4),intent(inout) :: ifail
+  real*8, intent(inout) :: x(3), p(3), st(2)
+  integer, intent(inout) :: i_elm 
+  integer(kind=1), intent(in) :: q  
+
+  ! declare input variables
+  real(kind=8),intent(in) :: mass, time, timestep
+  real*8,  allocatable     ,intent(in)  :: nodes_x(:,:,:,:)
+  real*8,  allocatable     ,intent(in)  :: nodes_values(:,:,:,:)
+  real*8,  allocatable     ,intent(in)  :: nodes_deltas(:,:,:,:)
+  integer, allocatable     ,intent(in)  :: elm_vertex(:,:)
+  real*8,  allocatable     ,intent(in)  :: elm_size(:,:,:) ! element scaling factors
+  integer, allocatable     ,intent(in)  :: elm_neighbours(:,:)
+  integer, intent(in)    :: n_elements
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+  logical,                  intent(in)  :: flag_zero_dpsidt
+  real*8,dimension(3),      intent(in)  :: E_old, B_old !< previous E and B fields (for time interpolation)
+
+  ! declare internal variables
+  real(kind=8) :: psi, U
+  real(kind=8),dimension(3) :: B, E
+  ! half_position coordinates: 1:x, 2:y, 3:z, 4:R, 5:Z, 6:phi 
+  real(kind=8),dimension(6) :: half_position
+  real(kind=8) :: scaling_factor !< in [s^2*C/(kg*m)]
+  !inlined function variables
+  ! volume_preserving_second_half_step_jorek
+  real(kind=8) :: E_cartesian(3), B_cartesian(3)
+  real*8 :: cayley_transform_mat_tmp(3,3) !< temporary matrix for the Cayley transform
+  real*8 :: p_old(3) !< old momentum to be used in the Cayley transform
+
+#ifdef USE_GPU
+  !$omp declare target
+#endif
+
+  ! check if the particle is valid
+  !if(particle%i_elm.le.0) return ! we can remove this check (we already check it in the calling routine)
+  ! transform the particle position from cylindrical to cartesian coordinates
+  half_position(1:3) = cylindrical_to_cartesian(x)
+
+  ! compute first half-step
+  !call volume_preserving_first_half_step_jorek(particle,half_position(1:3),&
+  !     mass,timestep,scaling_factor)
+  
+  !> volume_preserving_first_half_step_jorek {
+  scaling_factor = 5.d-1*timestep*q*EL_CHG/(ATOMIC_MASS_UNIT*mass*SPEED_OF_LIGHT) !> TODO: real(p_q(j), 8)??
+  ! compute dimensionless momentum
+  p = p/(mass*SPEED_OF_LIGHT)
+  ! compute coordinates at half-step
+  half_position(1:3) = half_position(1:3) + (5.d-1*timestep*SPEED_OF_LIGHT*p) &
+                  /(sqrt(1.d0+dot_product(p,p)))
+  !> } volume_preserving_first_half_step_jorek
+
+  ! calculate cylindrical coordinates from cartesian ones
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_RZ_nearby_gpu_enhanced(nodes_x, elm_size, elm_vertex, elm_neighbours, n_elements, x(1),&
+       x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
+       st(1),st(2), i_elm, ifail)
+
+  ! check if the particle is lost, exit if it is the case
+  if(i_elm.le.0) return
+  ! copy RZPHI coordinates in particles
+  x = half_position(4:6)
+  ! compute magnetic and electric fields
+
+  call calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, time_now, &
+                              time_prev, static, flag_zero_dpsidt, &
+                              time+5.d-1*timestep, i_elm, st, x(3), E, B, psi, U)
+
+  ! compute the second half-step  
+  E_cartesian = vector_cylindrical_to_cartesian(x(3),E)
+  B_cartesian = vector_cylindrical_to_cartesian(x(3),B)
+
+  !> volume_preserving_second_half_step_jorek {
+
+  ! compute momentum at t_(i+1/2)
+  p = p + scaling_factor*E_cartesian
+  ! rotate momentum with respect to the magnetic field
+  !p_p(:,j) = matmul(cayley_transform(SPEED_OF_LIGHT*scaling_factor/(sqrt(1.d0+p_dot)), B_cartesian), p_p(:,j))
+  cayley_transform_mat_tmp = cayley_transform(SPEED_OF_LIGHT*scaling_factor/(sqrt(1.d0+dot_product(p, p))), B_cartesian)
+  p_old = p
+  !p_p(:,j) = matmul(cayley_transform_mat_tmp, p_p(:,j)) ! matmul seems not to work on GPU
+  p(1) = cayley_transform_mat_tmp(1,1) * p_old(1) + cayley_transform_mat_tmp(1,2) * p_old(2) + cayley_transform_mat_tmp(1,3) * p_old(3)
+  p(2) = cayley_transform_mat_tmp(2,1) * p_old(1) + cayley_transform_mat_tmp(2,2) * p_old(2) + cayley_transform_mat_tmp(2,3) * p_old(3)
+  p(3) = cayley_transform_mat_tmp(3,1) * p_old(1) + cayley_transform_mat_tmp(3,2) * p_old(2) + cayley_transform_mat_tmp(3,3) * p_old(3)
+  
+  ! compute momentum at t_(i+1)
+  p = p + scaling_factor*E_cartesian
+
+  ! update position at t_(i+1)
+  half_position(1:3) = half_position(1:3) + (5.d-1*timestep*SPEED_OF_LIGHT*p)/&
+    (sqrt(1.d0+dot_product(p,p)))
+  
+  ! compute dimensional momentum
+  p = p*mass*SPEED_OF_LIGHT
+
+  !> } volume_preserving_second_half_step_jorek 
+
+  ! transform back from cartesian to cylindrical coordinates
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_RZ_nearby_gpu_enhanced(nodes_x, elm_size, elm_vertex, elm_neighbours, n_elements, x(1),&
+       x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
+       st(1),st(2), i_elm, ifail)
+
+  ! copy new RZPHI position into particle
+  x = half_position(4:6)
+
+end subroutine volume_preserving_push_jorek_gpu_SoA_enhanced
+
+
+
+!---------------------------------------------------------------------------
+!> This subroutine integrates a relativistic particle trajectory in JOREK
+!> fields using the Volume Preserving Algorithm (VPA)
+subroutine volume_preserving_push_jorek_gpu_SoA(x, p, st, i_elm, q, node_list, element_list, time_now, time_prev, static, flag_zero_dpsidt, &
+                                                mass, time, timestep, ifail)
+  ! load functions
+  use mod_coordinate_transforms, only: cartesian_to_cylindrical
+  use mod_coordinate_transforms, only: cylindrical_to_cartesian
+  use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
+  use mod_fields
+  use mod_find_rz_nearby, only: find_RZ_nearby_gpu
+  use mod_fields_linear, only: jorek_fields_interp_linear, &
+       calc_EBpsiU_linear_gpu_inlined
+  use data_structure, only: type_node_list, type_element_list
+  !> inline functions
+  use mod_pusher_tools, only: cayley_transform
+
+
+  ! declare input/output variables
+  integer(kind=4),intent(inout) :: ifail
+  real*8, intent(inout) :: x(3), p(3), st(2)
+  integer, intent(inout) :: i_elm 
+  integer(kind=1), intent(in) :: q  
+
+  ! declare input variables
+  real(kind=8),intent(in) :: mass, time, timestep
+  
+  type (type_node_list),intent(in)  :: node_list 
+  type (type_element_list), intent(in)  :: element_list
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+  logical,                  intent(in)  :: flag_zero_dpsidt
+
+  ! declare internal variables
+  real(kind=8) :: psi, U
+  real(kind=8),dimension(3) :: B, E
+  ! half_position coordinates: 1:x, 2:y, 3:z, 4:R, 5:Z, 6:phi 
+  real(kind=8),dimension(6) :: half_position
+  real(kind=8) :: scaling_factor !< in [s^2*C/(kg*m)]
+  !inlined function variables
+  ! volume_preserving_second_half_step_jorek
+  real(kind=8) :: E_cartesian(3), B_cartesian(3)
+  real*8 :: cayley_transform_mat_tmp(3,3) !< temporary matrix for the Cayley transform
+  real*8 :: p_old(3) !< old momentum to be used in the Cayley transform
+
+#ifdef USE_GPU
+  !$omp declare target
+#endif
+
+  ! check if the particle is valid
+  !if(particle%i_elm.le.0) return ! we can remove this check (we already check it in the calling routine)
+  ! transform the particle position from cylindrical to cartesian coordinates
+  half_position(1:3) = cylindrical_to_cartesian(x)
+
+  ! compute first half-step
+  !call volume_preserving_first_half_step_jorek(particle,half_position(1:3),&
+  !     mass,timestep,scaling_factor)
+  
+  !> volume_preserving_first_half_step_jorek {
+  scaling_factor = 5.d-1*timestep*q*EL_CHG/(ATOMIC_MASS_UNIT*mass*SPEED_OF_LIGHT) !> TODO: real(p_q(j), 8)??
+  ! compute dimensionless momentum
+  p = p/(mass*SPEED_OF_LIGHT)
+  ! compute coordinates at half-step
+  half_position(1:3) = half_position(1:3) + (5.d-1*timestep*SPEED_OF_LIGHT*p) &
+                  /(sqrt(1.d0+dot_product(p,p)))
+  !> } volume_preserving_first_half_step_jorek
+
+  ! calculate cylindrical coordinates from cartesian ones
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_RZ_nearby_gpu(node_list, element_list, x(1),&
+       x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
+       st(1),st(2), i_elm, ifail)
+
+  ! check if the particle is lost, exit if it is the case
+  if(i_elm.le.0) return
+  ! copy RZPHI coordinates in particles
+  x = half_position(4:6)
+  ! compute magnetic and electric fields
+
+  call calc_EBpsiU_linear_gpu_inlined(node_list, element_list, time_now, &
+                              time_prev, static, flag_zero_dpsidt, &
+                              time+5.d-1*timestep, i_elm, st, x(3), E, B, psi, U)
+
+  ! compute the second half-step  
+  E_cartesian = vector_cylindrical_to_cartesian(x(3),E)
+  B_cartesian = vector_cylindrical_to_cartesian(x(3),B)
+
+  !> volume_preserving_second_half_step_jorek {
+
+  ! compute momentum at t_(i+1/2)
+  p = p + scaling_factor*E_cartesian
+  ! rotate momentum with respect to the magnetic field
+  !p_p(:,j) = matmul(cayley_transform(SPEED_OF_LIGHT*scaling_factor/(sqrt(1.d0+p_dot)), B_cartesian), p_p(:,j))
+  cayley_transform_mat_tmp = cayley_transform(SPEED_OF_LIGHT*scaling_factor/(sqrt(1.d0+dot_product(p, p))), B_cartesian)
+  p_old = p
+  !p_p(:,j) = matmul(cayley_transform_mat_tmp, p_p(:,j)) ! matmul seems not to work on GPU
+  p(1) = cayley_transform_mat_tmp(1,1) * p_old(1) + cayley_transform_mat_tmp(1,2) * p_old(2) + cayley_transform_mat_tmp(1,3) * p_old(3)
+  p(2) = cayley_transform_mat_tmp(2,1) * p_old(1) + cayley_transform_mat_tmp(2,2) * p_old(2) + cayley_transform_mat_tmp(2,3) * p_old(3)
+  p(3) = cayley_transform_mat_tmp(3,1) * p_old(1) + cayley_transform_mat_tmp(3,2) * p_old(2) + cayley_transform_mat_tmp(3,3) * p_old(3)
+  
+  ! compute momentum at t_(i+1)
+  p = p + scaling_factor*E_cartesian
+
+  ! update position at t_(i+1)
+  half_position(1:3) = half_position(1:3) + (5.d-1*timestep*SPEED_OF_LIGHT*p)/&
+    (sqrt(1.d0+dot_product(p,p)))
+  
+  ! compute dimensional momentum
+  p = p*mass*SPEED_OF_LIGHT
+
+  !> } volume_preserving_second_half_step_jorek 
+
+  ! transform back from cartesian to cylindrical coordinates
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_RZ_nearby_gpu(node_list, element_list, x(1),&
+       x(2),st(1),st(2),i_elm, half_position(4),half_position(5), &
+       st(1),st(2), i_elm, ifail)
+
+  ! copy new RZPHI position into particle
+  x = half_position(4:6)
+
+end subroutine volume_preserving_push_jorek_gpu_SoA
+
+
+!---------------------------------------------------------------------------
+!> This subroutine integrates a relativistic particle trajectory in JOREK
+!> fields using the Volume Preserving Algorithm (VPA)
+subroutine volume_preserving_push_jorek_gpu(particle,node_list,element_list, time_now, time_prev, static, flag_zero_dpsidt,mass,time,timestep,ifail)
+  ! load functions
+  use mod_coordinate_transforms, only: cartesian_to_cylindrical
+  use mod_coordinate_transforms, only: cylindrical_to_cartesian
+  use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
+  use mod_fields
+  use mod_find_rz_nearby, only: find_RZ_nearby_gpu
+  use mod_fields_linear, only: jorek_fields_interp_linear, &
+       calc_EBpsiU_linear_gpu
+  use data_structure, only: type_node_list, type_element_list
+
+  ! declare input/output variables
+  integer(kind=4),intent(inout) :: ifail
+  class(particle_kinetic_relativistic), intent(inout) :: particle !< relativistic particle
+  ! declare input variables
+  real(kind=8),intent(in) :: mass, time, timestep
+  
+  type (type_node_list),intent(in)  :: node_list 
+  type (type_element_list), intent(in)  :: element_list
+  real*8,                   intent(in)  :: time_now 
+  real*8,                   intent(in)  :: time_prev 
+  logical,                  intent(in)  :: static
+  logical,                  intent(in)  :: flag_zero_dpsidt
+
+  ! declare internal variables
+  real(kind=8) :: psi, U
+  real(kind=8),dimension(3) :: B, E
+  ! half_position coordinates: 1:x, 2:y, 3:z, 4:R, 5:Z, 6:phi 
+  real(kind=8),dimension(6) :: half_position
+  real(kind=8) :: scaling_factor !< in [s^2*C/(kg*m)]
+#ifdef USE_GPU
+  !$omp declare target
+#endif
+
+  ! check if the particle is valid
+  !if(particle%i_elm.le.0) return ! we can remove this check (we already check it in the calling routine)
+  ! transform the particle position from cylindrical to cartesian coordinates
+  half_position(1:3) = cylindrical_to_cartesian(particle%x)
+  ! compute first half-step
+  call volume_preserving_first_half_step_jorek(particle,half_position(1:3),&
+       mass,timestep,scaling_factor)
+       
+  ! calculate cylindrical coordinates from cartesian ones
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_RZ_nearby_gpu(node_list, element_list, particle%x(1),&
+       particle%x(2),particle%st(1),particle%st(2),particle%i_elm,&
+       half_position(4),half_position(5),particle%st(1),particle%st(2),&
+       particle%i_elm,ifail)
+
+  ! check if the particle is lost, exit if it is the case
+  if(particle%i_elm.le.0) return
+  ! copy RZPHI coordinates in particles
+  particle%x = half_position(4:6)
+  ! compute magnetic and electric fields
+  call calc_EBpsiU_linear_gpu(node_list, element_list, time_now, &
+                                      time_prev, static, flag_zero_dpsidt, &
+                                       time+5.d-1*timestep, particle%i_elm, particle%st, particle%x(3), E, B, psi, U)
+
+  ! compute the second half-step  
+  call volume_preserving_second_half_step_jorek(particle, &
+    half_position(1:3),scaling_factor,                    &
+    vector_cylindrical_to_cartesian(particle%x(3),E),     &
+    vector_cylindrical_to_cartesian(particle%x(3),B),     &
+    mass,timestep)
+  ! transform back from cartesian to cylindrical coordinates
+  half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
+  ! find the (i_elm,s,t) coordinates
+
+  call find_rz_nearby_gpu(node_list,element_list,particle%x(1), &
+    particle%x(2),particle%st(1),particle%st(2),particle%i_elm,           &
+    half_position(4),half_position(5),particle%st(1),particle%st(2),      &
+    particle%i_elm,ifail)
+
+  ! copy new RZPHI position into particle
+  particle%x = half_position(4:6)
+end subroutine volume_preserving_push_jorek_gpu
+
+
 !---------------------------------------------------------------------------
 !> This subroutine integrates a relativistic particle trajectory in JOREK
 !> fields using the Volume Preserving Algorithm (VPA)
@@ -99,11 +456,13 @@ subroutine volume_preserving_push_jorek(particle,fields,mass,time,timestep,ifail
   use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
   use mod_fields
   use mod_find_rz_nearby
+
   ! declare input/output variables
   integer(kind=4),intent(inout) :: ifail
   class(particle_kinetic_relativistic), intent(inout) :: particle !< relativistic particle
   ! declare input variables
   real(kind=8),intent(in) :: mass, time, timestep
+
   class(fields_base), intent(in) :: fields
   ! declare internal variables
   real(kind=8) :: psi, U
@@ -122,10 +481,12 @@ subroutine volume_preserving_push_jorek(particle,fields,mass,time,timestep,ifail
   ! calculate cylindrical coordinates from cartesian ones
   half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
   ! find the (i_elm,s,t) coordinates
+
   call find_RZ_nearby(fields%node_list,fields%element_list,particle%x(1),&
        particle%x(2),particle%st(1),particle%st(2),particle%i_elm,&
        half_position(4),half_position(5),particle%st(1),particle%st(2),&
        particle%i_elm,ifail)
+
   ! check if the particle is lost, exit if it is the case
   if(particle%i_elm.le.0) return
   ! copy RZPHI coordinates in particles
@@ -133,6 +494,7 @@ subroutine volume_preserving_push_jorek(particle,fields,mass,time,timestep,ifail
   ! compute magnetic and electric fields
   call fields%calc_EBpsiU(time+5.d-1*timestep,particle%i_elm,&
        particle%st,particle%x(3),E,B,psi,U)
+
   ! compute the second half-step  
   call volume_preserving_second_half_step_jorek(particle, &
     half_position(1:3),scaling_factor,                    &
@@ -142,10 +504,12 @@ subroutine volume_preserving_push_jorek(particle,fields,mass,time,timestep,ifail
   ! transform back from cartesian to cylindrical coordinates
   half_position(4:6) = cartesian_to_cylindrical(half_position(1:3))
   ! find the (i_elm,s,t) coordinates
+
   call find_RZ_nearby(fields%node_list,fields%element_list,particle%x(1), &
     particle%x(2),particle%st(1),particle%st(2),particle%i_elm,           &
     half_position(4),half_position(5),particle%st(1),particle%st(2),      &
     particle%i_elm,ifail)
+
   ! copy new RZPHI position into particle
   particle%x = half_position(4:6)
 end subroutine volume_preserving_push_jorek

@@ -3,8 +3,7 @@ module mod_jorek2IMAS
 
 #ifdef USE_IMAS
   use ids_schemas !, only: ids_equilibrium
-  use ids_routines, only: imas_open_env, &
-     imas_create_env, imas_close, ids_get
+  use ids_routines
 
   use mod_parameters 
   use mod_new_diag
@@ -22,11 +21,21 @@ module mod_jorek2IMAS
  
   public
  
-  ! Transform to COCOS convention 8 --> 11
-  real*8 :: fact_psi =  2.d0 * PI
+  ! Transform to COCOS convention
+  real*8 :: fact_psi = -2.d0 * PI ! -2pi for COCOS 17 in DD4, 2pi for COCOS 11 in DD3
   real*8 :: fact_Ip  = -1.d0
+  real*8 :: fact_phi_dir = -1.d0  ! -1 to go from 8-->11 or 8-->17
 
-    
+  ! Structure for rectangular grid parameters
+  type :: t_rect_grid_params
+    integer :: nR = 70         ! Number of points in the major radius direction
+    integer :: nZ = 120        ! Number of points in the vertical direction
+    real*8  :: R_min =  3.d0   ! Minimum R
+    real*8  :: R_max = 10.d0   ! Maximum R
+    real*8  :: Z_min = -6.d0   ! Minimum Z
+    real*8  :: Z_max =  6.d0   ! Maximum Z
+  end type t_rect_grid_params
+
   ! *******************************************************************************************************
   ! *************** Data structures needed to read geometry of the STARWALL coils *************************
   ! *******************************************************************************************************
@@ -83,7 +92,7 @@ module mod_jorek2IMAS
   contains
 
 
-  subroutine fill_mhd_IDS(first_step, time_SI, mhd_ids)  
+  subroutine fill_profiles_w_JOREK_var(first_step, time_SI, plasma_profiles_ids)  
 
     use phys_module, only : F0, central_density, sqrt_mu0_rho0, &
                            sqrt_mu0_over_rho0, central_mass
@@ -94,23 +103,24 @@ module mod_jorek2IMAS
     logical,   intent(in) :: first_step   ! is this the first step?
     real*8,    intent(in) :: time_SI
     
-    type(ids_mhd), target,     intent(inout) :: mhd_ids
+    type(ids_plasma_profiles), target,     intent(inout) :: plasma_profiles_ids
 
    
     ! --- Local parameters 
     integer    :: i, j, k, m, etype, irst, int, i_var, i_tor, index, index_node, my_id, ierr
-    real*8     :: fact_T, fact_v, fact_zj, rho0, fact_phi, fact_rho, fact_w
+    real*8     :: fact_T, fact_v, fact_zj, rho0, fact_phi, fact_rho, fact_w, fact_nimp
     
     
     ! **********************************************************************************
     ! ******************************* IMAS **********************************************
     ! **********************************************************************************
-    type(ids_generic_grid_scalar),      pointer :: ggd_scalar
-    type(ids_generic_grid_aos3_root),   pointer :: grid
+    type(ids_generic_grid_scalar),            pointer :: ggd_scalar
+    type(ids_generic_grid_vector_components), pointer :: ggd_vector
+    type(ids_generic_grid_aos3_root),         pointer :: grid
     
     integer:: num_nodes
     
-    integer :: n_slice, i_slice, grid_ind, grid_sub_ind, n_grid_sub, n_grid
+    integer :: n_slice, i_slice, grid_ind, grid_sub_ind, n_grid_sub, n_grid, i_ion, a_elm, z_elm, i_neut
     ! **********************************************************************************
   
     ! --- Number of grids and grid subsets
@@ -121,9 +131,15 @@ module mod_jorek2IMAS
   
     if (first_step) then
       ! --- Put the grid in GGD
-      allocate( mhd_ids%grid_ggd(n_grid) )
-      grid => mhd_ids%grid_ggd(grid_ind)
-      call grid2ggd( grid, node_list, element_list )
+      allocate( plasma_profiles_ids%grid_ggd(n_grid) )
+      grid => plasma_profiles_ids%grid_ggd(grid_ind)
+      grid%time = time_SI
+      call grid2ggd( grid, node_list, element_list, bnd_node_list, bnd_elm_list )
+    else 
+      if ( associated(plasma_profiles_ids%grid_ggd) ) then
+        call ids_deallocate_struct(plasma_profiles_ids%grid_ggd(grid_ind), .false.)
+        deallocate(plasma_profiles_ids%grid_ggd)
+      endif
     endif
 
     ! --- Normalization factors for IMAS
@@ -136,95 +152,128 @@ module mod_jorek2IMAS
     fact_phi  = -1.d0 /  sqrt_mu0_rho0 * F0 ! COCOS convection: F0 depends on phi direction
     fact_zj   = -1.d0 / mu_zero * fact_Ip   ! Last sign due to COCOS transformation
     fact_rho  =  rho0 
-    fact_T    =  1.d0 / ( EL_CHG * mu_zero * central_density * 1.d20 )   
-  
+    fact_T    =  1.d0 / ( EL_CHG * mu_zero * central_density * 1.d20 )  
   
     ! --- Set times
     n_slice = 1  
     i_slice = 1
-    allocate(  mhd_ids%time(n_slice) )
-    allocate(  mhd_ids%ggd(n_slice ) )
+    allocate(  plasma_profiles_ids%time(n_slice) )
+    allocate(  plasma_profiles_ids%ggd(n_slice ) )
 
-    mhd_ids%ids_properties%homogeneous_time = 1
+    plasma_profiles_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS
   
-    mhd_ids%time(i_slice)     = time_SI 
-    mhd_ids%ggd(i_slice)%time = time_SI
+    plasma_profiles_ids%time(i_slice)     = time_SI 
+    plasma_profiles_ids%ggd(i_slice)%time = time_SI
 
     ! --- Fill MHD data
     do i=1, n_var 
   
       ! --- Poloidal magnetic flux
       if (variable_names(i) == 'Psi') then      
-        allocate( mhd_ids%ggd(i_slice)%psi(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%psi(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%psi(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%psi(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_psi, grid_ind, grid_sub_ind, fact_psi )
       endif
   
       ! --- Electrostatic potential 
       if (variable_names(i) == 'u') then      
-        allocate( mhd_ids%ggd(i_slice)%phi_potential(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%phi_potential(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%phi_potential(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%phi_potential(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_u, grid_ind, grid_sub_ind, fact_phi )
       endif
   
       ! --- Toroidal current density * R
       if (variable_names(i) == 'zj') then      
-        allocate( mhd_ids%ggd(i_slice)%j_tor_r(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%j_tor_r(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%r_j_total_phi(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%r_j_total_phi(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_zj, grid_ind, grid_sub_ind, fact_zj )
       endif
   
       ! --- Toroidal vorticity / R 
       if (variable_names(i) == 'omega') then      
-        allocate( mhd_ids%ggd(i_slice)%vorticity_over_r(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%vorticity_over_r(grid_sub_ind)
-        call fill_Bezier_coefficients( ggd_scalar, node_list, var_w, grid_ind, grid_sub_ind, fact_w )
+        allocate( plasma_profiles_ids%ggd(i_slice)%vorticity_over_r(n_grid_sub))
+        ggd_vector => plasma_profiles_ids%ggd(i_slice)%vorticity_over_r(grid_sub_ind)
+        call fill_Bezier_vector_coefficients( ggd_vector, node_list, var_w, grid_ind, grid_sub_ind, fact_w, 'phi')
       endif
   
       ! --- Mass density
       if (variable_names(i) == 'rho') then      
-        allocate( mhd_ids%ggd(i_slice)%mass_density(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%mass_density(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%mass_density(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%mass_density(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_rho, grid_ind, grid_sub_ind, fact_rho )
       endif
   
       ! --- Total temperature 
       if (variable_names(i) == 'T') then      
         ! --- Te
-        allocate( mhd_ids%ggd(i_slice)%electrons%temperature(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%electrons%temperature(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%electrons%temperature(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%electrons%temperature(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_T, grid_ind, grid_sub_ind, fact_T*0.5d0 )
   
         ! --- Ti
-        allocate( mhd_ids%ggd(i_slice)%t_i_average(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%t_i_average(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%t_i_average(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%t_i_average(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_T, grid_ind, grid_sub_ind, fact_T*0.5d0 )
       endif
   
       ! --- Ion temperature
       if (variable_names(i) == 'T_i') then      
-        allocate( mhd_ids%ggd(i_slice)%t_i_average(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%t_i_average(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%t_i_average(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%t_i_average(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_Ti, grid_ind, grid_sub_ind, fact_T )
       endif
   
       ! --- Electron temperature
       if (variable_names(i) == 'T_e') then      
-        allocate( mhd_ids%ggd(i_slice)%electrons%temperature(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%electrons%temperature(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%electrons%temperature(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%electrons%temperature(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_Te, grid_ind, grid_sub_ind, fact_T )
       endif
   
       ! --- Parallel velocity
       if (variable_names(i) == 'v_par') then      
-        allocate( mhd_ids%ggd(i_slice)%velocity_parallel_over_b_field(n_grid_sub))
-        ggd_scalar => mhd_ids%ggd(i_slice)%velocity_parallel_over_b_field(grid_sub_ind)
+        allocate( plasma_profiles_ids%ggd(i_slice)%velocity_parallel_over_b_field(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%velocity_parallel_over_b_field(grid_sub_ind)
         call fill_Bezier_coefficients( ggd_scalar, node_list, var_vpar, grid_ind, grid_sub_ind, fact_v )
+      endif
+
+      ! --- Impurity density
+      if (variable_names(i) == 'rho_imp') then      
+        i_ion = 1
+        allocate(plasma_profiles_ids%ggd(i_slice)%ion(i_ion))
+        allocate(plasma_profiles_ids%ggd(i_slice)%ion(i_ion)%element(1))
+
+        ! --- Element identifier
+        call get_element_atomic_numbers(imp_type(index_main_imp), a_elm, z_elm )
+        plasma_profiles_ids%ggd(i_slice)%ion(i_ion)%element(1)%a   = a_elm
+        plasma_profiles_ids%ggd(i_slice)%ion(i_ion)%element(1)%z_n = z_elm
+
+        fact_nimp =  1.d20 * central_density * central_mass / a_elm
+
+        ! --- Density in GGD
+        allocate(plasma_profiles_ids%ggd(i_slice)%ion(i_ion)%density(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%ion(i_ion)%density(grid_sub_ind)
+        call fill_Bezier_coefficients( ggd_scalar, node_list, var_rhoimp, grid_ind, grid_sub_ind, fact_nimp )
+      endif
+
+      ! --- Main ion neutrals
+      if (variable_names(i) == 'rho_n') then      
+        i_neut = 1
+        allocate(plasma_profiles_ids%ggd(i_slice)%neutral(i_neut))
+        allocate(plasma_profiles_ids%ggd(i_slice)%neutral(i_neut)%element(1))
+
+        plasma_profiles_ids%ggd(i_slice)%neutral(i_neut)%element(1)%a   = int(central_mass)
+        plasma_profiles_ids%ggd(i_slice)%neutral(i_neut)%element(1)%z_n = 1
+
+        ! --- Density in GGD
+        allocate(plasma_profiles_ids%ggd(i_slice)%neutral(i_neut)%density(n_grid_sub))
+        ggd_scalar => plasma_profiles_ids%ggd(i_slice)%neutral(i_neut)%density(grid_sub_ind)
+        call fill_Bezier_coefficients( ggd_scalar, node_list, var_rhon, grid_ind, grid_sub_ind, central_density*1d20 )
       endif
   
     enddo
 
-  end subroutine fill_mhd_IDS
+  end subroutine fill_profiles_w_JOREK_var
 
 
 
@@ -278,7 +327,7 @@ module mod_jorek2IMAS
     i_vv         = 1
     i_fw         = 2
 
-    wall_ids%ids_properties%homogeneous_time = 1
+    wall_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS
 
     ! --- Set times
     n_slice = 1  
@@ -302,18 +351,30 @@ module mod_jorek2IMAS
       wall_ids%description_ggd(i_vv)%type%index  = 2  ! For thin wall description
       
       grid => wall_ids%description_ggd(i_vv)%grid_ggd(grid_ind)
+      grid%time = time_SI
       
       grid%identifier%index = 0   ! Unspecified
       allocate( grid%identifier%description(1))
-      grid%identifier%description(1) = "Thin wall described with linear triangles"
+      allocate( grid%identifier%name(1))
+      grid%identifier%description = "Thin wall described with linear triangles"
+      grid%identifier%name        = "Thin triangular wall"
 
       allocate(grid%space(1))
-      grid%space(1)%identifier%index = 1  ! Primary space
+
+      ! --- Identifier
+      allocate( grid%space(1)%identifier%description(1))
+      allocate( grid%space(1)%identifier%name(1))
+      grid%space(1)%identifier%index       = 1  ! Primary space
+      grid%space(1)%identifier%description = "This is just a 3D cartesian space"
+      grid%space(1)%identifier%name        = "Primary space"
 
       grid%space(1)%geometry_type%index = 0  ! Standard (not Fourier)
       allocate(grid%space(1)%coordinates_type(3))
 
-      grid%space(1)%coordinates_type(:) = (/ 1, 2, 3 /)  ! Identifiers for x, y, z type coordinates
+      ! --- Identifiers for (x,y,z) type coordinates (1,2,3)
+      grid%space(1)%coordinates_type(1)%index = 1
+      grid%space(1)%coordinates_type(2)%index = 2
+      grid%space(1)%coordinates_type(3)%index = 3
 
       allocate(grid%space(1)%objects_per_dimension(3))
 
@@ -337,6 +398,12 @@ module mod_jorek2IMAS
       ! --- 1 current density value will be assigned per triangle 
       allocate(grid%grid_subset(1))
       grid%grid_subset(1)%identifier%index = 5  ! Identifier index for 2D cells in the dictionary
+      allocate(grid%grid_subset(1)%identifier%name(1))
+      allocate(grid%grid_subset(1)%identifier%description(1))
+      grid%grid_subset(1)%identifier%name = "2D triangles"
+      grid%grid_subset(1)%identifier%description = "2D cells representing the linear thin triangles"
+
+
       grid%grid_subset(1)%dimension        = 3  ! Index 3 means 2 dimensions in the dictionary
 
       ! --- Save wall thickness
@@ -348,11 +415,13 @@ module mod_jorek2IMAS
       wall_ids%description_ggd(i_vv)%thickness(1)%grid_subset(1)%grid_subset_index = grid_sub_ind
 
       wall_ids%description_ggd(i_vv)%thickness(1)%grid_subset(1)%values(:) = wall_thickness
+      wall_ids%description_ggd(i_vv)%thickness(1)%time = time_SI
 
       !--- Information about the wall component
       allocate(wall_ids%description_ggd(i_vv)%component(n_grid))
       allocate(wall_ids%description_ggd(i_vv)%component(1)%type(1))
       allocate(wall_ids%description_ggd(i_vv)%component(1)%identifiers(1))
+      wall_ids%description_ggd(i_vv)%component(1)%identifiers = ''
       wall_ids%description_ggd(i_vv)%component(1)%type(1)%grid_index        = grid_ind
       wall_ids%description_ggd(i_vv)%component(1)%type(1)%grid_subset_index = grid_sub_ind
       wall_ids%description_ggd(i_vv)%component(1)%type(1)%identifier%index  = 0  ! --- 0 means not specified yet
@@ -360,8 +429,15 @@ module mod_jorek2IMAS
       wall_ids%description_ggd(i_vv)%component(1)%type(1)%identifier%name = "Vacuum Vessel"
       allocate(wall_ids%description_ggd(i_vv)%component(1)%type(1)%identifier%description(1))
       wall_ids%description_ggd(i_vv)%component(1)%type(1)%identifier%description = "A single layer of the &
-                                                                    vacuum vessel discretized with linear thin triangles"
-
+          vacuum vessel discretized with linear thin triangles"
+      wall_ids%description_ggd(i_vv)%component(1)%time = time_SI
+    else
+      if ( associated(wall_ids%description_ggd(i_vv)%grid_ggd)) then
+        call ids_deallocate_struct(wall_ids%description_ggd(i_vv)%grid_ggd(grid_ind), .false.)
+        deallocate( wall_ids%description_ggd(i_vv)%thickness)
+        deallocate( wall_ids%description_ggd(i_vv)%component)
+        deallocate(wall_ids%description_ggd(i_vv)%grid_ggd)
+      end if
     endif
 
     ! --- Set times
@@ -373,7 +449,7 @@ module mod_jorek2IMAS
     allocate( wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(n_grid_sub) )
     allocate( wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%r(n_wall_triangles) ) ! --- one value per triangle
     allocate( wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%z(n_wall_triangles) ) ! --- one value per triangle
-    allocate( wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%toroidal(n_wall_triangles) ) ! --- one value per triangle
+    allocate( wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%phi(n_wall_triangles) ) ! --- one value per triangle
 
     wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%grid_index        = 1
     wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%grid_subset_index = 1
@@ -408,7 +484,7 @@ module mod_jorek2IMAS
 
       wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%r(i)        =  ( j_lin(1)*co - j_lin(2)*si ) / wall_thickness
       wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%z(i)        =    j_lin(3)                    / wall_thickness
-      wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%toroidal(i) =  (-j_lin(1)*si - j_lin(2)*co ) / wall_thickness * fact_Ip   
+      wall_ids%description_ggd(i_vv)%ggd(i_slice)%j_total(1)%phi(i)      =  (-j_lin(1)*si - j_lin(2)*co ) / wall_thickness * fact_Ip   
     enddo
 
     if (first_step) then
@@ -458,18 +534,29 @@ module mod_jorek2IMAS
       wall_ids%description_ggd(i_fw)%type%index  = 2  ! For thin wall description
       
       grid => wall_ids%description_ggd(i_fw)%grid_ggd(grid_ind)
+      grid%time = time_SI
       
       grid%identifier%index = 0   ! Unspecified
       allocate( grid%identifier%description(1))
-      grid%identifier%description(1) = "Thin wall described with linear triangles"
+      allocate( grid%identifier%name(1))
+      grid%identifier%description = "Thin wall described with linear triangles"
+      grid%identifier%name = "Thin triangular wall"
 
-      allocate(grid%space(1))
-      grid%space(1)%identifier%index = 1  ! Primary space
+      ! --- Space identifier
+      allocate( grid%space(1))
+      allocate( grid%space(1)%identifier%description(1))
+      allocate( grid%space(1)%identifier%name(1))
+      grid%space(1)%identifier%index       = 1  ! Primary space
+      grid%space(1)%identifier%description = "This is just a 3D cartesian space"
+      grid%space(1)%identifier%name        = "Primary space"
 
       grid%space(1)%geometry_type%index = 0  ! Standard (not Fourier)
       allocate(grid%space(1)%coordinates_type(3))
 
-      grid%space(1)%coordinates_type(:) = (/ 1, 2, 3 /)  ! Identifiers for x, y, z type coordinates
+      ! --- Identifiers for (x,y,z) type coordinates (1,2,3)
+      grid%space(1)%coordinates_type(1)%index = 1
+      grid%space(1)%coordinates_type(2)%index = 2
+      grid%space(1)%coordinates_type(3)%index = 3
 
       allocate(grid%space(1)%objects_per_dimension(3))
 
@@ -517,13 +604,19 @@ module mod_jorek2IMAS
       ! --- Create a grid subset where the wall nodes elements of the subset
       ! --- values will be assigned to the nodes
       allocate(grid%grid_subset(1))
+      allocate(grid%grid_subset(1)%identifier%name(1))
+      allocate(grid%grid_subset(1)%identifier%description(1))
       grid%grid_subset(1)%identifier%index = 1  ! Identifier index for 0D nodes in the dictionary
+      grid%grid_subset(1)%identifier%name  = "0D nodes"
+      grid%grid_subset(1)%identifier%description = "Triangle nodes of the grid"
+
       grid%grid_subset(1)%dimension        = 1  ! Index 1 means 0 dimensions in the dictionary (for 0D nodes)
 
       !--- Information about the wall component
       allocate(wall_ids%description_ggd(i_fw)%component(n_grid))
       allocate(wall_ids%description_ggd(i_fw)%component(1)%type(1))
       allocate(wall_ids%description_ggd(i_fw)%component(1)%identifiers(1))
+      wall_ids%description_ggd(i_fw)%component(1)%identifiers= ''
       wall_ids%description_ggd(i_fw)%component(1)%type(1)%grid_index        = grid_ind
       wall_ids%description_ggd(i_fw)%component(1)%type(1)%grid_subset_index = grid_sub_ind
       wall_ids%description_ggd(i_fw)%component(1)%type(1)%identifier%index  = 0  ! --- 0 means not specified yet
@@ -531,8 +624,14 @@ module mod_jorek2IMAS
       wall_ids%description_ggd(i_fw)%component(1)%type(1)%identifier%name = "FW + divertor"
       allocate(wall_ids%description_ggd(i_fw)%component(1)%type(1)%identifier%description(1))
       wall_ids%description_ggd(i_fw)%component(1)%type(1)%identifier%description = "A single layer representing the first wall &
-                                                                    + divertor surfaces discretized with linear thin triangles"
-
+          + divertor surfaces discretized with linear thin triangles"
+      wall_ids%description_ggd(i_fw)%component(1)%time = time_SI
+    else   
+      if ( associated(wall_ids%description_ggd(i_fw)%grid_ggd)) then
+        call ids_deallocate_struct(wall_ids%description_ggd(i_fw)%grid_ggd(grid_ind), .false.)
+        deallocate( wall_ids%description_ggd(i_fw)%component)
+        deallocate(wall_ids%description_ggd(i_fw)%grid_ggd)    
+      end if                                                     
     endif
 
     allocate( wall_ids%description_ggd(i_fw)%ggd(n_slice) )
@@ -581,12 +680,12 @@ module mod_jorek2IMAS
 
       ! --- J_phi
       if (expr_list%expr(i_exp)%name=='Jtor') then
-        allocate( wall_ids%description_ggd(i_fw)%ggd(i_slice)%j_total(1)%toroidal(n_wall_nodes) ) ! --- one value per node
+        allocate( wall_ids%description_ggd(i_fw)%ggd(i_slice)%j_total(1)%phi(n_wall_nodes) ) ! --- one value per node
 
         do i_phi=1, n_phi
           do i_pol=1, n_pol 
             i = i_pol + (i_phi-1)*n_pol  !< Global index of refence node
-            wall_ids%description_ggd(i_fw)%ggd(i_slice)%j_total(1)%toroidal(i) = result(i_phi,i_pol,i_exp) * fact_Ip
+            wall_ids%description_ggd(i_fw)%ggd(i_slice)%j_total(1)%phi(i) = result(i_phi,i_pol,i_exp) * fact_Ip
           enddo
         enddo
       endif
@@ -649,7 +748,7 @@ module mod_jorek2IMAS
     real*8, allocatable :: pot_c(:) 
     type(t_coil_set_starwall) :: coil_set
    
-    pf_passive%ids_properties%homogeneous_time = 1
+    pf_passive%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS
 
     if (sr%n_diag_coils == 0) then
       write(*,*) '  No diagnostic coils in the STARWALL response file'
@@ -698,22 +797,122 @@ module mod_jorek2IMAS
         allocate( pf_passive%loop(i_coil)%element(coil_set%coil(i_coil)%nparts_coil) )
         do k=1, coil_set%coil(i_coil)%nparts_coil
           pf_passive%loop(i_coil)%element(k)%turns_with_sign           = coil_set%coil(i_coil)%n_thick_turns(k)
-          pf_passive%loop(i_coil)%element(k)%geometry.geometry_type    = 2 ! Rectangle type
-          pf_passive%loop(i_coil)%element(k)%geometry.rectangle.r      = coil_set%coil(i_coil)%R(k)
-          pf_passive%loop(i_coil)%element(k)%geometry.rectangle.z      = coil_set%coil(i_coil)%Z(k)
-          pf_passive%loop(i_coil)%element(k)%geometry.rectangle.width  = coil_set%coil(i_coil)%dR(k)
-          pf_passive%loop(i_coil)%element(k)%geometry.rectangle.height = coil_set%coil(i_coil)%dZ(k)
+          pf_passive%loop(i_coil)%element(k)%geometry%geometry_type    = 2 ! Rectangle type
+          pf_passive%loop(i_coil)%element(k)%geometry%rectangle%r      = coil_set%coil(i_coil)%R(k)
+          pf_passive%loop(i_coil)%element(k)%geometry%rectangle%z      = coil_set%coil(i_coil)%Z(k)
+          pf_passive%loop(i_coil)%element(k)%geometry%rectangle%width  = coil_set%coil(i_coil)%dR(k)
+          pf_passive%loop(i_coil)%element(k)%geometry%rectangle%height = coil_set%coil(i_coil)%dZ(k)
         enddo
       endif
 
       allocate( pf_passive%loop(i_coil)%current(n_slice) )
+      allocate( pf_passive%loop(i_coil)%time(n_slice) )
 
       pf_passive%loop(i_coil)%current(i_slice) = pot_c(i) / MU_ZERO * fact_Ip
-
+      pf_passive%loop(i_coil)%time(i_slice)    = time_SI
     enddo
 
   end subroutine fill_pf_passive_IDS
 
+
+
+
+
+    ! --- Fill an SPI IDS
+  subroutine fill_spi_IDS(first_step, time_SI, spi)  
+
+    use phys_module, only : F0, central_density, sqrt_mu0_rho0, &
+                           sqrt_mu0_over_rho0, central_mass, imp_type, &
+                           gamma, index_main_imp, pellets, spi_vel_Rref, spi_Vel_Zref, &
+                           spi_Vel_RxZref
+
+    implicit none
+
+    ! --- External parameters
+    logical,                 intent(in) :: first_step   ! is this the first step?
+    real*8,                  intent(in) :: time_SI
+    type(ids_spi),        intent(inout) :: spi
+   
+    ! --- Local parameters 
+    integer :: i_inj, i_frag, i_frag_glob, j, k, m, ierr, n_spi_begin
+    integer :: n_slice=1, i_slice=1, a_imp, z_imp
+    real*8  :: pellet_vol_imp, pellet_vol_bg, pellet_vol, rho0 
+   
+    if (.not. using_spi) then
+      write(*,*) 'SPI IDS could not be exported! using_spi must be true'
+      return
+    endif
+
+    spi%ids_properties%homogeneous_time = IDS_TIME_MODE_HOMOGENEOUS
+
+    ! --- Set times
+    allocate( spi%time(n_slice) )
+    spi%time(i_slice) = time_SI 
+    rho0              = central_density * 1.d20 * central_mass * mass_proton
+    sqrt_mu0_rho0     = sqrt( mu_zero * rho0 )
+
+    ! --- Loop over injectors
+    allocate( spi%injector(n_inj) )
+    n_spi_begin = 1
+    do i_inj = 1, n_inj 
+
+      ! --- Pellet properties
+      ! --- Total atoms in the unshattered pellet
+      spi%injector(i_inj)%pellet%core%atoms_n = spi_quantity(i_inj) + spi_quantity_bg(i_inj) 
+
+      ! --- Info about species
+      pellet_vol_imp = spi_quantity(i_inj)    / (pellet_density*1.d20)     ! total volume occupied by impurities in the pellet
+      pellet_vol_bg  = spi_quantity_bg(i_inj) / (pellet_density_bg*1.d20)  ! total volume occupied by backg. species in the pellet
+      pellet_vol     = pellet_vol_imp + pellet_vol_bg
+      
+      allocate( spi%injector(i_inj)%pellet%core%species(2) )  ! 1 impurity and 1 background species
+
+      ! --- Impurity species
+      call get_element_atomic_numbers(imp_type(index_main_imp), a_imp, z_imp )
+
+      spi%injector(i_inj)%pellet%core%species(1)%a       = a_imp
+      spi%injector(i_inj)%pellet%core%species(1)%z_n     = z_imp
+      spi%injector(i_inj)%pellet%core%species(1)%density = spi_quantity(i_inj) / pellet_vol
+
+      ! --- Background species
+      spi%injector(i_inj)%pellet%core%species(2)%a       = int(central_mass)
+      spi%injector(i_inj)%pellet%core%species(2)%z_n     = 1
+      spi%injector(i_inj)%pellet%core%species(2)%density = spi_quantity_bg(i_inj) / pellet_vol
+
+      ! --- Velocity of centre of mass at shattering location
+      spi%injector(i_inj)%velocity_mass_centre_fragments_r   = spi_vel_Rref(i_inj)
+      spi%injector(i_inj)%velocity_mass_centre_fragments_z   = spi_vel_Zref(i_inj)
+      spi%injector(i_inj)%velocity_mass_centre_fragments_tor = spi_vel_RxZref(i_inj) * fact_phi_dir
+
+      ! --- Fragment properties
+      allocate( spi%injector(i_inj)%fragment( n_spi(i_inj) ) )
+      
+      do i_frag=1, n_spi(i_inj)
+        allocate( spi%injector(i_inj)%fragment(i_frag)%position%r(n_slice)   )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%position%z(n_slice)   )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%position%phi(n_slice) )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%velocity_r(n_slice)   )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%velocity_z(n_slice)   )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%velocity_tor(n_slice) )
+        allocate( spi%injector(i_inj)%fragment(i_frag)%volume(n_slice)       ) 
+        
+        i_frag_glob = i_frag - 1 + n_spi_begin
+
+        spi%injector(i_inj)%fragment(i_frag)%position%r(i_slice)   = pellets(i_frag_glob)%spi_r
+        spi%injector(i_inj)%fragment(i_frag)%position%z(i_slice)   = pellets(i_frag_glob)%spi_z
+        spi%injector(i_inj)%fragment(i_frag)%position%phi(i_slice) = pellets(i_frag_glob)%spi_phi * fact_phi_dir
+
+        spi%injector(i_inj)%fragment(i_frag)%velocity_r(i_slice)   = pellets(i_frag_glob)%spi_vel_r
+        spi%injector(i_inj)%fragment(i_frag)%velocity_z(i_slice)   = pellets(i_frag_glob)%spi_vel_z
+        spi%injector(i_inj)%fragment(i_frag)%velocity_tor(i_slice) = pellets(i_frag_glob)%spi_vel_rxz * fact_phi_dir
+
+        spi%injector(i_inj)%fragment(i_frag)%volume(i_slice) = 4.d0/3.d0*PI*pellets(i_frag_glob)%spi_radius**3.d0 
+      enddo ! --- fragments
+
+      n_spi_begin = n_spi_begin + n_spi(i_inj)
+    end do  ! --- injectors
+
+  end subroutine fill_spi_IDS
 
 
 
@@ -742,7 +941,7 @@ module mod_jorek2IMAS
     real*8, allocatable :: pot_c(:) 
     type(t_coil_set_starwall) :: coil_set
    
-    pf_active%ids_properties%homogeneous_time = 1
+    pf_active%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS
 
     if (sr%n_pol_coils == 0) then
       write(*,*) '  No poloidal active coils in the STARWALL response file'
@@ -791,17 +990,19 @@ module mod_jorek2IMAS
         allocate( pf_active%coil(i_coil)%element(coil_set%coil(i_coil)%nparts_coil) )
         do k=1, coil_set%coil(i_coil)%nparts_coil
           pf_active%coil(i_coil)%element(k)%turns_with_sign           = coil_set%coil(i_coil)%n_thick_turns(k)
-          pf_active%coil(i_coil)%element(k)%geometry.geometry_type    = 2 ! Rectangle type
-          pf_active%coil(i_coil)%element(k)%geometry.rectangle.r      = coil_set%coil(i_coil)%R(k)
-          pf_active%coil(i_coil)%element(k)%geometry.rectangle.z      = coil_set%coil(i_coil)%Z(k)
-          pf_active%coil(i_coil)%element(k)%geometry.rectangle.width  = coil_set%coil(i_coil)%dR(k)
-          pf_active%coil(i_coil)%element(k)%geometry.rectangle.height = coil_set%coil(i_coil)%dZ(k)
+          pf_active%coil(i_coil)%element(k)%geometry%geometry_type    = 2 ! Rectangle type
+          pf_active%coil(i_coil)%element(k)%geometry%rectangle%r      = coil_set%coil(i_coil)%R(k)
+          pf_active%coil(i_coil)%element(k)%geometry%rectangle%z      = coil_set%coil(i_coil)%Z(k)
+          pf_active%coil(i_coil)%element(k)%geometry%rectangle%width  = coil_set%coil(i_coil)%dR(k)
+          pf_active%coil(i_coil)%element(k)%geometry%rectangle%height = coil_set%coil(i_coil)%dZ(k)
         enddo
       endif
 
       allocate( pf_active%coil(i_coil)%current%data(n_slice) )
+      allocate( pf_active%coil(i_coil)%current%time(n_slice) )
 
       pf_active%coil(i_coil)%current%data(i_slice) = pot_c(i) / MU_ZERO * fact_Ip
+      pf_active%coil(i_coil)%current%time(i_slice) = time_SI
 
     enddo
 
@@ -849,7 +1050,13 @@ module mod_jorek2IMAS
       ! --- Put the grid in GGD
       allocate( radiation_ids%grid_ggd(n_grid) )
       grid => radiation_ids%grid_ggd(grid_ind)
-      call grid2ggd( grid, node_list, element_list )
+      grid%time = time_SI
+      call grid2ggd( grid, node_list, element_list, bnd_node_list, bnd_elm_list )
+    else
+      if ( associated(radiation_ids%grid_ggd)) then
+        call ids_deallocate_struct(radiation_ids%grid_ggd(grid_ind), .false.)     
+        deallocate(radiation_ids%grid_ggd)
+      endif
     endif
  
     ! --- Normalization factors for IMAS
@@ -864,7 +1071,7 @@ module mod_jorek2IMAS
     i_slice = 1
     allocate(  radiation_ids%time(n_slice) )
 
-    radiation_ids%ids_properties%homogeneous_time = 1
+    radiation_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS
     allocate( radiation_ids%process(1))   ! --- 1 type of radiation
     allocate( radiation_ids%process(1)%ggd(n_slice) )
   
@@ -876,13 +1083,15 @@ module mod_jorek2IMAS
   
     allocate( radiation_ids%process(1)%ggd(i_slice)%ion(1))
     allocate( radiation_ids%process(1)%ggd(i_slice)%ion(1)%emissivity(n_grid_sub))
-    allocate( radiation_ids%process(1)%ggd(i_slice)%ion(1)%label(1) )  
+    allocate( radiation_ids%process(1)%ggd(i_slice)%ion(1)%name(1) )  
     allocate( radiation_ids%process(1)%identifier%name(1) )
+    allocate( radiation_ids%process(1)%identifier%description(1) )
 
-    radiation_ids%process(1)%identifier%name  = "Line radiation"
-    radiation_ids%process(1)%identifier%index = 10
+    radiation_ids%process(1)%identifier%name         = "Line radiation"
+    radiation_ids%process(1)%identifier%description  = "Total line radiation"
+    radiation_ids%process(1)%identifier%index        = 10
 
-    radiation_ids%process(1)%ggd(i_slice)%ion(1)%label = imp_type(index_main_imp) 
+    radiation_ids%process(1)%ggd(i_slice)%ion(1)%name = imp_type(index_main_imp) 
   
     ggd_scalar => radiation_ids%process(1)%ggd(i_slice)%ion(1)%emissivity(grid_sub_ind)
     call fill_Bezier_coefficients( ggd_scalar, aux_node_list, var_rad, grid_ind, grid_sub_ind, fact_rad )
@@ -894,7 +1103,7 @@ module mod_jorek2IMAS
 
 
 
-  subroutine fill_core_profiles_IDS(first_step, time_SI, core_profiles_ids, n_grid)  
+  subroutine fill_plasma_profiles_IDS(first_step, time_SI, plasma_profiles_ids, n_grid)  
 
     use phys_module, only : F0, central_density, sqrt_mu0_rho0, &
                            sqrt_mu0_over_rho0, central_mass, imp_type, &
@@ -905,7 +1114,7 @@ module mod_jorek2IMAS
     logical,      intent(in) :: first_step   ! is this the first step?
     real*8,       intent(in) :: time_SI
     integer,      intent(in) :: n_grid       ! Number of flux surfaces to compute average
-    type(ids_core_profiles),   intent(inout) :: core_profiles_ids
+    type(ids_plasma_profiles),   intent(inout) :: plasma_profiles_ids
    
     ! --- Local parameters 
     integer    :: i, j, k, m, var_rad, i_var, i_tor, index, index_node, my_id, ierr
@@ -924,15 +1133,15 @@ module mod_jorek2IMAS
     ! --- Set times
     n_slice = 1;   i_slice = 1
 
-    allocate( core_profiles_ids%profiles_1d(n_slice) )
-    allocate( core_profiles_ids%time(n_slice) )
+    allocate( plasma_profiles_ids%profiles_1d(n_slice) )
+    allocate( plasma_profiles_ids%time(n_slice) )
 
     ! --- Normalization factors for IMAS
     rho0               = central_density * 1.d20 * central_mass * mass_proton
     sqrt_mu0_rho0      = sqrt( mu_zero * rho0 )
     
-    core_profiles_ids%ids_properties%homogeneous_time = 1    
-    core_profiles_ids%time(i_slice) = time_SI 
+    plasma_profiles_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HOMOGENEOUS     
+    plasma_profiles_ids%time(i_slice) = time_SI 
 
     ! --- Call expressions and do a flux average
     step_imported = .true.
@@ -946,7 +1155,7 @@ module mod_jorek2IMAS
                         'Jpar', 'E_||', 'Er', 'vpar', 'Vtheta_i', 'Vstar_i', 'rho', 'Psi', &
                         'Z_eff', 'nimp', 'ni_main', 'nn_main'/), 19)
     
-    ! --- If loss of LCFS, abort core_profiles
+    ! --- If loss of LCFS, abort plasma_profiles
     if ( .not. ES%LCFS_is_lost ) then
       call average(command_tmp, first_step==.true., ierr, result, .true.)
       call clean_up()
@@ -957,15 +1166,15 @@ module mod_jorek2IMAS
       allocate(result(n_grid, expr_list%n_expr))
       allocate(q_prof(n_grid))
       result = -1.d99;   q_prof = -1.d99;
-      write(*,*) '  core_profiles cannot be produced without closed flux surfaces'
+      write(*,*) '  plasma_profiles cannot be produced without closed flux surfaces'
     endif
     ! --- Correct first and last points
     q_prof(1)      = q_prof(2)        + (q_prof(2)-q_prof(3))
     q_prof(n_grid) = q_prof(n_grid-1) + (q_prof(n_grid-1)-q_prof(n_grid-2))
 
     ! --- Some allocations
-    allocate( core_profiles_ids%profiles_1d(i_slice)%ion(1+n_adas) ) ! First index is for main ions
-    allocate( core_profiles_ids%profiles_1d(i_slice)%neutral(1+n_adas) )
+    allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(1+n_adas) ) ! First index is for main ions
+    allocate( plasma_profiles_ids%profiles_1d(i_slice)%neutral(1+n_adas) )
     i_ion_main = 1;  i_ion_imp = 2;
 
     ! --- Fill expressions in IDSs
@@ -973,161 +1182,157 @@ module mod_jorek2IMAS
 
       ! --- Psi_N
       if (expr_list%expr(i_exp)%name=='Psi_N') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%grid%rho_pol_norm(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%grid%psi_magnetic_axis = ES%Psi_axis * fact_psi
-        core_profiles_ids%profiles_1d(i_slice)%grid%psi_boundary      = ES%Psi_bnd  * fact_psi
-        core_profiles_ids%profiles_1d(i_slice)%grid%rho_pol_norm(:)   = sqrt(result(:,i_exp))
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%grid%rho_pol_norm(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%grid%psi_magnetic_axis = ES%Psi_axis * fact_psi
+        plasma_profiles_ids%profiles_1d(i_slice)%grid%psi_boundary      = ES%Psi_bnd  * fact_psi
+        plasma_profiles_ids%profiles_1d(i_slice)%grid%rho_pol_norm(:)   = sqrt(result(:,i_exp))
       endif
 
       ! --- Psi
       if (expr_list%expr(i_exp)%name=='Psi') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%grid%psi(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%grid%psi(:)   = result(:,i_exp) * fact_psi
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%grid%psi(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%grid%psi(:)   = result(:,i_exp) * fact_psi
       endif
 
       ! --- Ion temperature
       if (expr_list%expr(i_exp)%name=='T_i') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%t_i_average(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%t_i_average(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%t_i_average(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%t_i_average(:) = result(:,i_exp)
       endif
 
       ! --- Electron temperature
       if (expr_list%expr(i_exp)%name=='T_e') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%electrons%temperature(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%electrons%temperature(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%electrons%temperature(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%electrons%temperature(:) = result(:,i_exp)
       endif
 
       ! --- Electron density
       if (expr_list%expr(i_exp)%name=='ne') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%electrons%density(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%electrons%density(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%electrons%density(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%electrons%density(:) = result(:,i_exp)
       endif
 
       ! --- Total pressure
       if (expr_list%expr(i_exp)%name=='pres') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%pressure_thermal(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%pressure_thermal(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%pressure_thermal(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%pressure_thermal(:) = result(:,i_exp)
       endif
 
       ! --- Electrostatic potential
       if (expr_list%expr(i_exp)%name=='Phi') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%phi_potential(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%phi_potential(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%phi_potential(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%phi_potential(:) = result(:,i_exp)
       endif
 
       ! --- Parallel conductivity
       if (expr_list%expr(i_exp)%name=='eta_T') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%conductivity_parallel(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%conductivity_parallel(:) = 1.d0 / result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%conductivity_parallel(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%conductivity_parallel(:) = 1.d0 / result(:,i_exp)
       endif
 
       ! --- Parallel current density
       if (expr_list%expr(i_exp)%name=='Jpar') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%j_total(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%j_total(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%j_total(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%j_total(:) = result(:,i_exp)
       endif
 
       ! --- Parallel electric field
       if (expr_list%expr(i_exp)%name=='E_||') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%e_field%parallel(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%e_field%parallel(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%e_field%parallel(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%e_field%parallel(:) = result(:,i_exp)
       endif
 
       ! --- Radial electric field
       if (expr_list%expr(i_exp)%name=='Er') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%e_field%radial(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%e_field%radial(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%e_field%radial(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%e_field%radial(:) = result(:,i_exp)
       endif
 
       ! --- Parallel velocity
       if (expr_list%expr(i_exp)%name=='vpar') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%parallel(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%parallel(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%parallel(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%parallel(:) = result(:,i_exp)
       endif
 
       ! --- Poloidal velocity
       if (expr_list%expr(i_exp)%name=='Vtheta_i') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%poloidal(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%poloidal(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%poloidal(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%poloidal(:) = result(:,i_exp)
       endif
 
       ! --- Diamagnetic velocity
       if (expr_list%expr(i_exp)%name=='Vstar_i') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%diamagnetic(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%diamagnetic(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%diamagnetic(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%velocity%diamagnetic(:) = result(:,i_exp)
       endif
 
       ! --- Z_eff
       if (expr_list%expr(i_exp)%name=='Z_eff') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%zeff(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%zeff(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%zeff(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%zeff(:) = result(:,i_exp)
       endif
 
       ! --- Ion density
       if (expr_list%expr(i_exp)%name=='ni_main') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%density(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%density(:) = result(:,i_exp) 
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1)%a   = central_mass
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1)%z_n = 1   ! Main ions have Z=1
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%density(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%density(:) = result(:,i_exp) 
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1)%a   = central_mass
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_main)%element(1)%z_n = 1   ! Main ions have Z=1
       endif
 
       ! --- Neutral density (of main ions)
       if (expr_list%expr(i_exp)%name=='nn_main') then
-        allocate( core_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%density(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%density(:) = result(:,i_exp) 
-        allocate( core_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1) )
-        core_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1)%a   = central_mass
-        core_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1)%z_n = 1   ! Main ions have Z=1
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%density(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%density(:) = result(:,i_exp) 
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1) )
+        plasma_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1)%a   = central_mass
+        plasma_profiles_ids%profiles_1d(i_slice)%neutral(i_ion_main)%element(1)%z_n = 1   ! Main ions have Z=1
       endif
 
       ! --- Main impurity density
       if (expr_list%expr(i_exp)%name=='nimp') then   ! ion index 2 is for the main impurity species
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%density(n_grid) )
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%density(:) = result(:,i_exp)
-        allocate( core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1) )
-        select case ( trim(imp_type(index_main_imp)) )
-        case('D2')
-           a_imp  = 2
-           z_imp  = 1
-        case('Ar')
-           a_imp  = 40
-           z_imp  = 18
-        case('Ne')
-           a_imp  = 20
-           z_imp  = 10
-        case('Be')
-            a_imp  = 9
-            z_imp  = 4
-        case('W')
-            a_imp  = 184
-            z_imp  = 74
-        case default
-            write(*,*) '!! Impurity type "', trim(imp_type(index_main_imp)), '" unknown !!'
-            write(*,*) '=> We assume D2.'
-            a_imp  = 2
-            z_imp  = 1
-        end select
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1)%a   = a_imp
-        core_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1)%z_n = z_imp
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%density(n_grid) )
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%density(:) = result(:,i_exp)
+        allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1) )
+        call get_element_atomic_numbers(imp_type(index_main_imp), a_imp, z_imp )
+
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1)%a   = a_imp
+        plasma_profiles_ids%profiles_1d(i_slice)%ion(i_ion_imp)%element(1)%z_n = z_imp
       endif
 
-    end do
-    
+   end do
+   
+
+   index = 1 ! 1 is main impurity
+   do i = 1, n_adas
+     index = 1 + index
+     if (i == index_main_imp) cycle
+     if (nimp_bg(i)>1.d-16) then
+       allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(index)%density(n_grid) )
+       plasma_profiles_ids%profiles_1d(i_slice)%ion(index)%density(:) = nimp_bg(i) ! nimp_bg is given as 1/m^3
+       allocate( plasma_profiles_ids%profiles_1d(i_slice)%ion(index)%element(1) )
+       call get_element_atomic_numbers(imp_type(i), a_imp, z_imp )
+       plasma_profiles_ids%profiles_1d(i_slice)%ion(index)%element(1)%a   = a_imp
+       plasma_profiles_ids%profiles_1d(i_slice)%ion(index)%element(1)%z_n = z_imp
+     end if
+   end do
+
+   
     ! --- q-profile
-    allocate( core_profiles_ids%profiles_1d(i_slice)%q(n_grid) )
-    core_profiles_ids%profiles_1d(i_slice)%q(:) = q_prof(:)
+    allocate( plasma_profiles_ids%profiles_1d(i_slice)%q(n_grid) )
+    plasma_profiles_ids%profiles_1d(i_slice)%q(:) = q_prof(:)
 
     ! --- Get rho_norm_tor from psi_N and q_profile
-    allocate( core_profiles_ids%profiles_1d(i_slice)%grid%rho_tor_norm(n_grid) )
+    allocate( plasma_profiles_ids%profiles_1d(i_slice)%grid%rho_tor_norm(n_grid) )
     allocate(rho_tor(n_grid))
     rho_tor(:) = 0.d0
     do i_psi=2, n_grid
       rho_tor(i_psi) = sum(q_prof(1:i_psi)) ! Assuming equidistant psi grid!!
     end do
-    core_profiles_ids%profiles_1d(i_slice)%grid%rho_tor_norm(:) = rho_tor(:)/rho_tor(n_grid)
+    plasma_profiles_ids%profiles_1d(i_slice)%grid%rho_tor_norm(:) = sqrt( rho_tor(:)/rho_tor(n_grid) )
 
-  end subroutine fill_core_profiles_IDS
+  end subroutine fill_plasma_profiles_IDS
 
 
 
@@ -1137,7 +1342,7 @@ module mod_jorek2IMAS
   ! --- This subroutine fills different IDSs, they are filled together here to calculate 0D
   ! --- quantities by calling mod_integrals3D only once and avoid duplications
   subroutine fill_IDSs_w_common_quantities(first_step, time_SI, n_grid, export_equil, export_summary, export_disruption, &
-                                           equilibrium_ids, summary_ids, disruption_ids, simulation_description)
+                                           equilibrium_ids, summary_ids, disruption_ids, simulation_description, rect_grid_params)
 
     implicit none
 
@@ -1150,6 +1355,7 @@ module mod_jorek2IMAS
     type(ids_summary),      intent(inout)  :: summary_ids
     type(ids_disruption),   intent(inout)  :: disruption_ids
     character(len=1000)                    :: simulation_description
+    type(t_rect_grid_params), intent(in)   :: rect_grid_params
 
     ! --- Local parameters
     real*8, allocatable :: res0D(:)
@@ -1163,7 +1369,7 @@ module mod_jorek2IMAS
     call clean_up()
     call zeroD_quantities(command_tmp, first_step==.true., ierr, res0D)
 
-    if (export_equil)       call fill_equilibrium_IDS(first_step, time_SI, n_grid, res0D, equilibrium_ids)  
+    if (export_equil)       call fill_equilibrium_IDS(first_step, time_SI, n_grid, res0D, equilibrium_ids, rect_grid_params)  
     if (export_summary)     call fill_summary_IDS(first_step, time_SI, res0D, summary_ids, simulation_description)  
     if (export_disruption)  call fill_disruption_IDS(first_step, time_SI, res0D, disruption_ids) 
   
@@ -1175,7 +1381,7 @@ module mod_jorek2IMAS
 
 
 
-  subroutine fill_equilibrium_IDS(first_step, time_SI, n_grid, res0D, equilibrium_ids)  
+  subroutine fill_equilibrium_IDS(first_step, time_SI, n_grid, res0D, equilibrium_ids, rect_grid_params)  
 
     use phys_module, only : F0, central_density, sqrt_mu0_rho0, &
                            sqrt_mu0_over_rho0, central_mass, imp_type, &
@@ -1187,11 +1393,12 @@ module mod_jorek2IMAS
     real*8,              intent(in) :: time_SI
     integer,             intent(in) :: n_grid       ! Number of flux surfaces to compute average
     real*8, allocatable, intent(in) :: res0D(:)     ! List of 0D quantities defined in exprs_all_int (mod_expressions.f90)
+    type(t_rect_grid_params), intent(in) :: rect_grid_params ! Parameters that define grid for profiles_2d
     
     type(ids_equilibrium),  intent(inout)  :: equilibrium_ids
    
     ! --- Local parameters 
-    integer    :: i, j, k, m, var_rad, i_var, i_tor, index, index_node, my_id, ierr
+    integer    :: i, j, k, m, var_rad, i_var, i_tor, index, index_node, my_id, ierr, ixp1, ixp2, nR, nZ
     real*8     :: rho0, fact_rad, R_min, Z_min, R_max, Z_max, R_node, Z_node
     real*8, allocatable :: result(:,:), q_prof(:), rho_tor(:), R_sep(:), Z_sep(:)
     real*8, allocatable :: result2D(:,:,:), R_vec(:), Z_vec(:)
@@ -1214,7 +1421,7 @@ module mod_jorek2IMAS
     rho0               = central_density * 1.d20 * central_mass * mass_proton
     sqrt_mu0_rho0      = sqrt( mu_zero * rho0 )
     
-    equilibrium_ids%ids_properties%homogeneous_time = 1    
+    equilibrium_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HOMOGENEOUS    
     equilibrium_ids%time(i_slice) = time_SI 
 
     ! --- Call expressions and do a flux average
@@ -1286,7 +1493,7 @@ module mod_jorek2IMAS
     do i_psi=2, n_grid
       rho_tor(i_psi) = sum(q_prof(1:i_psi)) ! Assuming equidistant psi grid!!
     end do
-    equilibrium_ids%time_slice(i_slice)%profiles_1d%rho_tor_norm(:) = rho_tor(:)/rho_tor(n_grid)
+    equilibrium_ids%time_slice(i_slice)%profiles_1d%rho_tor_norm(:) = sqrt( rho_tor(:)/rho_tor(n_grid) )
 
     ! --- Information about the toroidal field
     equilibrium_ids%vacuum_toroidal_field%r0 = R_geo
@@ -1313,7 +1520,7 @@ module mod_jorek2IMAS
 
       ! --- Normalized beta
       if (exprs_all_int%expr(i_exp)%name=='beta_n') then
-        equilibrium_ids%time_slice(i_slice)%global_quantities%beta_normal = abs(res0D(i_exp))
+        equilibrium_ids%time_slice(i_slice)%global_quantities%beta_tor_norm = abs(res0D(i_exp))
       endif
 
       ! --- Total current
@@ -1365,64 +1572,83 @@ module mod_jorek2IMAS
 
     ! --- Shaping parameters, T. Luce, PPCF 55 (2013) 095009, equations (1-6)
     if (ES%limiter_plasma) then
-      equilibrium_ids%time_slice(i_slice)%boundary_separatrix%type = 0
+      equilibrium_ids%time_slice(i_slice)%boundary%type = 0
     else
-      equilibrium_ids%time_slice(i_slice)%boundary_separatrix%type = 1
+      equilibrium_ids%time_slice(i_slice)%boundary%type = 1
     endif
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%psi                    = ES%Psi_bnd * fact_psi
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%minor_radius           = ES%LCFS_a
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%elongation             = ES%LCFS_kappa
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%triangularity_upper    = ES%LCFS_deltaU
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%triangularity_lower    = ES%LCFS_deltaL
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%geometric_axis%r       = ES%LCFS_Rgeo
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%geometric_axis%z       = ES%LCFS_Zgeo
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%active_limiter_point%r = ES%R_lim
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%active_limiter_point%z = ES%Z_lim
+    equilibrium_ids%time_slice(i_slice)%boundary%psi                    = ES%Psi_bnd * fact_psi
+    equilibrium_ids%time_slice(i_slice)%boundary%minor_radius           = ES%LCFS_a
+    equilibrium_ids%time_slice(i_slice)%boundary%elongation             = ES%LCFS_kappa
+    equilibrium_ids%time_slice(i_slice)%boundary%triangularity_upper    = ES%LCFS_deltaU
+    equilibrium_ids%time_slice(i_slice)%boundary%triangularity_lower    = ES%LCFS_deltaL
+    equilibrium_ids%time_slice(i_slice)%boundary%geometric_axis%r       = ES%LCFS_Rgeo
+    equilibrium_ids%time_slice(i_slice)%boundary%geometric_axis%z       = ES%LCFS_Zgeo
+    equilibrium_ids%time_slice(i_slice)%boundary%closest_wall_point%r   = ES%R_lim 
+    equilibrium_ids%time_slice(i_slice)%boundary%closest_wall_point%z   = ES%Z_lim 
+    equilibrium_ids%time_slice(i_slice)%boundary%closest_wall_point%distance = 0.d0
 
-    allocate(equilibrium_ids%time_slice(i_slice)%boundary_separatrix%x_point(2))
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%x_point(:)%r = ES%R_xpoint(:)
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%x_point(:)%z = ES%Z_xpoint(:)
+    ! -- Save two special points (axis and X-points)
+    allocate(equilibrium_ids%time_slice(i_slice)%contour_tree%node(3))
+    !--- Save axis
+    if (ES%axis_is_psi_minimum) then
+       equilibrium_ids%time_slice(i_slice)%contour_tree%node(1)%critical_type = 0 ! minimum
+    else
+       equilibrium_ids%time_slice(i_slice)%contour_tree%node(1)%critical_type = 2 ! maximum
+    end if
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(1)%r   = ES%R_axis
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(1)%z   = ES%Z_axis
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(1)%psi = ES%psi_axis
+
+    !--- Save X-points
+    ixp1 = 1;  ixp2 = 2;
+    if (ES%active_xpoint == 2) then
+      ixp1 = 2;  ixp2 = 1;
+    endif
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(2)%critical_type = 1 ! saddle
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(2)%r   = ES%R_xpoint(ixp1)
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(2)%z   = ES%Z_xpoint(ixp1)
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(2)%psi = ES%Psi_xpoint(ixp1)
+
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(3)%critical_type = 1 ! saddle
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(3)%r   = ES%R_xpoint(ixp2)
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(3)%z   = ES%Z_xpoint(ixp2)
+    equilibrium_ids%time_slice(i_slice)%contour_tree%node(3)%psi = ES%Psi_xpoint(ixp2)
 
     ! --- Export separatrix
     call separatrix(command_tmp, ierr, R_sep, Z_sep)
-    allocate(equilibrium_ids%time_slice(i_slice)%boundary_separatrix%outline%r(size(R_sep)))
-    allocate(equilibrium_ids%time_slice(i_slice)%boundary_separatrix%outline%z(size(R_sep)))
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%outline%r(:) = R_sep(:)
-    equilibrium_ids%time_slice(i_slice)%boundary_separatrix%outline%z(:) = Z_sep(:)
+    allocate(equilibrium_ids%time_slice(i_slice)%boundary%outline%r(size(R_sep)))
+    allocate(equilibrium_ids%time_slice(i_slice)%boundary%outline%z(size(R_sep)))
+    equilibrium_ids%time_slice(i_slice)%boundary%outline%r(:) = R_sep(:)
+    equilibrium_ids%time_slice(i_slice)%boundary%outline%z(:) = Z_sep(:)
 
     ! --- Export 2D quantities on a rectangular grid
     call clean_up()
 
-    ! --- Find out range for the rectangular grid
-    R_min = 1.d99;  R_max = -1.d99
-    Z_min = 1.d99;  Z_max = -1.d99
-    do i=1, node_list%n_nodes
-      R_node = node_list%node(i)%x(1,1,1)
-      Z_node = node_list%node(i)%x(1,1,2)
-      if (R_node < R_min) R_min = R_node
-      if (Z_node < Z_min) Z_min = Z_node
-      if (R_node > R_max) R_max = R_node
-      if (Z_node > Z_max) Z_max = Z_node
-    enddo
+    nR    = rect_grid_params%nR
+    nZ    = rect_grid_params%nZ
+    R_min = rect_grid_params%R_min
+    R_max = rect_grid_params%R_max
+    Z_min = rect_grid_params%Z_min
+    Z_max = rect_grid_params%Z_max
 
     command_tmp%n_args = 7
     write(str, '(F16.12)') R_min
     command_tmp%args(1) = str  ! Rmin
     write(str, '(F16.12)') R_max
     command_tmp%args(2) = str  ! Rmax
-    write(str, '(I0)') n_grid
+    write(str, '(I0)') nR
     command_tmp%args(3) = str  ! nR
     write(str, '(F16.12)') Z_min
     command_tmp%args(4) = str  ! Zmin
     write(str, '(F16.12)') Z_max
     command_tmp%args(5) = str  ! Zmax
-    write(str, '(I0)') n_grid
+    write(str, '(I0)') nZ
     command_tmp%args(6) = str  ! nZ
     command_tmp%args(7) = '0'  ! phi
 
-    allocate(R_vec(n_grid), Z_vec(n_grid))
-    R_vec = [(R_min + float((i-1)) * (R_max-R_min) / float((n_grid - 1)), i = 1, n_grid)]
-    Z_vec = [(Z_min + float((i-1)) * (Z_max-Z_min) / float((n_grid - 1)), i = 1, n_grid)]
+    allocate(R_vec(nR), Z_vec(nZ))
+    R_vec = [(R_min + float((i-1)) * (R_max-R_min) / float((nR - 1)), i = 1, nR)]
+    Z_vec = [(Z_min + float((i-1)) * (Z_max-Z_min) / float((nZ - 1)), i = 1, nZ)]
     
     expr_list = exprs((/'Psi', 'Jtor', 'BR', 'BZ', 'Btor'/), 5)
     call rectangle(command_tmp, first_step, ierr, only_n0=.true., res2D_out=result2D)
@@ -1431,16 +1657,16 @@ module mod_jorek2IMAS
     equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%type%index      = 0
     equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid_type%index = 1 ! --- Rectangular
     
-    allocate(equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim1(n_grid))
-    allocate(equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim2(n_grid))
+    allocate(equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim1(nR))
+    allocate(equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim2(nZ))
     
     equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim1(:) = R_vec(:)
     equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%grid%dim2(:) = Z_vec(:)
     
-    allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%r(n_grid, n_grid) )
-    allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%z(n_grid, n_grid) )
-    do i=1, n_grid
-      do j=1, n_grid
+    allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%r(nR, nZ) )
+    allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%z(nR, nZ) )
+    do i=1, nR
+      do j=1, nZ
         equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%r(i,j) = R_vec(i)  ! --- Som plotting tools use this field as well
         equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%z(i,j) = Z_vec(j)
       enddo
@@ -1451,32 +1677,32 @@ module mod_jorek2IMAS
 
       ! --- psi
       if (expr_list%expr(i_exp)%name=='Psi') then
-        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%psi(n_grid, n_grid) )
+        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%psi(nR, nZ) )
         equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%psi(:,:) = result2D(:,:,i_exp) * fact_psi
       endif
 
       ! --- Jtor
       if (expr_list%expr(i_exp)%name=='Jtor') then
-        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%j_tor(n_grid, n_grid) )
-        equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%j_tor(:,:) = result2D(:,:,i_exp) * fact_Ip
+        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%j_phi(nR, nZ) )
+        equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%j_phi(:,:) = result2D(:,:,i_exp) * fact_Ip
       endif
 
       ! --- B_R
       if (expr_list%expr(i_exp)%name=='BR') then
-        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_r(n_grid, n_grid) )
+        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_r(nR, nZ) )
         equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_r(:,:) = result2D(:,:,i_exp)
       endif
 
       ! --- B_Z
       if (expr_list%expr(i_exp)%name=='BZ') then
-        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_z(n_grid, n_grid) )
+        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_z(nR, nZ) )
         equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_z(:,:) = result2D(:,:,i_exp)
       endif
 
       ! --- B_tor
       if (expr_list%expr(i_exp)%name=='Btor') then
-        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_tor(n_grid, n_grid) )
-        equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_tor(:,:) = result2D(:,:,i_exp) * fact_Ip
+        allocate( equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_phi(nR, nZ) )
+        equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_phi(:,:) = result2D(:,:,i_exp) * fact_Ip
       endif
 
     enddo
@@ -1511,7 +1737,7 @@ module mod_jorek2IMAS
     ! --- Set times
     n_slice = 1;   i_slice = 1
     allocate( summary_ids%time(n_slice) )
-    summary_ids%ids_properties%homogeneous_time = 1   
+    summary_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HOMOGENEOUS   
     if (first_step) then 
       allocate(summary_ids%ids_properties%comment(1))
       summary_ids%ids_properties%comment = simulation_description
@@ -1551,8 +1777,8 @@ module mod_jorek2IMAS
 
       ! --- li(3)
       if (exprs_all_int%expr(i_exp)%name=='li3') then
-        allocate(summary_ids%global_quantities%li%value(n_slice))
-        summary_ids%global_quantities%li%value(i_slice) = res0D(i_exp)
+        allocate(summary_ids%global_quantities%li_3%value(n_slice))
+        summary_ids%global_quantities%li_3%value(i_slice) = res0D(i_exp)
       endif
 
       ! --- Volume
@@ -1667,7 +1893,7 @@ module mod_jorek2IMAS
     ! --- Set times
     n_slice = 1;   i_slice = 1
     allocate( disruption_ids%time(n_slice) )
-    disruption_ids%ids_properties%homogeneous_time = 1    
+    disruption_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HOMOGENEOUS    
     disruption_ids%time(i_slice) = time_SI 
 
     do i_exp=1, exprs_all_int%n_expr
@@ -1680,8 +1906,8 @@ module mod_jorek2IMAS
 
       ! --- Toroidal halos
       if (exprs_all_int%expr(i_exp)%name=='Ip_out') then
-        allocate(disruption_ids%global_quantities%current_halo_tor(n_slice))
-        disruption_ids%global_quantities%current_halo_tor(i_slice) = res0D(i_exp) * fact_Ip
+        allocate(disruption_ids%global_quantities%current_halo_phi(n_slice))
+        disruption_ids%global_quantities%current_halo_phi(i_slice) = res0D(i_exp) * fact_Ip
       endif
 
       ! --- Total ohmic power
@@ -1728,7 +1954,189 @@ module mod_jorek2IMAS
 
 
 
-  ! --- Fills Bezier coefficients in GGD
+  ! --- Fill an IDS with a rectangular grid containing BR and BZ, extending to the vacuum
+  ! --- It needs full free-boundary
+  subroutine fill_fields_vacuum_extension(first_step, time_SI, plasma_profiles_ids, rect_grid_params, equilibrium_ids)  
+
+    use mod_vacuum_fields, only: mag_field_including_vacuum
+
+    implicit none
+
+    ! --- External parameters
+    logical,   intent(in) :: first_step   !< Is this the first step?
+    real*8,    intent(in) :: time_SI      !< Time in SI units
+    
+    type(ids_plasma_profiles), target,     intent(inout) :: plasma_profiles_ids
+    type(t_rect_grid_params),                 intent(in) :: rect_grid_params
+    type(ids_equilibrium), optional,      intent(inout)  :: equilibrium_ids
+    
+    ! --- Local parameters
+    type(ids_generic_grid_scalar),            pointer :: ggd_scalar
+    type(ids_generic_grid_vector_components), pointer :: ggd_vector
+    type(ids_generic_grid_aos3_root),         pointer :: grid
+    
+    integer :: n_slice, i_slice, grid_ind, grid_sub_ind, n_grid_sub, n_grid, num_nodes
+    integer :: iR, iZ, i_pol, i_element, n_element, nR, nZ
+    integer, allocatable :: rect_elms_vertices_tmp(:,:), rect_elms_vertices(:,:)
+    real*8, allocatable  :: B_tot(:,:,:), RZ(:,:), psi_tot(:,:)
+    real*8               :: Rmin, Rmax, Zmin, Zmax
+
+    nR   = rect_grid_params%nR
+    nZ   = rect_grid_params%nZ
+    Rmin = rect_grid_params%R_min
+    Rmax = rect_grid_params%R_max
+    Zmin = rect_grid_params%Z_min
+    Zmax = rect_grid_params%Z_max
+
+    ! --- Construct rectangular RZ grid in the poloidal plane
+    allocate(RZ(nR*nZ,2))
+    do iR=1, nR
+      do iZ=1, nZ
+        i_pol = iR + (iZ-1)*nR
+        RZ(i_pol,1) = Rmin + float(iR-1)*(Rmax-Rmin) / float(nR-1)
+        RZ(i_pol,2) = Zmin + float(iZ-1)*(Zmax-Zmin) / float(nZ-1)
+      enddo
+    enddo
+
+    ! --- Connectivity matrix for quadrilateral elements
+    allocate(rect_elms_vertices_tmp(nR*nZ,4))
+    i_element  = 0
+    do iZ=1,nZ-1
+      do iR=1,nR-1               
+        i_element = i_element + 1
+        rect_elms_vertices_tmp(i_element,1) = (iZ-1)*nR + iR
+        rect_elms_vertices_tmp(i_element,2) = (iZ-1)*nR + iR + 1
+        rect_elms_vertices_tmp(i_element,3) = (iZ  )*nR + iR + 1
+        rect_elms_vertices_tmp(i_element,4) = (iZ  )*nR + iR
+      enddo
+    enddo
+    n_element = i_element
+    allocate(rect_elms_vertices(n_element,4))
+    rect_elms_vertices(:,:) = rect_elms_vertices_tmp(1:n_element,:) 
+    deallocate(rect_elms_vertices_tmp)
+    
+    ! --- Get magnetic field in the given grid for different harmonics
+    call mag_field_including_vacuum(RZ, B_tot, psi_tot)
+
+    ! --- Fill IDS
+    ! --- Number of grids and grid subsets
+    n_grid       = 1
+    n_grid_sub   = 1
+    grid_ind     = 1  ! Index
+    grid_sub_ind = 1  ! Index
+  
+    if (first_step) then
+      ! --- Put the grid in GGD
+      allocate( plasma_profiles_ids%grid_ggd(n_grid) )
+      grid => plasma_profiles_ids%grid_ggd(grid_ind)
+      grid%time = time_SI
+      call rect_grid2ggd( grid, rect_elms_vertices, RZ )
+    else
+      if ( associated(plasma_profiles_ids%grid_ggd)) then
+        call ids_deallocate_struct(plasma_profiles_ids%grid_ggd(grid_ind), .false.)  
+        deallocate(plasma_profiles_ids%grid_ggd)
+      endif
+    endif
+
+    ! --- Set times
+    n_slice = 1  
+    i_slice = 1
+    allocate(  plasma_profiles_ids%time(n_slice) )
+    allocate(  plasma_profiles_ids%ggd(n_slice ) )
+
+    plasma_profiles_ids%ids_properties%homogeneous_time = IDS_TIME_MODE_HETEROGENEOUS 
+
+    allocate(plasma_profiles_ids%ids_properties%comment(1))
+  
+    plasma_profiles_ids%time(i_slice)     = time_SI 
+    plasma_profiles_ids%ggd(i_slice)%time = time_SI
+
+    plasma_profiles_ids%ids_properties%comment = "The magnetic field exported in a rectangular grid for each &
+                                                  Fourier harmonic. It can be used for field line tracing or &
+                                                  to produce synthetic magnetic diagnostics (for example). "
+
+    
+    allocate( plasma_profiles_ids%ggd(i_slice)%b_field(n_grid_sub))
+    ggd_vector => plasma_profiles_ids%ggd(i_slice)%b_field(grid_sub_ind)
+
+    ! --- Fill BR
+    call fill_values_vector_with_harmonics( ggd_vector, B_tot(:,:,1), grid_ind, grid_sub_ind, 1.d0, 'r')
+
+    ! --- Fill BZ
+    call fill_values_vector_with_harmonics( ggd_vector, B_tot(:,:,2), grid_ind, grid_sub_ind, 1.d0, 'z')
+
+    ! --- Fill in n=0 for equilibrium IDS if provided
+    if (present(equilibrium_ids)) then
+      do iR=1, nR
+        do iZ=1, nZ
+          i_pol = iR + (iZ-1)*nR
+          equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%psi(iR,iZ)       =  psi_tot(i_pol,1) * fact_psi
+          equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_r(iR,iZ) =  B_tot(i_pol,1,1)
+          equilibrium_ids%time_slice(i_slice)%profiles_2d(1)%b_field_z(iR,iZ) =  B_tot(i_pol,1,2)
+        enddo
+      enddo
+    endif
+
+  end subroutine fill_fields_vacuum_extension
+
+
+
+
+
+  ! --- Fills Bezier coefficients and values in GGD
+  subroutine fill_values_coefficients( values, coefficients, node_list, var_index, res_fact )
+  
+    implicit none
+  
+    ! --- External parameters
+    real*8, pointer,             intent(inout) :: values(:), coefficients(:,:)
+    type (type_node_list), intent(in)  :: node_list
+    integer,               intent(in)  :: var_index
+    real*8,                intent(in)  :: res_fact
+  
+    ! --- Local parameters
+    integer :: num_nodes, inode, inode_glob, itor
+    
+    num_nodes = node_list%n_nodes
+
+    if ( associated(coefficients) ) then
+      deallocate(coefficients )
+      allocate(coefficients(num_nodes*n_tor, n_degrees) ) 
+    else
+      allocate(coefficients(num_nodes*n_tor, n_degrees) )
+    endif
+
+    if ( associated(values) ) then
+      deallocate( values )
+      allocate( values(num_nodes*n_tor) ) 
+    else
+      allocate( values(num_nodes*n_tor) )
+    endif
+  
+    do inode=1, num_nodes    
+      do itor=1, n_tor
+        
+         inode_glob = inode + (itor-1)*num_nodes
+         
+        if ( (itor .eq. 1) .or. mod(itor, 2) .eq. 0 ) then ! reverse sign of sine modes to transform COCOS convention
+           coefficients(inode_glob,:) =   node_list%node(inode)%values(itor,:,var_index) * res_fact
+           values(inode_glob)         =   node_list%node(inode)%values(itor,1,var_index) * res_fact
+        else
+           coefficients(inode_glob,:) = fact_phi_dir *  node_list%node(inode)%values(itor,:,var_index) * res_fact
+           values(inode_glob)         = fact_phi_dir *  node_list%node(inode)%values(itor,1,var_index) * res_fact
+        end if
+
+      enddo
+    enddo
+
+  end subroutine fill_values_coefficients
+
+
+
+
+
+
+  ! --- Fills Bezier coefficients and values in GGD
   subroutine fill_Bezier_coefficients( ggd_scalar, node_list, var_index, grid_ind, grid_sub_ind, res_fact )
   
     implicit none
@@ -1739,49 +2147,155 @@ module mod_jorek2IMAS
     integer,               intent(in)  :: var_index, grid_ind, grid_sub_ind
     real*8,                intent(in)  :: res_fact
   
+    ggd_scalar%grid_index        = grid_ind
+    ggd_scalar%grid_subset_index = grid_sub_ind
+ 
+    call fill_values_coefficients( ggd_scalar%values, ggd_scalar%coefficients, node_list, var_index, res_fact )
+  
+  end subroutine fill_Bezier_coefficients
+  
+
+
+
+
+  ! --- Fills Bezier coefficients in GGD for vectors
+  subroutine fill_Bezier_vector_coefficients( ggd_vector, node_list, var_index, grid_ind, grid_sub_ind, res_fact, component)
+  
+    implicit none
+  
+    ! --- External parameters
+    type(ids_generic_grid_vector_components),  intent(inout) ::  ggd_vector
+    type (type_node_list), intent(in)  :: node_list
+    integer,               intent(in)  :: var_index, grid_ind, grid_sub_ind
+    real*8,                intent(in)  :: res_fact
+    character(len=*),      intent(in)  :: component
+
+    ggd_vector%grid_index        = grid_ind
+    ggd_vector%grid_subset_index = grid_sub_ind
+
+    select case (trim(component))
+      case('radial')
+        call fill_values_coefficients( ggd_vector%radial,      ggd_vector%radial_coefficients,      node_list, var_index, res_fact )
+      case('diamagnetic')
+        call fill_values_coefficients( ggd_vector%diamagnetic, ggd_vector%diamagnetic_coefficients, node_list, var_index, res_fact )
+      case('parallel')
+        call fill_values_coefficients( ggd_vector%parallel,    ggd_vector%parallel_coefficients,    node_list, var_index, res_fact )
+      case('poloidal')
+        call fill_values_coefficients( ggd_vector%poloidal,    ggd_vector%poloidal_coefficients,    node_list, var_index, res_fact )
+      case('r')
+        call fill_values_coefficients( ggd_vector%r,           ggd_vector%r_coefficients,           node_list, var_index, res_fact )
+      case('phi')
+        call fill_values_coefficients( ggd_vector%phi,         ggd_vector%phi_coefficients,         node_list, var_index, res_fact )
+      case('z')
+        call fill_values_coefficients( ggd_vector%z,           ggd_vector%z_coefficients,           node_list, var_index, res_fact )
+    end select
+  
+  end subroutine fill_Bezier_vector_coefficients
+  
+
+
+
+
+    ! --- Fills simple values in GGD with harmonics
+  subroutine fill_values_harmonics_simple( values, node_values, res_fact )
+  
+    implicit none
+  
+    ! --- External parameters
+    real*8, pointer,     intent(inout) :: values(:)
+    real*8, dimension(:,:), intent(in) :: node_values  !< values at nodes on the poloidal plane (i_pol, i_harmonic)
+    real*8,                intent(in)  :: res_fact
+  
     ! --- Local parameters
     integer :: num_nodes, inode, inode_glob, itor
     
-    num_nodes = node_list%n_nodes
+    num_nodes = size(node_values(:,1),1)
 
-    if ( associated(ggd_scalar%coefficients) ) then
-      deallocate( ggd_scalar%coefficients )
-      allocate( ggd_scalar%coefficients(num_nodes*n_tor, n_degrees) ) 
+    if ( associated(values) ) then
+      deallocate( values )
+      allocate( values(num_nodes*n_tor) ) 
     else
-      allocate( ggd_scalar%coefficients(num_nodes*n_tor, n_degrees) )
-    endif
-
-    if ( associated(ggd_scalar%values) ) then
-      deallocate( ggd_scalar%values )
-      allocate( ggd_scalar%values(num_nodes*n_tor) ) 
-    else
-      allocate( ggd_scalar%values(num_nodes*n_tor) )
+      allocate( values(num_nodes*n_tor) )
     endif
   
     do inode=1, num_nodes    
       do itor=1, n_tor
-        
         inode_glob = inode + (itor-1)*num_nodes 
-  
-        ggd_scalar%coefficients(inode_glob,:) = node_list%node(inode)%values(itor,:,var_index)
-        ggd_scalar%values(inode_glob)         = node_list%node(inode)%values(itor,1,var_index)
-
+        values(inode_glob)= node_values(inode,itor) * res_fact
       enddo
     enddo
+
+  end subroutine fill_values_harmonics_simple
+  
+  
+
+
+
+  ! --- Fills values in GGD for each toroidal harmonic
+  subroutine fill_node_values_with_harmonics( ggd_scalar, node_values, grid_ind, grid_sub_ind, res_fact )
+  
+    implicit none
+  
+    ! --- External parameters
+    type(ids_generic_grid_scalar),  intent(inout) ::  ggd_scalar
+    real*8, dimension(:,:), intent(in)  :: node_values  !< values at nodes on the poloidal plane (i_pol, i_harmonic)
+    integer,                intent(in)  :: grid_ind, grid_sub_ind
+    real*8,                 intent(in)  :: res_fact
   
     ggd_scalar%grid_index = grid_ind
     ggd_scalar%grid_subset_index = grid_sub_ind
- 
-   ! --- Re-scale coefficients
-    ggd_scalar%coefficients = ggd_scalar%coefficients * res_fact
+
+    call fill_values_harmonics_simple( ggd_scalar%values, node_values, res_fact )
   
-  end subroutine fill_Bezier_coefficients
-  
+  end subroutine fill_node_values_with_harmonics
   
   
+
+
+
+
+  ! --- Fills simple values in GGD for vectors with harmonics
+  subroutine fill_values_vector_with_harmonics( ggd_vector, node_values, grid_ind, grid_sub_ind, res_fact, component)
+  
+    implicit none
+  
+    ! --- External parameters
+    type(ids_generic_grid_vector_components),  intent(inout) ::  ggd_vector
+    real*8, dimension(:,:), intent(in) :: node_values  !< values at nodes on the poloidal plane (i_pol, i_harmonic)
+    integer,               intent(in)  :: grid_ind, grid_sub_ind
+    real*8,                intent(in)  :: res_fact
+    character(len=*),      intent(in)  :: component
+
+    ggd_vector%grid_index        = grid_ind
+    ggd_vector%grid_subset_index = grid_sub_ind
+
+    select case (trim(component))
+      case('radial')
+        call fill_values_harmonics_simple( ggd_vector%radial,      node_values, res_fact )
+      case('diamagnetic')
+        call fill_values_harmonics_simple( ggd_vector%diamagnetic, node_values, res_fact )
+      case('parallel')
+        call fill_values_harmonics_simple( ggd_vector%parallel,    node_values, res_fact )
+      case('poloidal')
+        call fill_values_harmonics_simple( ggd_vector%poloidal,    node_values, res_fact )
+      case('r')
+        call fill_values_harmonics_simple( ggd_vector%r,           node_values, res_fact )
+      case('phi')
+        call fill_values_harmonics_simple( ggd_vector%phi,         node_values, res_fact )
+      case('z')
+        call fill_values_harmonics_simple( ggd_vector%z,           node_values, res_fact )
+    end select
+  
+  end subroutine fill_values_vector_with_harmonics
+
+
+
+
+
+
   
   !< Fills JOREK grid into GGD
-  subroutine grid2ggd( grid, node_list, element_list )
+  subroutine grid2ggd( grid, node_list, element_list, bnd_node_list, bnd_elm_list )
   
     implicit none
   
@@ -1789,12 +2303,18 @@ module mod_jorek2IMAS
     type(ids_generic_grid_aos3_root),     pointer   :: grid
     type (type_node_list),    intent(in)            :: node_list
     type (type_element_list), intent(in)            :: element_list
+    type (type_bnd_node_list),    intent(in)        :: bnd_node_list
+    type (type_bnd_element_list), intent(in)        :: bnd_elm_list
   
   
     ! --- Local parameters
     type(ids_generic_grid_dynamic_space), pointer   ::  space_RZ
     type(ids_generic_grid_dynamic_space), pointer   ::  space_fourier
-    type(ids_generic_grid_dynamic_space_dimension), pointer :: ids_cells
+    type(ids_generic_grid_dynamic_space_dimension),     pointer :: ids_cells
+    type(ids_generic_grid_dynamic_grid_subset_element), pointer :: sub_elm
+    type(type_bnd_element)                             :: bnd_elm
+
+
     
     integer:: idx, shot_number, run_number, num_nodes, num_cells   
     integer :: gs_index, i, j
@@ -1821,7 +2341,8 @@ module mod_jorek2IMAS
     allocate(  grid%space(1)%coordinates_type(2)       )
   
     ! Set coordinates type to [R, Z]
-    grid%space(1)%coordinates_type = (/ 4, 3 /)
+    grid%space(1)%coordinates_type(1)%index = 4
+    grid%space(1)%coordinates_type(2)%index = 3
   
     allocate(grid%identifier%description(1))
     allocate(grid%identifier%name(1))
@@ -1855,7 +2376,7 @@ module mod_jorek2IMAS
     enddo
   
     ! Writing grid_subsets
-    allocate(grid%grid_subset(1))  
+    allocate(grid%grid_subset(2))  
   
     ! Subset for nodes in the combined space
     gs_index = 1
@@ -1868,14 +2389,40 @@ module mod_jorek2IMAS
                                                          of the combined RZ x Fourier space (number of nodes &
                                                          is N_poloidal_nodes x N_fourier). "
     grid%grid_subset(gs_index)%dimension                 = 1    ! 1 is the convention for 0D nodes
+
+
+    
+    gs_index = 2  ! for boundary 
   
+    allocate( grid%grid_subset(gs_index)%identifier%name(1)         )
+    allocate( grid%grid_subset(gs_index)%identifier%description(1)  )
+    grid%grid_subset(gs_index)%identifier%name(1)        = "bnd elements"
+    grid%grid_subset(gs_index)%identifier%index          = 44 
+    grid%grid_subset(gs_index)%identifier%description(1) = "All elements belonging to the boundary &
+                                                            and index to the nodes belonging to it."
+    grid%grid_subset(gs_index)%dimension                 = 2    ! 2 is the convention for edge
+    allocate(grid%grid_subset(gs_index)%element(bnd_elm_list%n_bnd_elements))
+    do i =1, bnd_elm_list%n_bnd_elements
+       bnd_elm =  bnd_elm_list%bnd_element(i)
+       sub_elm => grid%grid_subset(gs_index)%element(i)
+       allocate(sub_elm%object(2))
+       do j = 1,2
+          sub_elm%object(j)%dimension = 1   ! 0D nodes
+          sub_elm%object(j)%space     = 1   ! from poloidal space
+          sub_elm%object(j)%index = bnd_elm%vertex(j)
+       end do
+    end do
+
     ! Fill toroidal space 
     space_fourier  => grid%space(2)
     allocate(    space_fourier%coordinates_type(1)    )
     allocate(    space_fourier%identifier%description(1)  )
-    space_fourier%coordinates_type(1) = 5          ! The coordinate type is 5, phi angle
-    space_fourier%geometry_type%index = n_period   ! Fourier periodicity
-    space_fourier%identifier%description(1) = "Toroidal Fourier space"             
+    allocate(    space_fourier%identifier%name(1)  )
+    space_fourier%coordinates_type(1)%index = 5          ! The coordinate type is 5, phi angle
+    space_fourier%geometry_type%index    = n_period   ! Fourier periodicity
+    space_fourier%identifier%name        = "Toroidal Fourier space"             
+    space_fourier%identifier%description = "Description of the toroidal Fourier harmonics series"  
+    space_fourier%identifier%index       = 3          ! 3= Secondary space extending dimensions           
   
     allocate(  space_fourier%objects_per_dimension(1)               )  ! We have only one dimension of
     allocate(  space_fourier%objects_per_dimension(1)%object(n_tor) )  ! toroidal harmonics
@@ -1907,24 +2454,108 @@ module mod_jorek2IMAS
 
 
 
-  ! --- Checks if a restart file exists in the current directory
-  logical function restart_file_exists(i_step)
 
-    use phys_module, only : rst_hdf5
 
+   !< Fills simple rectangular RZ grid including Fourier space into GGD
+  subroutine rect_grid2ggd( grid, vertex_elm_array, RZ )
+  
     implicit none
+  
+    ! --- External parameters
+    type(ids_generic_grid_aos3_root),     pointer   :: grid
+    real*8,  intent(in) :: RZ(:,:)
+    integer, intent(in) :: vertex_elm_array(:,:)
+  
+    ! --- Local parameters
+    type(ids_generic_grid_dynamic_space), pointer   ::  space_RZ
+    type(ids_generic_grid_dynamic_space), pointer   ::  space_fourier
+    type(ids_generic_grid_dynamic_space_dimension), pointer :: ids_cells
+    
+    integer:: idx, shot_number, run_number, num_nodes, num_cells   
+    integer :: gs_index, i, j
+    
+    integer :: itor, idof, n_slice, i_slice, grid_ind, grid_sub_ind, n_grid_sub
 
-    integer,  intent(in) :: i_step
-    character(len=64)    :: file_name
+    num_nodes = size(RZ(:,1),1)
+    num_cells = size(vertex_elm_array(:,1),1)
 
-    write(file_name,'(a,i5.5)') 'jorek', i_step
-    if ( rst_hdf5 .ne. 0 ) then
-      inquire (file=trim(file_name)//'.h5', exist=restart_file_exists)
-    else
-      inquire (file=trim(file_name)//'.rst', exist=restart_file_exists)
-    end if
+    ! Write grid geometry
+    allocate(  grid%space(2)                           )
+    allocate(  grid%space(1)%objects_per_dimension(3)  )
+    allocate(  grid%space(1)%coordinates_type(2)       )
+  
+    ! Set coordinates type to [R, Z]
+    grid%space(1)%coordinates_type(1)%index = 4
+    grid%space(1)%coordinates_type(2)%index = 3
+  
+    allocate(grid%identifier%description(1))
+    allocate(grid%identifier%name(1))
+    grid%identifier%description = "Mesh coming from the JOREK code: combined 2D space in the poloidal plane &
+                                   with Fourier space for the toroidal angle dependence"
+    grid%identifier%name  = "JOREK simple rectangular mesh"
+    grid%identifier%index = 0   ! Unspecified
+  
+    space_RZ  => grid%space(1)
+  
+    ! Fill simplified grid nodes (uses geometry instead of geometry_2D and misses Bezier representation) 
+    allocate( space_RZ%objects_per_dimension(1)%object(num_nodes) )  ! Allocate to number of nodes
+    do i=1, num_nodes 
+      allocate( space_RZ%objects_per_dimension(1)%object(i)%geometry(2) ) ! Allocate dimensions per each node
+      space_RZ%objects_per_dimension(1)%object(i)%geometry(:) = RZ(i,:)
+    enddo
+  
+    ! Fill dummy variables for 1D elements (edges)
+    allocate( space_RZ%objects_per_dimension(2)%object(1) )          ! Allocate just one edge    
+    allocate( space_RZ%objects_per_dimension(2)%object(1)%nodes(1))  
+    space_RZ%objects_per_dimension(2)%object(1)%nodes(1) = 0
 
-  end function restart_file_exists
+    space_RZ%geometry_type%index = 0  ! Standard geometry (non Fourier)
+  
+    ! Fill JOREK 2D elements (or cells)
+    ids_cells => space_RZ%objects_per_dimension(3)
+    allocate( ids_cells%object(num_cells) )
+    do i=1, num_cells
+      allocate(  ids_cells%object(i)%nodes(4)  )
+      ids_cells%object(i)%nodes(:) = vertex_elm_array(i,:) 
+    enddo
+  
+    ! Writing grid_subsets
+    allocate(grid%grid_subset(1))  
+  
+    ! Subset for nodes in the combined space
+    gs_index = 1
+  
+    allocate( grid%grid_subset(gs_index)%identifier%name(1)         )
+    allocate( grid%grid_subset(gs_index)%identifier%description(1)  )
+    grid%grid_subset(gs_index)%identifier%name        = "nodes"
+    grid%grid_subset(gs_index)%identifier%index       = 1 
+    grid%grid_subset(gs_index)%identifier%description = "The elements of the grid subset are the 0D nodes &
+                                                      of the combined RZ x Fourier space (number of nodes &
+                                                      is N_poloidal_nodes x N_fourier). "
+    grid%grid_subset(gs_index)%dimension              = 1    ! 1 is the convention for 0D nodes
+  
+    ! Fill toroidal space 
+    space_fourier  => grid%space(2)
+    allocate(    space_fourier%coordinates_type(1)    )
+    allocate(    space_fourier%identifier%description(1)  )
+    allocate(    space_fourier%identifier%name(1)  )
+    space_fourier%coordinates_type(1)%index = 5          ! The coordinate type is 5, phi angle
+    space_fourier%identifier%description    = "Description of the toroidal Fourier harmonics series"        
+    space_fourier%identifier%name           = "Toroidal Fourier space"    
+    space_fourier%identifier%index          = 3          ! 3= Secondary space extending dimensions
+    space_fourier%geometry_type%index       = n_period   ! Fourier periodicity
+  
+    allocate(  space_fourier%objects_per_dimension(1)               )  ! We have only one dimension of
+    allocate(  space_fourier%objects_per_dimension(1)%object(n_tor) )  ! toroidal harmonics
+  
+    do i=1, n_tor
+      allocate(  space_fourier%objects_per_dimension(1)%object(i)%geometry(1) )  ! toroidal harmonics
+      space_fourier%objects_per_dimension(1)%object(i)%geometry(1) = i
+    enddo
+
+
+  end subroutine rect_grid2ggd
+
 
 
 
@@ -1998,6 +2629,44 @@ module mod_jorek2IMAS
 
 
 
+  ! --- Get atomic element identifiers for impurities
+  subroutine get_element_atomic_numbers(impurity_name, a_imp, z_imp)
+
+    implicit none
+
+    character(len=*),    intent(in)    :: impurity_name
+    integer,             intent(inout) :: a_imp, z_imp
+
+    select case ( trim(impurity_name) )
+    case('D2')
+      a_imp  = 2
+      z_imp  = 1
+    case('Ar')
+      a_imp  = 40
+      z_imp  = 18
+    case('Ne')
+      a_imp  = 20
+      z_imp  = 10
+    case('Be')
+        a_imp  = 9
+        z_imp  = 4
+    case('W')
+        a_imp  = 184
+        z_imp  = 74
+    case default
+        write(*,*) '!! Impurity type "', trim(imp_type(index_main_imp)), '" unknown !!'
+        write(*,*) '=> We assume D2.'
+        a_imp  = 2
+        z_imp  = 1
+    end select
+
+  end subroutine get_element_atomic_numbers
+
+
+
+
+
+
   subroutine initialise_postproc_settings(first_step, n_grid)
     
     implicit none
@@ -2016,19 +2685,16 @@ module mod_jorek2IMAS
       call set_setting('linepoints',      '200',   ierr, 'Number of points along a line e.g. for pol_line'    )
       call set_setting('tor_points',      '200',   ierr, 'Number of toroidal points e.g. for tor_line'        )
       call set_setting('surfaces',         str,    ierr, 'number for flux surfaces e.g. for qprofile'         )
-      call set_setting('nsmallsteps',     '3',     ierr, 'numerical parameter for field line tracing'         )
+      call set_setting('nsmallsteps',     '5',     ierr, 'numerical parameter for field line tracing'         )
       call set_setting('nmaxsteps',       '2500',  ierr, 'numerical parameter for field line tracing'         )
-      call set_setting('deltaphi',        '0.3',   ierr, 'numerical parameter for field line tracing'         )
-      call set_setting('rad_range_min',   '0.001', ierr, 'numerical parameter for field line tracing'         )
-      call set_setting('rad_range_max',   '0.999', ierr, 'numerical parameter for field line tracing'         )
+      call set_setting('deltaphi',        '0.1',   ierr, 'numerical parameter for field line tracing'         )
+      call set_setting('rad_range_min',   '0.01',  ierr, 'numerical parameter for field line tracing'         )
+      call set_setting('rad_range_max',   '0.995', ierr, 'numerical parameter for field line tracing'         )
       call set_setting('nTht',            '32',    ierr, 'numerical parameter for field line tracing'         )
       call set_setting('nsub_bnd',         '4',    ierr, 'numerical parameter for field line tracing'         )
     endif
   
   end subroutine initialise_postproc_settings
-
-
-
 
 #endif
 
