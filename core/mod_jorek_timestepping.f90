@@ -367,8 +367,8 @@ subroutine do_jorek_timestep(this, sim, ev)
   endif
 
   this%mhd_sim%es => es ! assign pointer to the equilibrium state
-    
-  call construct_matrix(this%mhd_sim, this%mhd_sim%local_elms, this%mhd_sim%n_local_elms, this%a_mat, this%rhs_vec, harmonic_matrix=.false.)
+  call construct_matrix(this%mhd_sim, this%mhd_sim%local_elms, this%mhd_sim%n_local_elms, this%mhd_sim%local_elms_grouped, this%mhd_sim%group_start_idx, &
+                                  this%mhd_sim%group_size, this%mhd_sim%n_batch, this%mhd_sim%max_batch_size, this%a_mat, this%rhs_vec, harmonic_matrix=.false.)
 
   call clck_time_barrier(t1)
   if (sim%my_id .eq. 0) then

@@ -561,8 +561,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #ifdef CALC_EBPSIU_ENHANCED
       !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,              &
       !$omp        nodes_x, nodes_values, nodes_deltas,                           &
-#else
-      !$omp        fields%node_list,                                                &
 #endif
       !$omp        last_particle_alive_idx, n_sort)                               &
       !$omp private(ifail, j, k)                                                  &
