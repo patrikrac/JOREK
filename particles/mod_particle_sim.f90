@@ -163,6 +163,9 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
     !> perform the initialisation if requried
     call init_threads()
 
+    !> Initialise the GPU
+    call gpu_mpi_init(sim%my_id, sim%my_gpu_id)
+
     if (present(skip_jorek2help)) then
       if (sim%my_id .eq. 0 .and. .not. skip_jorek2help) call jorek2help(sim%n_mpi, nbthreads)
     end if
@@ -176,7 +179,7 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
     ! Set up normalisation factors
     call sim%set_t_norm()
 
-    ! Initialise the gaussian points at basis functions
+    ! Initialise the gaussian points at basis functions (after gpu_mpi_init)
     call initialise_basis()
 
     ! --- Initialize basis functions for the Dommaschk potentials
@@ -193,8 +196,7 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
     if (.not. skip_group_config) call configure_particle_groups(sim)
   endif
 
-  !> GPU initialisation (after initialise_and_broadcast_parameters)
-  call gpu_mpi_init(sim%my_id, sim%my_gpu_id)
+  !> Move phys variables to the GPU (after initialise_and_broadcast_parameters)
   call gpu_update_phys_module_kinetic()
 end subroutine
 
