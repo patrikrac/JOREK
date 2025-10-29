@@ -10,8 +10,8 @@ public :: gpu_update_phys_module_kinetic, gpu_update_phys_module
 
 contains
 subroutine gpu_mpi_init(my_id, my_gpu_id)
-  use mpi, only: MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, MPI_INFO_NULL
-  !$ use omp_lib, only: omp_get_num_devices, omp_set_default_device
+  use mpi_mod
+  use omp_lib, only: omp_get_num_devices, omp_set_default_device
 
   integer, intent(in) :: my_id
   integer, intent(out) :: my_gpu_id 
@@ -163,8 +163,17 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
       write(*,*) 'Max start idx: ', maxval(mhd_sim%group_start_idx)
       write(*,*) '**************************************'
     endif
+#else
+  ! Set default values for CPU execution
+    mhd_sim%n_batch = 1
+    mhd_sim%local_elms_grouped => local_elms
+    call tr_allocatep(group_start_idx, 1, 1, "group_start_idx", CAT_FEM)
+    call tr_allocatep(group_size, 1, 1, "group_size", CAT_FEM)
+    mhd_sim%group_start_idx => group_start_idx
+    mhd_sim%group_start_idx(1) = 0
+    mhd_sim%group_size => group_size
+    mhd_sim%group_size(1) = mhd_sim%n_local_elms
 #endif
-
 end subroutine gpu_init_batches
 
 

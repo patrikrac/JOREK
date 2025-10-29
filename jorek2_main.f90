@@ -97,18 +97,7 @@ use matio_module, only: save_mat_h5
                                             stderr=>error_unit
   use mod_newton_solver, only: solve_newton
 
-#ifdef USE_GPU
-  use omp_lib, only: omp_set_default_device, omp_get_num_devices, omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
-
-# ifdef USE_CUFFT
-  use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
-# endif
-
-# ifdef USE_ROCFFT
-  use hipfort 
-  use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
-# endif
-#endif
+  use mod_gpu
 
   implicit none
 
@@ -190,14 +179,6 @@ use matio_module, only: save_mat_h5
   real*8     :: in_fft(1:n_plane)
   complex*16 :: out_fft(1:n_plane)
 #endif
-!=================CuFFT================================
-#ifdef USE_GPU
-# ifdef USE_CUFFT
-  integer(c_int)    ::  cufft_error
-  integer(c_int)    :: cufft_version
-# endif
-#endif
-!======================================================
 
   real*8  :: DUMMY_REAL(1:1)
   integer :: DUMMY_INT (1:1)
@@ -226,9 +207,6 @@ use matio_module, only: save_mat_h5
 # endif
 #endif
 
-  logical :: use_gpu = .false. !TODO: Move this variable somewhere else and 
-  
- 
   call init_expr()
   allocate(res(exprs_all_int%n_expr+1))
   res = 0.d0   
@@ -261,34 +239,7 @@ mpi_required = 0
   call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
   my_id = rank
 
-#ifdef USE_GPU
-  use_gpu = .true.
-  ! --- Determine the 'node local' ID of each MPI proc
-  call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
-                            MPI_INFO_NULL, node_comm,ierr)
-  
-  call MPI_COMM_RANK(node_comm, node_rank, ierr)
-  call MPI_COMM_SIZE(node_comm, node_size, ierr)
-
-  if (my_id .eq. 0) then
-    if (node_size .gt. omp_get_num_devices()) then 
-      write(*,*)  "Warning: More tasks than GPUs."
-      write(*,*)  "Tasks per node: ", node_size
-      write(*,*)  "GPUs per node: ", omp_get_num_devices()
-      write(*,*)  "Oversubscribing GPUs"
-    elseif(node_size .lt. omp_get_num_devices()) then
-      write(*,*)  "Warning: More GPUs than tasks."
-      write(*,*)  "Tasks per node: ", node_size
-      write(*,*)  "GPUs per node: ", omp_get_num_devices()
-      write(*,*)  "Not all GPUs will be used"
-    endif
-  endif
-
-  my_gpu = mod(node_rank, omp_get_num_devices())
-
-  ! --- Set the appropriate GPU as device 
-  call omp_set_default_device(my_gpu)
-#endif
+  call gpu_mpi_init(my_id, my_gpu)
   
   ! --- Process command line arguments
   if ( my_id == 0 ) call jorek2help(n_mpi, nbthreads)
@@ -616,6 +567,7 @@ write(*,*) "n elements:", element_list%n_elements
   if ( freeboundary ) call broadcast_vacuum(my_id, resistive_wall)
 
   mhd_sim%my_id = my_id
+  mhd_sim%my_gpu_id = my_gpu
   mhd_sim%n_mpi = n_mpi
   mhd_sim%n_tor = n_tor
   mhd_sim%freeboundary = freeboundary
@@ -626,9 +578,7 @@ write(*,*) "n elements:", element_list%n_elements
   mhd_sim%bnd_node_list => bnd_node_list
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
-#ifdef USE_GPU
-  !$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
-#endif
+  call gpu_enter_nodes_elements()
 
   ! --- Load deuterium ADAS data if required
   if (deuterium_adas) ad_deuterium = read_adf11(my_id,'96_h')  
@@ -655,10 +605,8 @@ write(*,*) "n elements:", element_list%n_elements
     call save_special_points('special_equilibrium_points.dat', .false., ierr)
   end if
 
-#ifdef USE_GPU
   ! Push the global variables in phys_mod to the device
-  call update_target_phys_module()
-#endif
+  call gpu_update_phys_module()
 
 #ifdef USE_ADVANCED_TIMING
   open(1011, file="timings.bin", status="unknown", access="stream", action="write", form="formatted")
@@ -700,90 +648,9 @@ write(*,*) "n elements:", element_list%n_elements
                                  mhd_sim%local_elms, mhd_sim%n_local_elms, a_mat, i_tor_min=1, i_tor_max=n_tor)
 
     
-#ifdef USE_GPU
-  if (use_gpu) then
-    if (use_coloring) then 
-      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-      n_color, mhd_sim%n_local_elms, a_mat)
+    call gpu_init_batches(mhd_sim, a_mat)
 
-      ! Find the maximum number of colors needed by a local domain (Used to balance overall computation)
-      call MPI_ALLReduce(MPI_IN_PLACE, n_color, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD, ierr)
-
-      ! Cecking the elements per color against the number of SMs (NVIDIA A100, but others are similar) to provide performance warning
-      if ((my_id == 0) .and. (ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1 .lt. 108)) then
-        write(*,*) "WARNING: Balanced group size might be too small!" 
-      endif
-
-      ! Call color_elements again for optimal group balancing 
-      call color_elements_greedy(mhd_sim%node_list, mhd_sim%element_list, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-      n_color, ceiling(float(mhd_sim%n_local_elms)/float(n_color)) + 1, a_mat)
-    endif 
-
-    mhd_sim%n_batch = n_color
-
-    call tr_allocatep(local_elms_grouped,1, mhd_sim%n_local_elms, "local_elms_grouped",CAT_FEM)
-    call tr_allocatep(group_start_idx, 1, mhd_sim%n_batch, "group_start_idx", CAT_FEM)
-    call tr_allocatep(group_size, 1, mhd_sim%n_batch, "group_size", CAT_FEM)
-  
-    mhd_sim%local_elms_grouped => local_elms_grouped
-    mhd_sim%group_start_idx => group_start_idx
-    mhd_sim%group_size => group_size
-
-    call group_elements(mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, mhd_sim%group_size, mhd_sim%n_batch, mhd_sim%max_batch_size, mhd_sim%local_elms, mhd_sim%n_local_elms, &
-                          mhd_sim%element_list, use_coloring)
-
-    !!$omp target enter data map(to: a_mat%i_tor_min, a_mat%i_tor_max)
-    !$omp target enter data map(to: a_mat)
-    !$omp target enter data map(to: a_mat%ijA_size(:), a_mat%ijA_index(:,:), a_mat%irn_jcn(:,:))
-    !$omp target enter data map(to: mhd_sim)
-    !$omp target enter data map(to: local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
-
- 
-    ! Print various metrics about the setup for each process (for debugging and user information) 
-    if (my_id >= 0) then
-      write(*,*) '**************************************'
-      write(*,*) 'MyID: ', my_id, ' MyGPU: ', my_gpu 
-      write(*,*) 'Number of batches/colors: ', mhd_sim%n_batch
-      write(*,*) 'Local elements: ',      mhd_sim%n_local_elms
-      write(*,*) 'Global size of batch/group: ', mhd_sim%max_batch_size
-      write(*,*) 'Max groupsize: ', maxval(mhd_sim%group_size)
-      write(*,*) 'Min groupsize: ', minval(mhd_sim%group_size)
-      write(*,*) 'Max start idx: ', maxval(mhd_sim%group_start_idx)
-      write(*,*) '**************************************'
-    endif
-
-# ifdef USE_CUFFT
-    ! --- Initialize CuFFT
-    cufft_error = cufftGetVersion(cufft_version)
-    write(*,*) '******************************************************'
-    write(*,*) "Running CuFFT version: ", cufft_version
-    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-    write(*,*) '******************************************************'
-    cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
-    if(cufft_error .ne. CUFFT_SUCCESS) then
-      print *, "Failed to plan CuFFT. Error code: ", cufft_error
-      call exit(1)
-   endif
-   ! Plan the fft for the rhs with a smaller batchsize
-   cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
-   if(cufft_error .ne. CUFFT_SUCCESS) then
-     print *, "Failed to plan CuFFT. Error code: ", cufft_error
-     call exit(1)
-   endif  
-# endif
-
-  endif
-#else
-  ! Set default values for CPU execution
-    mhd_sim%n_batch = 1
-    mhd_sim%local_elms_grouped => local_elms
-    call tr_allocatep(group_start_idx, 1, 1, "group_start_idx", CAT_FEM)
-    call tr_allocatep(group_size, 1, 1, "group_size", CAT_FEM)
-    mhd_sim%group_start_idx => group_start_idx
-    mhd_sim%group_start_idx(1) = 0
-    mhd_sim%group_size => group_size
-    mhd_sim%group_size(1) = mhd_sim%n_local_elms
-#endif
+    call gpu_init_fft(mhd_sim)
   
     call MPI_Barrier(a_mat%comm,ierr)
 
@@ -837,9 +704,7 @@ write(*,*) "n elements:", element_list%n_elements
   if (.not. associated(aux_node_list)) then
     allocate(aux_node_list)
     call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
-#ifdef USE_GPU
-    !$omp target enter data map(to: aux_node_list)
-#endif
+    call gpu_enter_aux_nodes()
   endif
 
   index_now = index_start  ! index_now: Index of current timestep
@@ -892,8 +757,9 @@ write(*,*) "n elements:", element_list%n_elements
   
 #ifdef USE_GPU
     !$omp target update to(minRad)
-    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements))
 #endif
+    !call gpu_update_phys_module()
+    call gpu_update_nodes_elements()
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
     call tr_debug_write("JMAIN:Find_axis_Z",ES%Z_axis)
