@@ -550,7 +550,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #endif
       !$omp         j_phi_idx_kin, p_weight, p_q)                                  
 
-      !$omp target teams distribute parallel do device(sim%gpu_id) default(none)  &
+      !$omp target teams distribute parallel do device(sim%my_gpu_id) default(none)&
       !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                        &
       !$omp        fields, feedback_rhs,                                          &
       !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,         & 

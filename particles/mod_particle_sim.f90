@@ -55,7 +55,7 @@ type :: particle_sim
   integer :: my_id = 0
   integer :: n_mpi = 1 ! if not initialized, act as if there is no mpi
   real*8  :: wtime_start !< Clock time at the start of the program
-  integer :: gpu_id = -1 !< GPU id, if using OpenMP with GPUs, -1 if not using GPUs
+  integer :: my_gpu_id = -1 !< GPU id, if using OpenMP with GPUs, -1 if not using GPUs
 contains
   procedure,pass(sim) :: finalize
   procedure,pass(sim) :: initialize
@@ -139,6 +139,8 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
   use mod_chi,           only: init_chi_basis
   use data_structure,    only: init_threads, nbthreads
   use phys_module,       only: n_part_groups, n_part_groups_max
+  use mod_gpu,           only: gpu_mpi_init, gpu_update_phys_module_kinetic
+
   !$ use omp_lib
   class(particle_sim), intent(inout) :: sim
   logical,intent(in), optional       :: skip_jorek2help,do_jorek_init_in,skip_group_config
@@ -175,7 +177,7 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
     call sim%set_t_norm()
 
     ! Initialise the gaussian points at basis functions
-    call initialise_basis
+    call initialise_basis()
 
     ! --- Initialize basis functions for the Dommaschk potentials
     if (domm) call init_chi_basis()
@@ -192,8 +194,8 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
   endif
 
   !> GPU initialisation (after initialise_and_broadcast_parameters)
-  call init_gpu(sim%my_id, sim%gpu_id)
-
+  call gpu_mpi_init(sim%my_id, sim%my_gpu_id)
+  call gpu_update_phys_module_kinetic()
 end subroutine
 
 !> Actions to perform when stopping the simulation.
@@ -374,56 +376,5 @@ function config_num_from_id(id) result(config_num)
   write(*,"(3A)") "ERROR: id ",id," not found among part_group_configs(:)%id (config_num_from_id)"
 
 end function config_num_from_id
-
-subroutine init_gpu(my_id, gpu_id)
-  use phys_module, only: update_target_phys_module_kinetic
-  use mpi, only: MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, MPI_INFO_NULL
-  !$ use omp_lib, only: omp_get_num_devices, omp_set_default_device
-  integer, intent(in) :: my_id
-  integer, intent(out) :: gpu_id 
-  
-  !> local variables
-  integer :: node_rank, node_size
-  integer :: node_comm, ierr
-
-#ifdef USE_GPU
-  ! --- Set the default device for OpenMP
-  ! --- Determine the 'node local' ID of each MPI proc
-  call MPI_COMM_SPLIT_TYPE(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0,&
-                            MPI_INFO_NULL, node_comm, ierr)
-  
-  call MPI_COMM_RANK(node_comm, node_rank, ierr)
-  call MPI_COMM_SIZE(node_comm, node_size, ierr)
-  
-  if (my_id .eq. 0) then
-    write(*,*) "-------------- GPU initialisation --------------"
-    write(*,*) "INFO: Number of GPUs available on the node: ", omp_get_num_devices()
-    write(*,*) "INFO: Number of MPI tasks on the node: ", node_size
-  end if
-
-  if (my_id .eq. 0) then
-    if (node_size .gt. omp_get_num_devices()) then 
-      write(*,*)  "Warning: More tasks than GPUs."
-      write(*,*)  "Tasks per node: ", node_size
-      write(*,*)  "GPUs per node: ", omp_get_num_devices()
-      write(*,*)  "Oversubscribing GPUs"
-    elseif(node_size .lt. omp_get_num_devices()) then
-      write(*,*)  "Warning: More GPUs than tasks."
-      write(*,*)  "Tasks per node: ", node_size
-      write(*,*)  "GPUs per node: ", omp_get_num_devices()
-      write(*,*)  "Not all GPUs will be used"
-    endif
-    write(*,*) "------------------------------------------------"
-  endif
-
-  gpu_id = mod(node_rank, omp_get_num_devices())
-
-  ! --- Set the appropriate GPU as device 
-  call omp_set_default_device(gpu_id)
-#endif
-
-  call update_target_phys_module_kinetic()
-
-end subroutine init_gpu
 
 end module mod_particle_sim

@@ -34,6 +34,9 @@ module mod_simulation_data
     integer                                       :: my_id = 0
     integer                                       :: n_mpi = 1 ! if not initialized, act as if there is no mpi
     
+    !< GPU settings
+    integer                                       :: my_gpu_id = -1 ! if not initialized, act as if there
+
     integer                                       :: n_tor = 1
     
     logical                                       :: freeboundary

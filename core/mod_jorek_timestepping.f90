@@ -98,6 +98,7 @@ subroutine setup_solvers(this, sim)
   use vacuum_equilibrium,   only: import_external_fields
   use mod_startup_teardown, only: sanity_checks
   use mod_log_params,       only: log_parameters
+  use mod_gpu
 
   implicit none
 
@@ -210,6 +211,7 @@ subroutine setup_solvers(this, sim)
   this%a_mat%comm = MPI_COMM_WORLD
   
   this%mhd_sim%my_id         = sim%my_id
+  this%mhd_sim%my_gpu_id     = sim%my_gpu_id
   this%mhd_sim%n_mpi         = sim%n_mpi
   this%mhd_sim%freeboundary  = freeboundary
   this%mhd_sim%restart       = restart
@@ -231,6 +233,8 @@ subroutine setup_solvers(this, sim)
   call global_matrix_structure(this%mhd_sim%node_list, this%mhd_sim%element_list, this%mhd_sim%bnd_elm_list, this%mhd_sim%freeboundary,&
                                  this%mhd_sim%local_elms, this%mhd_sim%n_local_elms, this%a_mat, i_tor_min=1, i_tor_max=n_tor)                                   
 
+  call gpu_enter_nodes_elements()
+
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
   
   call this%solver%setup()
@@ -239,7 +243,15 @@ subroutine setup_solvers(this, sim)
   if (.not. associated(aux_node_list)) then 
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
     call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
+    call gpu_enter_aux_nodes()
   endif
+
+  !> GPU initialisation
+  write(*,*) 'Initialising GPU data for JOREK timestepper'
+  
+  call gpu_update_phys_module()
+  call gpu_init_batches(this%mhd_sim,this%a_mat)
+  call gpu_init_fft(this%mhd_sim)
 
 end subroutine setup_solvers
 
@@ -266,6 +278,7 @@ subroutine do_jorek_timestep(this, sim, ev)
   use mod_fields_linear
   use mod_expression,          only: exprs_all_int, init_expr
   use mod_integrals3D
+  use mod_gpu,                 only: gpu_update_phys_module, gpu_update_nodes_elements, gpu_update_aux_nodes
 
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
   use mod_neutral_source
@@ -353,7 +366,12 @@ subroutine do_jorek_timestep(this, sim, ev)
 
     call bootstrap_get_q_and_ft_splines(sim%my_id, sim%fields%node_list, sim%fields%element_list, this%es%psi_axis, this%es%psi_xpoint, this%es%R_xpoint, this%es%Z_xpoint)
   endif
-  
+
+  ! Update GPU data
+  call gpu_update_phys_module()
+  call gpu_update_nodes_elements()
+  call gpu_update_aux_nodes()
+
   call clck_time_barrier(t1)
   call clck_ldiff(t0,t1,tsecond)
 
@@ -380,6 +398,10 @@ subroutine do_jorek_timestep(this, sim, ev)
   this%solver%istep     = this%istep
   this%solver%index_now = index_now
   this%solver%iterative = gmres
+
+#ifdef USE_GPU
+  this%solver%gpu = .true.
+#endif
 
   call solve_sparse_system(this%a_mat, this%rhs_vec, this%deltas, this%solver)
 
