@@ -136,9 +136,9 @@ use matio_module, only: save_mat_h5
   type(clcktype)           :: t_itstart, t0, t1
   real*8                   :: mindelta, maxdelta
   integer                  :: my_id
-#ifdef USE_GPU
+
   integer                  :: my_gpu
-#endif
+
   integer                  :: istep,jstep,ierr,i,itor,inode, i_elm_axis, i_elm_xpoint(2)
   integer                  :: n_local_ELMs
   integer                  :: n_mpi
