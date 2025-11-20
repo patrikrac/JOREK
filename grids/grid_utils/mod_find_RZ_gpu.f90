@@ -21,9 +21,9 @@ subroutine find_RZ_gpu(node_list,element_list,R_find,Z_find,R_out,Z_out,ielm_out
   !#endif
   implicit none
 
-  #ifdef USE_GPU
+#ifdef USE_GPU
   !$omp declare target
-  #endif
+#endif
 
   type (type_node_list), intent(in)    :: node_list
   type (type_element_list), intent(in) :: element_list
@@ -86,9 +86,9 @@ subroutine find_RZ_single_gpu(node_list,element_list,i_elm,R_find,Z_find,R_out,Z
   real*8  :: tolx, tolf, errx, errf, temp, dis, dummy
   real*8  :: x(2), FVEC(2), FJAC(2,2), p(2), phi
 
-  #ifdef USE_GPU
+#ifdef USE_GPU
   !$omp declare target
-  #endif
+#endif
 
   ntrial = 20
   tolx = 1.d-8

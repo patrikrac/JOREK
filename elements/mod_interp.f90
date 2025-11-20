@@ -1311,9 +1311,9 @@ pure subroutine interp_RZP_1_gpu_enhanced(nodes_x,elm_vertex,elm_size,i_elm,s,t,
   real*8  :: xx1, xx2, ss
   integer :: kv, iv, kf, i_tor
 
-  #ifdef USE_GPU
+#ifdef USE_GPU
   !$omp declare target
-  #endif
+#endif
 
   ! Get toroidal and poloidal basis functions in (s, t, phi)
   call basisfunctions(s,t,G,G_s,G_t)
