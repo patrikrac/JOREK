@@ -42,14 +42,32 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
   if (offload){
     //if (!my_id){std::cout<<"Using GPU"<<std::endl;}
 #pragma omp target enter data map(to: x[:n]) map(alloc: y_tmp[0:nl])
-#pragma omp target teams distribute
+#pragma omp target teams distribute parallel for 
     for (int i = 0; i < nl; ++i) {
       double ddum=0.0;
-#pragma omp parallel for reduction(+:ddum)
-      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
-          int ib = j / block_size;
-	        int k = (csr[ib] - 1 - ib)*block_size + j;
-          ddum += a[k] * x[jcn[k]-1];
+      //Old kernel implementation 
+//#pragma omp parallel for reduction(+:ddum)
+      // for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
+      //     int ib = j / block_size;
+	    //     int k = (csr[ib] - 1 - ib)*block_size + j;
+      //     ddum += a[k] * x[jcn[k]-1];
+      // }
+      int j_start = iptr[i]-1;
+      int j_end = iptr[i + 1]-1;
+      
+      int ib_start = j_start / block_size;
+      int ib_end = (j_end - 1) / block_size;
+
+      int k_start, k_end, block_base;
+
+      for (int ib = ib_start; ib <= ib_end; ++ib) {
+          k_start = std::max(j_start, ib * block_size);
+          k_end = std::min(j_end, (ib + 1) * block_size);
+          block_base = (csr[ib] - 1 - ib)*block_size;
+#pragma omp simd reduction(+:ddum) 
+          for (int k = block_base + k_start; k < block_base + k_end; ++k) {
+              ddum += a[k] * x[jcn[k]-1];
+          }
       }
       y_tmp[i] = ddum;
     }
@@ -58,14 +76,32 @@ extern "C" void cmatv(double **x_, double **y_, double **a_, int **iptr_, int **
 #endif
   if (!offload){
     //if (!my_id){std::cout<<"Using CPU"<<std::endl;}
-#pragma omp parallel for
+#pragma omp parallel for schedule(static)
     for (int i = 0; i < nl; ++i) {
-      y_tmp[i] = 0.0;
-      for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
-          int ib = j / block_size;
-          int k = (csr[ib] - 1 - ib)*block_size + j;
-          y_tmp[i] += a[k] * x[jcn[k]-1];
-      }	  
+      double ddum = 0.0;
+      // for (int j = iptr[i]-1; j < iptr[i + 1]-1; ++j) {
+      //     int ib = j / block_size;
+      //     int k = (csr[ib] - 1 - ib)*block_size + j;
+      //     ddum += a[k] * x[jcn[k]-1];
+      // }
+      int j_start = iptr[i]-1;
+      int j_end = iptr[i + 1]-1;
+      
+      int ib_start = j_start / block_size;
+      int ib_end = (j_end - 1) / block_size;
+
+      int k_start, k_end, block_base;
+
+      for (int ib = ib_start; ib <= ib_end; ++ib) {
+          k_start = std::max(j_start, ib * block_size);
+          k_end = std::min(j_end, (ib + 1) * block_size);
+          block_base = (csr[ib] - 1 - ib)*block_size;
+          #pragma omp simd reduction(+:ddum) 
+          for (int k = block_base + k_start; k < block_base + k_end; ++k) {
+              ddum += a[k] * x[jcn[k]-1];
+          }
+      }
+      y_tmp[i] = ddum;	  
     }
   }
 
