@@ -235,6 +235,11 @@ ifeq (1, $(USE_GPU))
     FLAGS += -qopenmp -qopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), nvidia)
     FLAGS += -mp=gpu -Minfo=mp -gpu=cc90
+    ifeq (1, $(USE_CUSPARSE))
+      FLAGS += -cudalib=cufft,cusparse
+    else
+      FLAGS += -cudalib=cufft
+    endif
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
