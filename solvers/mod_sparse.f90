@@ -32,7 +32,7 @@ module mod_sparse
     use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
-    use sorting_module, only : convert_sorting, set_csr_permutations
+    use sorting_module, only : convert_sorting, set_block_csr_permutations
     use mpi_mod
 #ifdef USE_GPU
     use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
@@ -224,8 +224,8 @@ module mod_sparse
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
 #else
-      if (.not.a_mat%csr_mapped) then
-        call set_csr_permutations(a_mat=a_mat, irn=a_mat%irn)
+      if (.not.a_mat%bcsr_mapped) then
+        call set_block_csr_permutations(a_mat)
       endif
 
 # ifdef USE_GPU
@@ -241,9 +241,10 @@ module mod_sparse
             !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 
-      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iptr, a_mat%coo_to_csr_map) if(solver%gpu)
+      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iblockptr) if(solver%gpu)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
+      !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)
 # ifdef USE_GPU
       !$omp end target data
 
