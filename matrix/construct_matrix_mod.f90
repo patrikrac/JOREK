@@ -359,8 +359,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   double precision                  :: start_time, end_time
   real*8                            :: r8
 
-  !Device number
-  integer :: device_num
 
   real*8, pointer :: xx
   type(c_ptr) :: addr
@@ -393,8 +391,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
       write(*,*) '****************************************'
     endif
   endif
-
-  device_num = omp_get_default_device()
 
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
   ! --- n_plane, n_var have to remain the same until the end of the program.
@@ -685,9 +681,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
               index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
 #ifdef USE_GPU
-              !if (gpu_struct%RHS(index_ij,ife) /= gpu_struct%RHS(index_ij,ife)) then
-              !  write(*,*) "NaN detected in RHS on GPU at element ", ielm, " index_ij ", index_ij
-              !end if
               !$omp atomic update
               rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij,ife) 
 #else
@@ -737,9 +730,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       a_mat%jcn(ilarge2) = index_large_k	+ l
                       
 #ifdef USE_GPU 
-                      ! if (gpu_struct%ELM(index_ij,index_kl,ife) /= gpu_struct%ELM(index_ij,index_kl,ife)) then
-                      !   write(*,*) "NaN detected in ELM on GPU at element ", ielm, " index_ij ", index_ij, " index_kl ", index_kl
-                      ! end if
                       !$omp atomic update
                       a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl,ife)
 #else
