@@ -9,11 +9,13 @@ module mod_sparse_matrix
   type type_SP_MATRIX
     integer(kind=int_all), dimension(:), pointer   :: irn => Null()
     integer(kind=int_all), dimension(:), pointer   :: jcn => Null()
+    integer(kind=int_all), dimension(:), pointer   :: jcn_block => Null()
     real(kind=8), dimension(:), pointer            :: val => Null()
     integer(kind=int_all), dimension(:), pointer   :: ijA_size => Null()
     integer(kind=int_all), dimension(:,:), pointer :: ijA_index => Null()
     integer(kind=int_all), dimension(:,:), pointer :: irn_jcn => Null()
     integer(kind=int_all), dimension(:), pointer   :: iptr => Null()
+    integer(kind=int_all), dimension(:), pointer   :: iblockptr => Null()
     
     real(kind=8), dimension(:), pointer          :: column_scaling => Null()    !< global column scaling, vector size of ng
     integer(kind=int_all), dimension(:), pointer :: coo_to_csr_map => Null()    !< mapping of indices to convert from COO to CSR format
@@ -38,6 +40,7 @@ module mod_sparse_matrix
     logical                                      :: col_distributed = .false.
     logical                                      :: reduced = .false. !< matrix is available on all comm ranks (not distribued)
     logical                                      :: csr_mapped = .false.     !< matrix mapping to CSR format is determined
+    logical                                      :: bcsr_mapped = .false.    !< matrix mapping to block CSR format is determined
     logical                                      :: device_mapped = .false.  !<matrix in mapped to the device
 
   contains
