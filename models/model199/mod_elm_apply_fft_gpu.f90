@@ -10,6 +10,7 @@ module mod_elm_apply_fft_gpu
         ! --- FFT modules corresponding to the GPU architecture
 # ifdef USE_CUFFT
          use cufft
+         use cudafor
 # endif
 # ifdef USE_ROCFFT  
         use hipfort
@@ -49,7 +50,6 @@ module mod_elm_apply_fft_gpu
 
         integer :: ife, i, j, mp, k, m, ik, im, index_k, index_m, l, index
         logical :: perform_fft !< Avoid unnecessary FFTs   
-        
 
         !$omp target data map(alloc: in_fft_cufft, out_fft_cufft, in_fft_cufft_rhs, out_fft_cufft_rhs)
 
@@ -69,6 +69,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft) 
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft_cufft ,out_fft_cufft)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
@@ -234,6 +235,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft_cufft ,out_fft_cufft)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
@@ -414,6 +416,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_elm,in_fft_cufft ,out_fft_cufft)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
@@ -592,6 +595,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft, out_fft_cufft)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_elm, in_fft_cufft, out_fft_cufft)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
@@ -779,6 +783,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft_rhs, out_fft_cufft_rhs)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_cufft_rhs , out_fft_cufft_rhs)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
@@ -821,6 +826,7 @@ module mod_elm_apply_fft_gpu
         !$omp target data use_device_addr(in_fft_cufft_rhs, out_fft_cufft_rhs)
 # ifdef USE_CUFFT
         cufft_error = cufftExecD2Z(cufft_plan_rhs,in_fft_cufft_rhs , out_fft_cufft_rhs)
+        cufft_error = cudaDeviceSynchronize()
 # endif
         !$omp end target data
         
