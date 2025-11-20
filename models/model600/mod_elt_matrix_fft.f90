@@ -296,8 +296,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     ! In case of "direct construction" of harmonic matrix never FFT:
     use_fft = .false.
   end if
-
+#ifdef USE_GPU
   use_fft = .true. ! => GPU version always runs with FFT (for now)
+#endif
   
   if ( use_fft ) then
     ! In case of FFT, don't loop over toroidal harmonics:
