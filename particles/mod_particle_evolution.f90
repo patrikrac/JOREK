@@ -53,6 +53,8 @@ contains
     type (particle_group),         pointer :: part_group
     real*8 :: start_time, end_time, tot_time(3)
 
+    integer :: alive_particle_count, j
+
     character(len=3) :: cs
 
     !> Coupling scheme specific
@@ -75,7 +77,18 @@ contains
     feedback_rhs       = 0.d0
 
 #ifdef USE_RHS_INV
-    allocate(feedback_rhs_inv(sim%fields%element_list%n_elements,8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+    allocate(feedback_rhs_inv(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+#endif
+
+    alive_particle_count = size(sim%groups(group_num)%particles,1)
+
+#ifdef USE_ORDERING
+    !> reorder particles by i_elm to improve data locality
+    call sort_particles(sim, group_num, particle_global_sort, alive_particle_count)
+#endif
+#ifdef USE_GPU
+    !> when using the GPU, we must keep the SoA updated
+    call copy_particles_to_SoA(sim%groups(group_num)%particles_SoA, sim%groups(group_num)%particles)
 #endif
 
     !> count number of particles in system
@@ -96,9 +109,9 @@ contains
       case ('rep')
 #ifdef USE_GPU
 #ifdef USE_RHS_INV
-      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj, alive_particle_count)
 #else
-      call evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, alive_particle_count)
 #endif
 #else
       call evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj)
@@ -121,9 +134,7 @@ contains
 #endif
 
 #ifdef USE_RHS_INV
-    !feedback_rhs = reshape(feedback_rhs_inv, (/n_degrees, n_vertex_max, sim%fields%element_list%n_elements, n_tor, 3/), order=(/3,5,4,2,1/))
     start_time = MPI_WTIME()
-    ! feedback_rhs_inv(8, n_tor, n_vertex_max, n_order+1, sim%fields%element_list%n_elements)
     do n=1,n_degrees
       do m=1,n_vertex_max
         do i_elm=1,sim%fields%element_list%n_elements
@@ -138,7 +149,7 @@ contains
     end_time = MPI_WTIME()
     tot_time = mpi_minmeanmax(end_time-start_time)
     if (sim%my_id .eq. 0) then
-      write(*,"(A,3f10.3,A)") , "Time taken for reshape (min/mean/max): ", tot_time, " seconds"
+      write(*,"(A,3f10.3,A)") , "Time taken for feedback_rhs reconstruction finished in (min/mean/max): ", tot_time, " seconds"
     endif
 
     deallocate(feedback_rhs_inv) 
@@ -307,16 +318,15 @@ contains
     
   end subroutine evolve_REs
 
-
-subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+!> Kernel to evolve REs on GPU
+subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, alive_particle_count)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
     use mod_basisfunctions
     use mod_particle_types, only: copy_particle_kinetic_leapfrog !> not used
     use mod_sampling, only: boxmueller_transform,sample_chi_squared_3
-    use mod_fields_linear, only: jorek_fields_interp_linear, calc_EBpsiU_linear_gpu_inlined
-    use data_structure, only: type_node_list
+    use mod_fields_linear, only: jorek_fields_interp_linear, calc_EBpsiU_linear_gpu_enhanced, calc_EBpsiU_linear_gpu
     use phys_module, only: F0, mode, central_mass, central_density, tstep
     use hdf5_io_module
     use mod_particle_io
@@ -330,6 +340,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
+    integer, optional, intent(in)                             :: alive_particle_count !< last particle alive index, used to avoid evolving dead particles
+
     
     character(len=3) :: cs !> TODO: not used
     integer :: particle_lost  
@@ -345,49 +357,10 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     integer   :: j, k, m, n, ifail, i_tor
     real*8    :: group_mass, sim_time
     integer   :: num_particles
-
-    !> SoA
-    real*8, allocatable           :: p_x(:,:), p_p(:,:), p_st(:,:), p_weight(:)
-    integer, allocatable          :: p_i_elm(:) 
-    integer(kind=1),allocatable   :: p_q(:) 
-
-    !> enhanced calc_EBpsiU
-#ifdef CALC_EBPSIU_ENHANCED
-    real*8,  allocatable          :: nodes_x(:,:,:,:), nodes_values(:,:,:,:), nodes_deltas(:,:,:,:)
-    integer, allocatable          :: elm_vertex(:,:), elm_neighbours(:,:)
-    real*8,  allocatable          :: elm_size(:,:,:)
-    integer                       :: n_elements, n_nodes
-#endif
     
     !> sorting 
     integer                       :: n_sort, s !< Multiple sorting
-    integer                       :: last_particle_alive_idx !< last particle alive index, used to avoid copying the whole array
     real*8                        :: start_time, end_time, tot_time(3)
-#ifdef USE_ORDERING
-    integer, allocatable          :: sorted_indices(:) !< indices of the particles sorted by i_elm
-    integer                       :: ierr
-#endif
-
-    integer                       :: warp_to_remove
-
-#ifdef USE_COUNTERS
-    !> jumps counter
-    integer, allocatable  :: jumps_counter(:)
-    real*8,  allocatable  :: v_par_counter(:), v_perp_counter(:)
-    real*8,  allocatable  :: v_counter(:,:)
-    integer              :: prev_elm
-    integer(HID_T) fid
-    integer :: ierr
-    character(len=20) :: myid_str
-
-
-    allocate(jumps_counter(size(sim%groups(group_num)%particles,1)))
-    allocate(v_par_counter(size(sim%groups(group_num)%particles,1)))
-    allocate(v_perp_counter(size(sim%groups(group_num)%particles,1)))
-    allocate(v_counter(3,size(sim%groups(group_num)%particles,1)))
-
-    jumps_counter = 0
-#endif
 
     if (sim%my_id .eq. 0) then
       write(*,*) 'INFO: REs evolution executed on     : GPU'
@@ -414,115 +387,30 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     group_mass      = sim%groups(group_num)%mass
     sim_time        = sim%time
     num_particles   = size(sim%groups(group_num)%particles,1)
-#ifdef CALC_EBPSIU_ENHANCED
-    n_elements      = sim%fields%element_list%n_elements
-    n_nodes         = sim%fields%node_list%n_nodes
-#endif
-    
-    !> last particle alive index, used to avoid copying the whole array
-    !> if the particles are not sorted, then the last particle alive index is the number of particles
-    last_particle_alive_idx = num_particles 
-
 
     !> -----------------------------------------
     !> ---------- GPU DATA STRUCTURES ----------
     !> -----------------------------------------
     if (sim%my_id .eq. 0) write(*,*) 'INFO: Preparing GPU data structures...'
 
-
-#ifdef CALC_EBPSIU_ENHANCED
-    allocate(elm_vertex(n_vertex_max, n_elements))
-    allocate(elm_size(n_vertex_max, n_degrees, n_elements))
-    allocate(elm_neighbours(n_vertex_max, n_elements))
-    ! copy the element vertex and element size into elm_vertex and elm_size
-    do j = 1,n_elements
-      elm_vertex(:,j) = sim%fields%element_list%element(j)%vertex(:)
-      elm_size(:,:,j) = sim%fields%element_list%element(j)%size(:,:)
-      elm_neighbours(:,j) = sim%fields%element_list%element(j)%neighbours(:)
-    enddo
-
-    allocate(nodes_x(n_coord_tor,n_degrees,n_dim,n_nodes))
-    allocate(nodes_values(n_tor,n_degrees,n_var,n_nodes))
-    allocate(nodes_deltas(n_tor,n_degrees,n_var,n_nodes))
-    ! copy the node x,values and deltas into nodes_x, nodes_values, nodes_deltas
-    do j = 1,n_nodes
-      nodes_x(:,:,:,j)       = sim%fields%node_list%node(j)%x(:,:,:)
-      nodes_values(:,:,:,j)  = sim%fields%node_list%node(j)%values(:,:,:)
-      nodes_deltas(:,:,:,j)  = sim%fields%node_list%node(j)%deltas(:,:,:)
-    enddo
-#endif
-
-    select type (particles => sim%groups(group_num)%particles)
-    type is (particle_kinetic_relativistic)
-
-#ifdef USE_ORDERING
-    allocate(sorted_indices(size(particles,1)))
-#endif
-
-    !> allocate the SoA data structures
-    !> TODO: move them in the main and update them before the kernel execution
-    allocate(p_x(3,last_particle_alive_idx))
-    allocate(p_p(3,last_particle_alive_idx))
-    allocate(p_st(2,last_particle_alive_idx)) 
-    allocate(p_weight(last_particle_alive_idx))
-    allocate(p_i_elm(last_particle_alive_idx))
-    allocate(p_q(last_particle_alive_idx))
-
     !> Breaks the evolution in n_sort stage, and at each stage it orders the particles by i_elm to improve data locality
-    n_sort = 1 !10
+    n_sort = 1 !10 ! TODO: move it to input file
 
     do s=1,n_sort
 
 #ifdef USE_ORDERING
-    !> Start timing the sorting section
-    start_time = MPI_WTIME()
-
-    !call sort_indices_by_i_elm_warped(sorted_indices, particles, last_particle_alive_idx)
-    call sort_indices_by_i_elm(sorted_indices, particles)
-
-    !> End timing the sorting section
-    end_time = MPI_WTIME()
-    tot_time = mpi_minmeanmax(end_time-start_time)
-    if (sim%my_id .eq. 0) then
-        write(*,"(A,3f10.3,A)") , "Time taken for ordering (min/mean/max): ", tot_time, " seconds"
+    !> if we use multiple sorting, from the 2nd sort onwards we need to reorder the particles again
+    if (s .gt. 1) then
+      !> reorder particles by i_elm to improve data locality
+      call sort_particles(sim, group_num, particle_global_sort, alive_particle_count)
+      !> update SoA after sorting
+      call copy_particles_to_SoA(sim%groups(group_num)%particles_SoA, sim%groups(group_num)%particles)
     endif
-
-    !if (sim%my_id .eq. 0) then
-    !  do j=1,128
-    !    write(*,*) "sorted_indices(",j,") = ", sorted_indices(j), " i_elm = ", particles(sorted_indices(j))%i_elm
-    !  enddo
-    !endif
-
-    !remove last 500 warps (bad warps)
-    !warp_to_remove = 1000
-    !if (sim%my_id .eq. 0) then
-    !  write(*,*) "INFO: Removing last ", warp_to_remove, " warps (", warp_to_remove*32, " particles) from the evolution"
-    !  write(*,*) "INFO: Percentage of particles removed: ", real(warp_to_remove*32,8)/real(last_particle_alive_idx,8)*100.d0, " %"
-    !endif
-!
-    !last_particle_alive_idx = (last_particle_alive_idx/32 - warp_to_remove)*32
-
-
 #endif
 
-    !> Populate the SoA data structures
-    do j=1,last_particle_alive_idx
-#ifdef USE_ORDERING
-      p_x(:,j) = particles(sorted_indices(j))%x
-      p_p(:,j) = particles(sorted_indices(j))%p
-      p_st(:,j) = particles(sorted_indices(j))%st
-      p_weight(j) = particles(sorted_indices(j))%weight
-      p_i_elm(j) = particles(sorted_indices(j))%i_elm
-      p_q(j) = particles(sorted_indices(j))%q
-#else 
-      p_x(:,j) = particles(j)%x
-      p_p(:,j) = particles(j)%p
-      p_st(:,j) = particles(j)%st
-      p_weight(j) = particles(j)%weight
-      p_i_elm(j) = particles(j)%i_elm
-      p_q(j) = particles(j)%q
-#endif
-    enddo
+
+    select type (particles_SoA => sim%groups(group_num)%particles_SoA)
+    type is (particle_SoA_kinetic_relativistic)
 
     select type (fields => sim%fields)
     type is (jorek_fields_interp_linear)
@@ -533,73 +421,49 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
 #ifdef USE_GPU
       !> TODO: the optimal way would be to allocate the SoA structures in the main, and update them before and after
       !>       the kernel execution. 
-      !$omp target data                                                     &
-#ifdef USE_COUNTERS
-      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm,
-      !$omp            jumps_counter, v_par_counter, v_perp_counter)        &
-#else 
-      !$omp map(tofrom: feedback_rhs, p_x, p_p, p_st, p_i_elm)              &
-#endif
-      !$omp map(to: fields, sim_time, group_mass, tstep_part_adj,           &
-      !$omp          nstep_particles, P_par_idx_kin, P_perp_idx_kin,        &
-#ifdef CALC_EBPSIU_ENHANCED
-      !$omp         elm_vertex, elm_size, elm_neighbours,                   &
-      !$omp         nodes_x, nodes_values, nodes_deltas,                    &
-#else
-      !$omp         fields%element_list, fields%node_list, fields%node_list%node, &
-#endif
-      !$omp         j_phi_idx_kin, p_weight, p_q)                                  
+      !$omp target data                                                                               &
+      !$omp map(tofrom: feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                &
+      !$omp             particles_SoA%st, particles_SoA%i_elm)                                        &
+      !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
+      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                     &
+      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas,  &
+      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,                &
+      !$omp         fields%element_list_SoA%size,                                                      &
+      !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
+      !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
+      !$omp         particles_SoA%weight, particles_SoA%q)                                  
 
-      !$omp target teams distribute parallel do device(sim%my_gpu_id) default(none)&
-      !$omp shared(p_x, p_p, p_st, p_weight, p_i_elm, p_q,                        &
-      !$omp        fields, feedback_rhs,                                          &
-      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,         & 
-      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,                  &
-#ifdef USE_COUNTERS
-      !$omp        jumps_counter, v_par_counter, v_perp_counter,                  &
+      !$omp target teams distribute parallel do default(none)                  &
+      !$omp shared(particles_SoA,                                              &
+      !$omp        fields,  feedback_rhs,                                      &
+      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,      & 
+      !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,               &
+      !$omp        alive_particle_count, n_sort)                               &
+      !$omp private(ifail, j, k)                                               &
+      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                          &
+      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,              &
+      !$omp         cylindrical_velocity, gamma_m, proj_factor,                &
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                      &
+      !$omp device(sim%my_gpu_id)                                                                    
 #endif
-#ifdef CALC_EBPSIU_ENHANCED
-      !$omp        elm_vertex, elm_size, elm_neighbours, n_elements,              &
-      !$omp        nodes_x, nodes_values, nodes_deltas,                           &
-#endif
-      !$omp        last_particle_alive_idx, n_sort)                               &
-      !$omp private(ifail, j, k)                                                  &
-      !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                             &
-      !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,                 &
-      !$omp         cylindrical_velocity, gamma_m, proj_factor,                   &
-#ifdef USE_COUNTERS
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor, prev_elm)               &
-#else
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                         &
-#endif
-      !$omp                                                                    
-#endif
-      do j=1, last_particle_alive_idx
-        do k=1,nstep_particles/n_sort
+      do j=1, alive_particle_count
+        do k=1, nstep_particles/n_sort
         
-          if (p_i_elm(j) .le. 0) cycle
+          if (particles_SoA%i_elm(j) .le. 0) cycle
 
           ! HH_s and HH_t are not used
-          call basisfunctions(p_st(1,j), p_st(2,j), HH, HH_s, HH_t)
-          call mode_moivre(p_x(3,j), HZ)
+          call basisfunctions(particles_SoA%st(1,j), particles_SoA%st(2,j), HH, HH_s, HH_t)
+          call mode_moivre(particles_SoA%x(3,j), HZ)
 
           ! Determines velocity in cylindrical coordinates
-          cylindrical_momentum = vector_cartesian_to_cylindrical(p_x(3,j), p_p(:,j))
+          cylindrical_momentum = vector_cartesian_to_cylindrical(particles_SoA%x(3,j), particles_SoA%p(:,j))
           cylindrical_velocity = cylindrical_momentum / &
                                   sqrt(dot_product(cylindrical_momentum,cylindrical_momentum)/SPEED_OF_LIGHT**2 + group_mass**2)
 
-          ! Uncomment for PCS
-          !> TODO: check if a function specific for the linear fields is needed  
-          !> TODO: when calling interp_PRZ, exp and complex builtins are called. some optimization?
-          !> TODO: a lot of computation is done in this function, can we optimize it? 
 #ifdef CALC_EBPSIU_ENHANCED
-          call calc_EBpsiU_linear_gpu_inlined_enhanced(nodes_x, nodes_values, nodes_deltas, elm_vertex, elm_size, fields%time_now, &
-                                      fields%time_prev, fields%static, fields%flag_zero_dpsidt,                                    &
-                                        sim_time, p_i_elm(j), p_st(:,j), p_x(3,j), E, B, psi, U)
+          call calc_EBpsiU_linear_gpu_enhanced(fields, sim_time, particles_SoA%i_elm(j), particles_SoA%st(:,j), particles_SoA%x(3,j), E, B, psi, U)
 #else
-          call calc_EBpsiU_linear_gpu_inlined(fields%node_list, fields%element_list, fields%time_now,  &
-                                      fields%time_prev, fields%static, fields%flag_zero_dpsidt,     &
-                                        sim_time, p_i_elm(j), p_st(:,j), p_x(3,j), E, B, psi, U)
+          call calc_EBpsiU_linear_gpu(fields, sim_time, particles_SoA%i_elm(j), particles_SoA%st(:,j), particles_SoA%x(3,j), E, B, psi, U)
 #endif
           ! norm2 is really slow on GPU
           !B_norm2 = B/norm2(B)
@@ -608,77 +472,46 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
           v_par   = dot_product(cylindrical_velocity, B_norm2)
           !v_perp  = norm2(cylindrical_velocity - v_par * B_norm2)
           v_perp = sqrt(dot_product(cylindrical_velocity - v_par * B_norm2, cylindrical_velocity - v_par * B_norm2))
-
-#ifdef USE_COUNTERS
-          v_par_counter(j) = v_par
-          v_perp_counter(j) = v_perp
-#endif
-
           gamma_m = sqrt(MASS_ELECTRON**2 + dot_product(cylindrical_momentum,cylindrical_momentum)*ATOMIC_MASS_UNIT**2/SPEED_OF_LIGHT**2)
 
           v_Ppar  = gamma_m * v_par**2 * MU_ZERO
           v_Pperp = gamma_m * v_perp**2 / 2.d0 * MU_ZERO
-          v_jPhi  = - real(p_q(j), 8) * EL_CHG * cylindrical_velocity(3) * p_x(1,j) * MU_ZERO
+          v_jPhi  = - real(particles_SoA%q(j), 8) * EL_CHG * cylindrical_velocity(3) * particles_SoA%x(1,j) * MU_ZERO
               
 
           do n=1,n_degrees
             do m=1,n_vertex_max
-#ifdef CALC_EBPSIU_ENHANCED
-              proj_factor = HH(m,n) * elm_size(p_i_elm(j),m,n) * p_weight(j)
-#else
-              proj_factor = HH(m,n) * fields%element_list%element(p_i_elm(j))%size(m,n) * p_weight(j)
-#endif
+              ! TODO: CHANGE IT WITH SOA
+              proj_factor = HH(m,n) * fields%element_list%element(particles_SoA%i_elm(j))%size(m,n) * particles_SoA%weight(j)
 
               do i_tor = 1,n_tor
 #ifdef USE_RHS_INV
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar*proj_factor
+                feedback_rhs(particles_SoA%i_elm(j),P_par_idx_kin,i_tor,m,n) =  feedback_rhs(particles_SoA%i_elm(j),P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),P_perp_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Pperp*proj_factor
+                feedback_rhs(particles_SoA%i_elm(j),P_perp_idx_kin,i_tor,m,n) =  feedback_rhs(particles_SoA%i_elm(j),P_perp_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Pperp*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(p_i_elm(j),j_Phi_idx_kin,i_tor,m,n) =  feedback_rhs(p_i_elm(j),j_Phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi*proj_factor
+                feedback_rhs(particles_SoA%i_elm(j),j_phi_idx_kin,i_tor,m,n) =  feedback_rhs(particles_SoA%i_elm(j),j_phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi*proj_factor
                 !$omp end atomic
 #else
                 !$omp atomic update
-                feedback_rhs(n,m,p_i_elm(j),i_tor,P_par_idx_kin)  =  feedback_rhs(n,m,p_i_elm(j),i_tor,P_par_idx_kin) + HZ(i_tor)*v_Ppar*proj_factor
+                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_par_idx_kin)  =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_par_idx_kin) + HZ(i_tor)*v_Ppar*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(n,m,p_i_elm(j),i_tor,P_perp_idx_kin) =  feedback_rhs(n,m,p_i_elm(j),i_tor,P_perp_idx_kin) + HZ(i_tor)*v_Pperp*proj_factor
+                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_perp_idx_kin) =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_perp_idx_kin) + HZ(i_tor)*v_Pperp*proj_factor
                 !$omp end atomic
                 !$omp atomic update
-                feedback_rhs(n,m,p_i_elm(j),i_tor,j_Phi_idx_kin)  =  feedback_rhs(n,m,p_i_elm(j),i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi*proj_factor
+                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,j_Phi_idx_kin)  =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi*proj_factor
                 !$omp end atomic
 #endif
               enddo !< n_tor
             enddo !< n_vertex_max
           enddo !< degrees
 
-#ifdef USE_COUNTERS
-          prev_elm = p_i_elm(j)
-#endif
-
-
-!#ifdef ENABLE
-
-#ifdef CALC_EBPSIU_ENHANCED
-          call volume_preserving_push_jorek_gpu_SoA_enhanced(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j),  nodes_x, nodes_values, nodes_deltas, &
-                        elm_vertex, elm_size, elm_neighbours, n_elements, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
-                        group_mass, sim_time, tstep_part_adj, ifail, E, B)
-#else
-          call volume_preserving_push_jorek_gpu_SoA(p_x(:,j), p_p(:,j), p_st(:,j), p_i_elm(j), p_q(j), fields%node_list, &
-                        fields%element_list, fields%time_now, fields%time_prev, fields%static, fields%flag_zero_dpsidt, &
-                        group_mass, sim_time, tstep_part_adj, ifail)
-#endif
-
-!#endif
-
-#ifdef USE_COUNTERS
-          if (prev_elm /= p_i_elm(j)) then
-            jumps_counter(j) = jumps_counter(j) + 1
-          end if
-#endif
+          call volume_preserving_push_jorek_gpu(particles_SoA%x(:,j), particles_SoA%p(:,j), particles_SoA%st(:,j), particles_SoA%i_elm(j), particles_SoA%q(j), &
+                        fields, group_mass, sim_time, tstep_part_adj, ifail)
 
         end do !< steps
       end do !< particles
@@ -696,51 +529,14 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj)
     endif
 
     end select ! select type (fields)
+    end select ! select type (particles)
     
     
     !> ------------------COPY BACK---------------------
     !> copy the SoA data structures back to the particles
-    do j=1,last_particle_alive_idx
-#ifdef USE_ORDERING
-      particles(sorted_indices(j))%x = p_x(:,j)    
-      particles(sorted_indices(j))%p = p_p(:,j)
-      particles(sorted_indices(j))%st = p_st(:,j)
-      particles(sorted_indices(j))%i_elm = p_i_elm(j)
-#else
-      particles(j)%x = p_x(:,j)    
-      particles(j)%p = p_p(:,j)
-      particles(j)%st = p_st(:,j)
-      particles(j)%i_elm = p_i_elm(j)
-#endif
-    enddo !< copy
+    call copy_particles_from_SoA(sim%groups(group_num)%particles, sim%groups(group_num)%particles_SoA)
 
     enddo !< n_sort
-
-#ifdef USE_COUNTERS
-    call write_simulation_counters_hdf5(sim, "sim_counters.h5", jumps_counter, v_perp_counter, v_par_counter, p_p, p_x)
-#endif 
-
-    end select ! select type (particles)
-
-    !> ------------------CLEANING---------------------
-
-
-    !> deallocate SoA data structures
-    deallocate(p_x);      deallocate(p_p);      deallocate(p_st)
-    deallocate(p_weight); deallocate(p_i_elm);  deallocate(p_q)
-#ifdef USE_ORDERING
-    deallocate(sorted_indices)
-#endif
-#ifdef CALC_EBPSIU_ENHANCED
-     !> deallocate SoA 
-     deallocate(elm_vertex);  deallocate(elm_size)
-     deallocate(nodes_x);     deallocate(nodes_values); deallocate(nodes_deltas);
-#endif
-#ifdef USE_COUNTERS
-    !> deallocate counters
-    deallocate(jumps_counter); deallocate(v_par_counter); deallocate(v_counter)
-#endif
-
   end subroutine evolve_REs_gpu
 
 

@@ -45,6 +45,13 @@ module data_structure
   
   end type type_node
 
+  type type_node_list_SoA !< type definition of a node (i.e. a vertex) in Structure of Arrays format
+    integer                                    :: n_nodes  !< number of nodes in the list
+    real*8, dimension(:,:,:,:), allocatable    :: x        !< x,y,z coordinates of points and additional nodal geometry
+    real*8, dimension(:,:,:,:), allocatable    :: values   !< Variable values and derivatives (contiguous)
+    real*8, dimension(:,:,:,:), allocatable    :: deltas   !< Change of variable values and derivatives in last timestep (contiguous)
+  end type type_node_list_SoA
+
   type type_node_list                                                        !< type definition of a list of nodes
     integer                                       :: n_nodes                 !< the number of nodes in the list
     integer                                       :: n_dof                   !< the total number of degrees of freedom
@@ -75,6 +82,13 @@ module data_structure
 #endif
     integer :: color                              !< Color of the element (locally relevant)
   end type type_element
+
+  type type_element_list_SoA !< type definition for one elements in Structure of Arrays format
+    integer :: n_elements                         !< number of elements in the list
+    integer, dimension(:,:), allocatable :: vertex               !< nodes of the corners
+    integer, dimension(:,:), allocatable :: neighbours           !< neighbouring elements
+    real*8, dimension(:,:,:), allocatable :: size               !< size of vectors at each vertex of the element
+  end type type_element_list_SoA
 
   type type_element_list                          !< type definition for a list of elements
     integer :: n_elements                         !< number of elements in the list
@@ -332,6 +346,72 @@ contains
     enddo
 
   end subroutine make_deep_copy_node_list
+
+  subroutine init_node_list_SoA(node_list_SoA, node_list)
+    implicit none
+    type(type_node_list_SoA), intent(inout) :: node_list_SoA       !< the node list in SoA format
+    type(type_node_list), intent(in)        :: node_list     !< the node list in AoS format
+    integer   :: j
+
+    node_list_SoA%n_nodes = node_list%n_nodes
+    
+    !> ATTENTION: this order of allocation follows the gpu implementation
+    allocate(node_list_SoA%x(n_coord_tor,n_degrees,n_dim,node_list%n_nodes))
+    allocate(node_list_SoA%values(n_tor,n_degrees,n_var,node_list%n_nodes))
+    allocate(node_list_SoA%deltas(n_tor,n_degrees,n_var,node_list%n_nodes))
+    
+    do j = 1,node_list%n_nodes
+      node_list_SoA%x(:,:,:,j)       = node_list%node(j)%x(:,:,:)
+      node_list_SoA%values(:,:,:,j)  = node_list%node(j)%values(:,:,:)
+      node_list_SoA%deltas(:,:,:,j)  = node_list%node(j)%deltas(:,:,:)
+    enddo
+
+  end subroutine init_node_list_SoA
+
+  subroutine dealloc_node_list_SoA(node_list_SoA)
+    implicit none
+    type(type_node_list_SoA), intent(inout)    :: node_list_SoA
+
+    if (allocated(node_list_SoA%x)) then
+      deallocate(node_list_SoA%x)
+      deallocate(node_list_SoA%values)
+      deallocate(node_list_SoA%deltas)
+    endif
+
+  end subroutine dealloc_node_list_SoA 
+
+  subroutine init_element_list_SoA(element_list_SoA, element_list)
+    implicit none
+    type(type_element_list_SoA), intent(inout)    :: element_list_SoA       !< the element list in SoA format
+    type(type_element_list), intent(in)      :: element_list     !< the element list in AoS format
+    integer   :: j
+
+    element_list_SoA%n_elements = element_list%n_elements
+
+    !> ATTENTION: this order of allocation follows the gpu implementation
+    allocate(element_list_SoA%vertex(element_list%n_elements,n_vertex_max))
+    allocate(element_list_SoA%neighbours(element_list%n_elements,n_vertex_max))
+    allocate(element_list_SoA%size(n_vertex_max,n_degrees,element_list%n_elements))
+
+    do j = 1,element_list%n_elements
+      element_list_SoA%vertex(j,:)     = element_list%element(j)%vertex(:)
+      element_list_SoA%neighbours(j,:) = element_list%element(j)%neighbours(:)
+      element_list_SoA%size(:,:,j)     = element_list%element(j)%size(:,:)
+    enddo
+
+  end subroutine init_element_list_SoA
+
+  subroutine dealloc_element_list_SoA(element_list_SoA)
+    implicit none
+    type(type_element_list_SoA), intent(inout)    :: element_list_SoA
+
+    if (allocated(element_list_SoA%vertex)) then
+      deallocate(element_list_SoA%vertex)
+      deallocate(element_list_SoA%neighbours)
+      deallocate(element_list_SoA%size)
+    endif
+
+  end subroutine dealloc_element_list_SoA
 
   subroutine init_threads()
 #ifdef _OPENMP

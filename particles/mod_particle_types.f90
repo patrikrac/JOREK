@@ -17,10 +17,13 @@ module mod_particle_types
   public :: particle_gc, particle_fieldline
   public :: particle_kinetic_relativistic, particle_gc_relativistic
   public :: particle_gc_vpar, particle_gc_Qin
+  public :: particle_SoA_base, particle_SoA_kinetic_relativistic
   public :: particle_get_q
   public :: copy_particle
   public :: copy_particle_base
   public :: copy_particle_kinetic_leapfrog
+  public :: copy_particles_to_SoA, copy_particles_from_SoA
+  public :: reorder_particles
   public :: codify_particle_type
   public :: find_active_particle_id
   public :: particle_arrays_from_list,particle_list_from_arrays
@@ -65,6 +68,17 @@ module mod_particle_types
     procedure :: copy => copy_particle
     generic :: assignment(=) => copy
   end type particle_base
+
+  !> Structure of Arrays base type for all other particles. 
+  !> For multidimensional arrays, the last index always indicates the particle index.
+  type, abstract :: particle_SoA_base
+    real*8,     allocatable, dimension(:,:) :: x          !< particle position in real space
+    real*8,     allocatable, dimension(:,:) :: st         !< particle position in the element
+    real*8,     allocatable, dimension(:)     :: weight     !< weight (i.e. number of particles)
+    integer*4,  allocatable, dimension(:)     :: i_elm      !< index in element_list. Negative indices indicate lost particles on the edge of - that element.
+    integer*4,  allocatable, dimension(:)     :: i_life     !< particle lifetime index 
+    real*4,     allocatable, dimension(:)     :: t_birth    !< birth time of this particle
+  end type particle_SoA_base
 
   !> A simple type just for fieldline tracing in two-step methods (Adams Bashforth) or for forward euler
   type, extends(particle_base) :: particle_fieldline
@@ -120,6 +134,12 @@ module mod_particle_types
     real(kind=8),dimension(3) :: p !< Momentum in Cartesian coordinates (p_x,p_y,p_z) in [AMU*m/s]
     integer(kind=1)           :: q !< charge [e]
  end type particle_kinetic_relativistic
+
+  !> Structure of Arrays version of the relativistic kinetic particle type
+  type, extends(particle_SoA_base) :: particle_SoA_kinetic_relativistic
+      real(kind=8),     allocatable, dimension(:,:) :: p !< Momentum in Cartesian coordinates (p_x,p_y,p_z) in [AMU*m/s]
+      integer(kind=1),  allocatable, dimension(:)   :: q !< charge [e]
+  end type particle_SoA_kinetic_relativistic
 
  !> This particle type is used for computing the guiding center trajectory of a
  !> relativistic particle. GC position and momentum are given at the time (\t\)
@@ -316,6 +336,129 @@ contains
       end select
     end select
   end subroutine copy_particle
+
+  !> Reorder the particles according to a new array of indices
+  subroutine reorder_particles(particle_list, new_order)
+    class(particle_base), allocatable, dimension(:), intent(inout) :: particle_list
+    integer, dimension(:), intent(in) :: new_order
+    integer :: i
+    class(particle_base), allocatable, dimension(:) :: particle_list_copy
+    
+    ! Create a copy of the original particle list
+    call copy_particle_list(particle_list_copy, particle_list)
+
+    ! Reorder the particles based on new_order
+    do i = 1, size(particle_list)
+      particle_list(i) = particle_list_copy(new_order(i))
+    end do
+
+    deallocate(particle_list_copy)
+  end subroutine reorder_particles
+
+
+  !> allocate an empty array of a specified particle type 
+  subroutine copy_particle_list(particle_list_copy, particle_list_in)
+    implicit none
+
+    class(particle_base), allocatable, dimension(:), intent(in)  :: particle_list_in
+    class(particle_base), allocatable, dimension(:), intent(out) :: particle_list_copy
+    integer :: n_particles, j
+
+    n_particles = size(particle_list_in)
+
+    select type (particle_list_in)
+    type is (particle_kinetic)
+      allocate(particle_kinetic::particle_list_copy(n_particles))
+    type is (particle_kinetic_leapfrog)
+      allocate(particle_kinetic_leapfrog::particle_list_copy(n_particles))
+    type is (particle_gc)
+      allocate(particle_gc::particle_list_copy(n_particles))
+    type is (particle_gc_vpar)
+      allocate(particle_gc_vpar::particle_list_copy(n_particles))
+    type is (particle_gc_Qin)
+      allocate(particle_gc_Qin::particle_list_copy(n_particles))
+    type is (particle_fieldline)
+      allocate(particle_fieldline::particle_list_copy(n_particles))
+    type is (particle_kinetic_relativistic)
+      allocate(particle_kinetic_relativistic::particle_list_copy(n_particles))
+    type is (particle_gc_relativistic)
+      allocate(particle_gc_relativistic::particle_list_copy(n_particles))
+    class default
+      write(*,*) "ERROR: Unsupported particle type in copy_particle_list"
+      stop
+    end select
+
+    do j=1,n_particles
+      particle_list_copy(j) = particle_list_in(j)
+    end do
+  end subroutine copy_particle_list
+
+
+  !> Copy particles from an Array of Structures to a Structure of Arrays
+  subroutine copy_particles_to_SoA(particle_SoA_out, particle_list_in)
+    class(particle_base), dimension(:), intent(in)  :: particle_list_in
+    class(particle_SoA_base), intent(inout)        :: particle_SoA_out
+    integer :: n_particles, i
+
+    n_particles = size(particle_list_in)
+
+    do i=1,n_particles
+      particle_SoA_out%x(:,i)       = particle_list_in(i)%x
+      particle_SoA_out%st(:,i)      = particle_list_in(i)%st
+      particle_SoA_out%weight(i)    = particle_list_in(i)%weight
+      particle_SoA_out%i_elm(i)     = particle_list_in(i)%i_elm
+      particle_SoA_out%i_life(i)    = particle_list_in(i)%i_life
+      particle_SoA_out%t_birth(i)   = particle_list_in(i)%t_birth
+    end do
+
+    select type (p_list => particle_list_in)
+    type is (particle_kinetic_relativistic)
+      select type (p_SoA => particle_SoA_out)
+      type is (particle_SoA_kinetic_relativistic)
+        do i=1,n_particles
+          p_SoA%p(:,i) = p_list(i)%p
+          p_SoA%q(i)    = p_list(i)%q
+        end do
+      class default
+        write(*,*) "ERROR: Unsupported particle type in copy_particles_to_SoA"
+        stop
+      end select
+    end select
+
+  end subroutine copy_particles_to_SoA
+
+  !> Copy particles from a Structure of Arrays to an Array of Structures
+  subroutine copy_particles_from_SoA(particle_list_out, particle_SoA_in)
+    class(particle_base), dimension(:), intent(inout)  :: particle_list_out
+    class(particle_SoA_base), intent(in)        :: particle_SoA_in
+    integer :: n_particles, i
+
+    n_particles = size(particle_SoA_in%i_elm)
+
+    do i=1,n_particles
+      particle_list_out(i)%x       = particle_SoA_in%x(:,i)
+      particle_list_out(i)%st      = particle_SoA_in%st(:,i)
+      particle_list_out(i)%weight    = particle_SoA_in%weight(i)
+      particle_list_out(i)%i_elm     = particle_SoA_in%i_elm(i)
+      particle_list_out(i)%i_life    = particle_SoA_in%i_life(i)
+      particle_list_out(i)%t_birth   = particle_SoA_in%t_birth(i)
+    end do
+
+    select type (p_SoA => particle_SoA_in)
+    type is (particle_SoA_kinetic_relativistic)
+      select type (p_list => particle_list_out)
+      type is (particle_kinetic_relativistic)
+        do i=1,n_particles
+          p_list(i)%p = p_SoA%p(:,i)
+          p_list(i)%q = p_SoA%q(i)
+        end do
+      class default
+        write(*,*) "ERROR: Unsupported particle type in copy_particles_from_SoA"
+        stop
+      end select
+    end select
+
+  end subroutine copy_particles_from_SoA
 
   !> codify_single_particle_type returns a codified 
   !> particle type for a particle
