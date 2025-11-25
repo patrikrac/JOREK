@@ -44,14 +44,22 @@ contains
     real*8, intent(in)                                        :: tstep_part_adj
     
     real*8,allocatable :: feedback_rhs(:,:,:,:,:)
-#ifdef USE_RHS_INV
+    
+    !> feedback rhs inverse for REs
     real*8,allocatable :: feedback_rhs_inv(:,:,:,:,:)
     integer :: n, m, i_elm, i_tor
-#endif
+
     type (type_node_list),         pointer :: feedback_nodelist
     type (type_element_list),      pointer :: feedback_element_list
     type (particle_group),         pointer :: part_group
     real*8 :: start_time, end_time, tot_time(3)
+
+#ifdef USE_GPU_HYBRID
+    !> hybrid GPU-CPU specific
+    integer             :: start_idx
+    real*8              :: percentage_particles_on_gpu
+    real*8, allocatable :: feedback_rhs_inv_hybrid(:,:,:,:,:)
+#endif
 
     integer :: alive_particle_count, j
 
@@ -76,8 +84,10 @@ contains
     feedback_element_list => jorek_feedback%element_list
     feedback_rhs       = 0.d0
 
-#ifdef USE_RHS_INV
+    !> allocate inverse feedback rhs
     allocate(feedback_rhs_inv(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+#ifdef USE_GPU_HYBRID
+    allocate(feedback_rhs_inv_hybrid(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
 #endif
 
     alive_particle_count = size(sim%groups(group_num)%particles,1)
@@ -108,13 +118,28 @@ contains
       call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, imp_q_idx)
       case ('rep')
 #ifdef USE_GPU
-#ifdef USE_RHS_INV
+#ifdef USE_GPU_HYBRID
+      ! prepare data for GPU
+      percentage_particles_on_gpu = 97.d0 ! TODO: move to input file
+      alive_particle_count = int(real(size(sim%groups(group_num)%particles,1),8) * percentage_particles_on_gpu / 100.d0)
+      start_idx = alive_particle_count + 1
+
+      if (sim%my_id .eq. 0) then
+        write(*,*) 'INFO: Using hybrid GPU-CPU RE evolution'
+        write(*,*) 'INFO: Evolving ', alive_particle_count, ' particles on GPU'
+        write(*,*) 'INFO: Evolving ', size(sim%groups(group_num)%particles,1) - alive_particle_count, ' particles on CPU'
+      endif
+
       call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj, alive_particle_count)
+      call evolve_REs(sim, group_num, feedback_rhs_inv_hybrid, rng, tstep_part_adj, start_idx)
+
+      !> wait for GPU to finish
+      !$omp taskwait
 #else
-      call evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, alive_particle_count)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj, alive_particle_count)
 #endif
 #else
-      call evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+      call evolve_REs(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj)
 #endif
       case default
       write(*,*) "ERROR: Unknown coupling scheme: '", part_group%coupling_scheme, "' found for group '", part_group%id, "'"
@@ -133,27 +158,6 @@ contains
     call gpu_test(sim, group_num, feedback_rhs)
 #endif
 
-#ifdef USE_RHS_INV
-    start_time = MPI_WTIME()
-    do n=1,n_degrees
-      do m=1,n_vertex_max
-        do i_elm=1,sim%fields%element_list%n_elements
-          do i_tor=1,n_tor
-            feedback_rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n)
-            feedback_rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n)
-            feedback_rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n)
-          enddo
-        enddo
-      enddo
-    enddo
-    end_time = MPI_WTIME()
-    tot_time = mpi_minmeanmax(end_time-start_time)
-    if (sim%my_id .eq. 0) then
-      write(*,"(A,3f10.3,A)") , "Time taken for feedback_rhs reconstruction finished in (min/mean/max): ", tot_time, " seconds"
-    endif
-
-    deallocate(feedback_rhs_inv) 
-#endif
 
     ! ================================= CONSTRUCT PROJECTION RHS =======================================
     !> enter gathered rhs into jorek_feedback
@@ -178,20 +182,43 @@ contains
 
     !> rep specific projections
     if (part_group%coupling_scheme == 'rep') then
-      feedback_rhs = feedback_rhs / real(nstep_particles,8) 
-      jorek_feedback%rhs(:,:,:,:,P_par_idx_kin) = jorek_feedback%rhs(:,:,:,:,P_par_idx_kin) + feedback_rhs(:,:,:,:,P_par_idx_kin) !* TWOPI
-      jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin) = jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin) + feedback_rhs(:,:,:,:,P_perp_idx_kin) !* TWOPI
-      jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin) = jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin) + feedback_rhs(:,:,:,:,j_Phi_idx_kin) !* TWOPI
+      feedback_rhs_inv = feedback_rhs_inv / real(nstep_particles,8) 
+#ifdef USE_GPU_HYBRID
+      feedback_rhs_inv_hybrid = feedback_rhs_inv_hybrid / real(nstep_particles,8)
+#endif
+
+      do n=1,n_degrees
+        do m=1,n_vertex_max
+          do i_elm=1,sim%fields%element_list%n_elements
+            do i_tor=1,n_tor
+#ifdef USE_GPU_HYBRID
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,j_Phi_idx_kin,i_tor,m,n)
+#else
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n)
+#endif
+            enddo
+          enddo
+        enddo
+      enddo
     endif
 
     jorek_feedback%rhs_gather_time = 0.d0
+
     deallocate(feedback_rhs)
+    deallocate(feedback_rhs_inv) 
+#ifdef USE_GPU_HYBRID
+    deallocate(feedback_rhs_inv_hybrid)
+#endif
     
     if (sim%my_id .eq. 0) write(*,*) '---------- Finished evolving group: ', part_group%id, " ----------"
     
   end subroutine evolve_particle_group
 
-  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj)
+  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj,start_idx)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -206,6 +233,7 @@ contains
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
+    integer, optional                                         :: start_idx
     
     character(len=3) :: cs
 
@@ -225,6 +253,10 @@ contains
       write(*,*) 'INFO: number of timesteps           : ', nstep_particles
       write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
     endif
+
+    if (.not. present(start_idx)) then
+      start_idx = 1
+    end if
 
     n_norm   = CENTRAL_DENSITY * 1.d20                              ! (number) density normalisation
     rho_norm = CENTRAL_MASS * MASS_PROTON * n_norm                  ! rho_SI = rho_norm * rho
@@ -255,10 +287,10 @@ contains
       !$omp B_norm2, proj_factor, v_Ppar, v_Pperp, v_jPhi, v_n, i_tor, ifail, &
       !$omp cylindrical_velocity, cylindrical_momentum, v_par, v_perp, gamma_m ) &
       !$omp shared (particles, nstep_particles, tstep_part_adj, sim, group_num, rho_norm, &
-      !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin) &
+      !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin, start_idx) &
       !$omp reduction(+:feedback_rhs)
   
-      do j=1,size(particles,1)
+      do j=start_idx,size(particles,1)
         do k=1,nstep_particles
           if (j .eq. 0) write(*,*) "k = ", k
           if (particles(j)%i_elm .le. 0) exit
@@ -294,15 +326,9 @@ contains
               v_n     = proj_factor
 
               do i_tor = 1,n_tor
-                feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) + HZ(i_tor)*v_Ppar
-                feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) + HZ(i_tor)*v_Pperp
-                feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi
-
-                !> inverse implementation from Hannes (TODO: reverse data structure of the projections generally)
-                ! feedback_rhs_inv(P_par_idx_kin,i_tor,particles(j)%i_elm,m,n) = feedback_rhs_inv(P_par_idx_kin,i_tor,particles(j)%i_elm,m,n) + HZ(i_tor)*v_Ppar
-                ! feedback_rhs_inv(P_perp_idx_kin,i_tor,particles(j)%i_elm,m,n) = feedback_rhs_inv(P_perp_idx_kin,i_tor,particles(j)%i_elm,m,n) + HZ(i_tor)*v_Pperp
-                ! feedback_rhs_inv(j_Phi_idx_kin,i_tor,particles(j)%i_elm,m,n) = feedback_rhs_inv(j_Phi_idx_kin,i_tor,particles(j)%i_elm,m,n) + HZ(i_tor)*v_jPhi
-
+                feedback_rhs(particles(j)%i_elm,P_par_idx_kin,i_tor,m,n) = feedback_rhs(particles(j)%i_elm,P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar
+                feedback_rhs(particles(j)%i_elm,P_perp_idx_kin,i_tor,m,n) = feedback_rhs(particles(j)%i_elm,P_perp_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Pperp
+                feedback_rhs(particles(j)%i_elm,j_Phi_idx_kin,i_tor,m,n) = feedback_rhs(particles(j)%i_elm,j_Phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi
               enddo
             enddo
           enddo
@@ -340,8 +366,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
-    integer, optional, intent(in)                             :: alive_particle_count !< last particle alive index, used to avoid evolving dead particles
-
+    integer, intent(in)                                       :: alive_particle_count !< last particle alive index, used to avoid evolving dead particles
     
     character(len=3) :: cs !> TODO: not used
     integer :: particle_lost  
@@ -362,17 +387,18 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     integer                       :: n_sort, s !< Multiple sorting
     real*8                        :: start_time, end_time, tot_time(3)
 
+    !> hybrid GPU-CPU
+    integer :: gpu_token
+
     if (sim%my_id .eq. 0) then
       write(*,*) 'INFO: REs evolution executed on     : GPU'
       write(*,*) 'INFO: kernel                        : evolve_REs_gpu_SoA'
       write(*,*) 'INFO: number of timesteps           : ', nstep_particles
       write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8.d0/(1024*1024) , ' MB'
       write(*,*) 'INFO: feedback_rhs shape            : (', size(feedback_rhs,1), ',', size(feedback_rhs,2), ',', size(feedback_rhs,3), ',', size(feedback_rhs,4), ',', size(feedback_rhs,5),')' 
+      write(*,*) 'INFO: using feedback_rhs_inv'
 #ifdef USE_ORDERING
       write(*,*) 'INFO: using particle ordering'
-#endif
-#ifdef USE_RHS_INV
-      write(*,*) 'INFO: using feedback_rhs_inv'
 #endif
 #ifdef CALC_EBPSIU_ENHANCED
       write(*,*) 'INFO: using enhanced calc_EBpsiU'
@@ -419,19 +445,23 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     start_time = MPI_WTIME()
 
 #ifdef USE_GPU
-      !> TODO: the optimal way would be to allocate the SoA structures in the main, and update them before and after
-      !>       the kernel execution. 
-      !$omp target data                                                                               &
-      !$omp map(tofrom: feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                &
-      !$omp             particles_SoA%st, particles_SoA%i_elm)                                        &
+      !> TODO: Move it in the setup phase
+      !$omp target enter data                                                                         &
       !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
-      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                     &
-      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas,  &
-      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,                &
-      !$omp         fields%element_list_SoA%size,                                                      &
+      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
+      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas, &
+      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
+      !$omp         fields%element_list_SoA%size,                                                     &
       !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
       !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
-      !$omp         particles_SoA%weight, particles_SoA%q)                                  
+      !$omp         feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                    &
+      !$omp         particles_SoA%st, particles_SoA%i_elm,                                            &
+      !$omp         particles_SoA%weight, particles_SoA%q)                                            
+
+      !$omp target update to(feedback_rhs, particles_SoA%x, particles_SoA%p, &
+      !$omp         particles_SoA%p, particles_SoA%st, particles_SoA%i_elm,  &
+      !$omp         particles_SoA%weight, particles_SoA%q)                   &        
+      !$omp nowait depend(out:gpu_token)
 
       !$omp target teams distribute parallel do default(none)                  &
       !$omp shared(particles_SoA,                                              &
@@ -444,7 +474,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
       !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,              &
       !$omp         cylindrical_velocity, gamma_m, proj_factor,                &
       !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                      &
-      !$omp device(sim%my_gpu_id)                                                                    
+      !$omp device(sim%my_gpu_id)                                                 &
+      !$omp nowait depend(inout:gpu_token)
 #endif
       do j=1, alive_particle_count
         do k=1, nstep_particles/n_sort
@@ -481,11 +512,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
 
           do n=1,n_degrees
             do m=1,n_vertex_max
-              ! TODO: CHANGE IT WITH SOA
-              proj_factor = HH(m,n) * fields%element_list%element(particles_SoA%i_elm(j))%size(m,n) * particles_SoA%weight(j)
+              proj_factor = HH(m,n) * fields%element_list_SoA%size(particles_SoA%i_elm(j),m,n) * particles_SoA%weight(j)
 
               do i_tor = 1,n_tor
-#ifdef USE_RHS_INV
                 !$omp atomic update
                 feedback_rhs(particles_SoA%i_elm(j),P_par_idx_kin,i_tor,m,n) =  feedback_rhs(particles_SoA%i_elm(j),P_par_idx_kin,i_tor,m,n) + HZ(i_tor)*v_Ppar*proj_factor
                 !$omp end atomic
@@ -495,17 +524,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
                 !$omp atomic update
                 feedback_rhs(particles_SoA%i_elm(j),j_phi_idx_kin,i_tor,m,n) =  feedback_rhs(particles_SoA%i_elm(j),j_phi_idx_kin,i_tor,m,n) + HZ(i_tor)*v_jPhi*proj_factor
                 !$omp end atomic
-#else
-                !$omp atomic update
-                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_par_idx_kin)  =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_par_idx_kin) + HZ(i_tor)*v_Ppar*proj_factor
-                !$omp end atomic
-                !$omp atomic update
-                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_perp_idx_kin) =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,P_perp_idx_kin) + HZ(i_tor)*v_Pperp*proj_factor
-                !$omp end atomic
-                !$omp atomic update
-                feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,j_Phi_idx_kin)  =  feedback_rhs(n,m,particles_SoA%i_elm(j),i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi*proj_factor
-                !$omp end atomic
-#endif
               enddo !< n_tor
             enddo !< n_vertex_max
           enddo !< degrees
@@ -518,8 +536,14 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
 #ifdef USE_GPU
       !$omp end target teams distribute parallel do
 
-      !$omp end target data
+      !$omp target update                                         &
+      !$omp from(feedback_rhs, particles_SoA%x, particles_SoA%p,  &
+      !$omp             particles_SoA%st, particles_SoA%i_elm)    &
+      !$omp device(sim%my_gpu_id)                                 &                                           
+      !$omp nowait depend(in:gpu_token)
 #endif
+    
+
     
     !> End timing the sorting section
     end_time = MPI_WTIME()
