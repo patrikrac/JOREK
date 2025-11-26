@@ -109,7 +109,7 @@ end subroutine initialise
 !> from the input file.
 subroutine sanity_checks(my_id, n_cpu, mpi_required, mpi_provided)
 #include "mod_parameters.h"
-!use mod_parameters, n_plane
+  use mod_parameters, only: n_var
   use phys_module
   use gauss
 

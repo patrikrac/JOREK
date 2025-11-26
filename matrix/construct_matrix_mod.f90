@@ -1,7 +1,7 @@
 module construct_matrix_mod
 
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees_1d
+use mod_parameters, only: n_var
 
 implicit none
 
@@ -18,7 +18,7 @@ contains
 
     ! --- Modules
 #include "mod_parameters.h"
-!use mod_parameters, unified_element_matrix
+    use mod_parameters,           only : unified_element_matrix
     use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
     USE data_structure,           only : type_element, type_node, type_node_list, thread_struct
     use mod_boundary_matrix_open, only : boundary_matrix_open
@@ -356,7 +356,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: omp_nthreads, omp_tid, n_tor_local
   integer                           :: node_out(n_vertex_max)
 #ifdef USE_GPU
-  integer                           :: node_out_batch(n_vertex_max, n_batch_elms_max)
+  integer                           :: node_out_batch(n_vertex_max,n_batch_elms_max)
 #endif
   integer                           :: i_father, inode_father, ios
   integer                           :: ilarge_vp, in, ivertex, iorder, ivar, itor, jvertex, jorder, jvar, jtor
@@ -474,9 +474,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
 #ifdef USE_GPU
-
-  !!$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
-
+  
+  ! if (a_mat%allocated) then
+  !       !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+  
+  !       call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
+  !       call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
+  !       call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
+  !       a_mat%allocated = .false.  
+  ! endif
   ! --- Memory allocation on GPU
 
   if (.not. a_mat%allocated) then
@@ -671,11 +677,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
 
-
   ! Second stage ===============================================
   ! Assembly into the global matrix
 #ifdef USE_GPU
-    !$omp target teams distribute map(to: element_list%element, node_list%node, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
+    !$omp target teams distribute map(to: element_list%element(:), node_list%node(:), a_mat%ijA_size(:), a_mat%irn_jcn(:,:), a_mat%ijA_index(:,:), a_mat%irn(:), a_mat%jcn(:), a_mat%val(:), rhs_local(:), gpu_struct%RHS(:,:), gpu_struct%ELM(:,:,:)) &
     !$omp                         private(ife, ielm, element, node_out, i, inode1, i_order, index_node1, index_large_i, j, index_ij, k, knode, k_order, index_node2, index_large_k, ijA_position, l, index_kl, ilarge2)
     do ife = 1, group_size(ib)
 
@@ -763,7 +768,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       
 #ifdef USE_GPU
                       !$omp atomic update
-                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl, ife)
+                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl,ife)
 #else
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
                         thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
@@ -934,7 +939,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   
   ! --- Free the buffers (ELM-RHS etc.) 
 #ifdef USE_GPU
-  !call del_gpu_buffer()
+  call del_gpu_buffer()
+  gpu_struct%allocated = .false.
 #else
   call del_thread_buffers()
 #endif
@@ -950,7 +956,7 @@ end subroutine construct_matrix
 subroutine  decrypt_index(ind, ivertex, iorder, ivar, itor)
 
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
+  use mod_parameters, only: n_var
 
   integer, intent(in)  :: ind     !< Element matrix index
   integer, intent(out) :: ivertex !< Vertex index

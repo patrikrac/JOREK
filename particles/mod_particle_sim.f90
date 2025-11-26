@@ -57,7 +57,6 @@ subroutine initialize(sim,num_groups,skip_jorek2help,my_id,n_cpu,do_jorek_init_i
   use mod_mpi_tools,     only: init_mpi_threads
   use mod_mpi_tools,     only: get_mpi_wtime
 #include "mod_parameters.h"
-!use mod_parameters, n_period
   use phys_module,       only: mode
   use basis_at_gaussian, only: initialise_basis
   use data_structure,    only: init_threads, nbthreads

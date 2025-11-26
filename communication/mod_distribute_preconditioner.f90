@@ -24,7 +24,7 @@ contains
   subroutine update_pc_mat(pc, a_mat, sim)
 
 #include "mod_parameters.h"
-!use mod_parameters, n_var
+    use mod_parameters, only: n_var
     use mpi_mod
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
@@ -229,7 +229,7 @@ contains
     use mpi_mod
     use mod_integer_types
 #include "mod_parameters.h"
-!use mod_parameters, n_var
+    use mod_parameters, only: n_var
     use data_structure, only: type_SP_MATRIX, type_PRECOND    
     
     implicit none
@@ -375,7 +375,7 @@ contains
     use mpi_mod
     use mod_integer_types
 #include "mod_parameters.h"
-!use mod_parameters, n_var
+use mod_parameters, only: n_var
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS    
     
     implicit none

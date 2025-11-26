@@ -31,7 +31,7 @@ module live_data3
   subroutine init_live_data3()
     
 #include "mod_parameters.h"
-!use mod_parameters, n_var
+    use mod_parameters, only: n_var
     use phys_module,   only: produce_live_data, mode, mode_type, xpoint, xcase
     
     implicit none

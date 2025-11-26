@@ -29,7 +29,6 @@ module out_save_module
     use hdf5
 #endif
 #include "mod_parameters.h"
-!use mod_parameters, n_period
     use phys_module, only: tstep, heatsource, particlesource, &
          eta, eta_num, visco, visco_num, visco_par, visco_par_num, &
          tauIC, gamma_sheath, numfmt

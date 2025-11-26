@@ -6,7 +6,7 @@ subroutine update_values(element_list, node_list, rhs_vec)
 use data_structure, only: type_element_list, type_node_list, type_RHS
 use phys_module, only: keep_n0_const, treat_axis
 #include "mod_parameters.h"
-!use mod_parameters, n_vertex_max
+use mod_parameters, only: n_var
 use mod_basisfunctions
 use mod_axis_treatment
 

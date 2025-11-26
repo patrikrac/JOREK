@@ -2,7 +2,6 @@
 subroutine det_modes()
   
 #include "mod_parameters.h"
-!use mod_parameters, n_coord_period
   use phys_module, only: mode, mode_type, mode_coord, mode_coord_type
   
   implicit none

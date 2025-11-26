@@ -3,7 +3,6 @@ module mod_interp
 use data_structure
 use mod_basisfunctions
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
 use phys_module, only: mode, mode_coord
 implicit none
 private

@@ -855,9 +855,8 @@ end function sup_pdf_uniform
 !>   pdf: (real8) value of the probability density 
 function pdf_current_density_uniform_phase(nx,x,st,time,i_elm,fields,&
 x_min,x_max,n_real_param,real_param,n_int_param,int_param) result(pdf)
-#include "mod_model_settings.h"
   use constants,          only: MU_ZERO,EL_CHG,SPEED_OF_LIGHT
-  !use mod_model_settings, only: var_zj
+  use mod_model_settings, only: var_zj
   use mod_interp,         only: interp_PRZ
   use mod_fields,         only: fields_base
   implicit none
@@ -907,9 +906,9 @@ end function pdf_current_density_uniform_phase
 !>   sup_pdf:      (real8) value of the probability density upper bound
 function sup_pdf_current_density_uniform_phase(nx,x_min,x_max,fields,&
 n_real_param,real_param,n_int_param,int_param) result(sup_pdf)
-#include "mod_model_settings.h"
+!#include "mod_model_settings.h"
   use constants,          only: SPEED_OF_LIGHT,EL_CHG,MU_ZERO
-  !use mod_model_settings, only: n_var,var_zj
+  use mod_model_settings, only: n_var,var_zj
   use mod_fields,         only: fields_base
   implicit none
   !> Inputs:

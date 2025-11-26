@@ -28,7 +28,7 @@ subroutine test_basisfunctions_2D_1_basisfunctions_2D_2
   use gauss
   use mod_basisfunctions
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
+  use mod_parameters, only: n_var
 
   integer :: k, l, m, n
   real*8  :: s, t
@@ -63,7 +63,7 @@ subroutine test_basisfunctions_2D_vs_transpose
   use gauss
   use mod_basisfunctions
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
+use mod_parameters, only: n_var
 
   integer :: k, l, m, n
   real*8  :: s, t
@@ -94,7 +94,7 @@ end subroutine test_basisfunctions_2D_vs_transpose
 subroutine test_basisfunction_properties
   use mod_basisfunctions
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
+use mod_parameters, only: n_var
 
   integer :: j, k
   real*8  :: s, t

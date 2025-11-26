@@ -10,8 +10,6 @@ OBJDIR := .obj
 DEPDIR := .dep
 $(shell mkdir -p $(MODDIR) $(OBJDIR) $(DEPDIR) >/dev/null)
 INCLUDES += -I$(MODDIR)
-# Add the model folder
-INCLUDES += -Imodels/$(MODEL)
 
 # Detect the compiler vendors (sort to remove duplicates)
 F_COMPILER_FAMILY :=$(sort $(shell $(FC) --version | grep -oim 1 'intel\|nvidia\|gcc\|gnu\|amd' | tr A-Z a-z | sed 's/gcc/gnu/'))
@@ -239,7 +237,7 @@ ifeq (1, $(USE_GPU))
   else ifeq ($(COMPILER_FAMILY), gnu)
     FLAGS += -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), amd)
-    FLAGS += --offload-arch=gfx942
+    FLAGS += --offload-arch=gfx942:xnack-
     LIBS     := $(LIBS) -L$(AMDLLVM_HOME)/lib/llvm/lib -lomptarget -lflang_rt.hostdevice
   endif
 

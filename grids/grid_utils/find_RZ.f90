@@ -55,7 +55,6 @@ use data_structure
 use mod_interp, only: interp_RZP
 use constants, only: pi
 #include "mod_parameters.h"
-!use mod_parameters, n_plane
 use phys_module, only: i_plane_rtree
 implicit none
 

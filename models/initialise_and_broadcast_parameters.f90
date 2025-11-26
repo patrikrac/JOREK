@@ -3,7 +3,6 @@ subroutine initialise_and_broadcast_parameters(my_id, filename)
   
   use constants, only: mu_zero
 #include "mod_parameters.h"
-!use mod_parameters, n_period
   use mod_plasma_functions, only: initialise_reference_parameters
   use phys_module
   

@@ -3,5 +3,4 @@
 */
 
 #include "mod_settings.h"
-#include "mod_model_settings.h"
 

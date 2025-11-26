@@ -2,12 +2,11 @@
 !!
 !! Writes all input profiles to 'macroscopic_vars.dat'.
 subroutine init_live_data_model(file_handle)
-#include "mod_model_settings.h"
   
   use phys_module,   only: xpoint, xcase
   use diffusivities, only: get_dperp, get_zkperp, get_zk_iperp, get_zk_eperp
   use mod_sources
-  !use mod_model_settings
+  use mod_model_settings
   
   implicit none
   

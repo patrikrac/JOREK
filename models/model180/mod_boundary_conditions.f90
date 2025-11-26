@@ -172,7 +172,7 @@ contains
   !---------------------------------------------------------------------------------------------------------------------------------
     use constants, only: pi
 #include "mod_parameters.h"
-!use mod_parameters, n_coord_tor
+    use mod_parameters, only: n_var
     use phys_module, only: F0, m_pol_bc
     use gauss
     use basis_at_gaussian

@@ -209,7 +209,7 @@ end function elm_coords
 !> and not included.
 function find_edge_element(this, i_elm, s, t, phi) result(i_elm_edge)
 #include "mod_parameters.h"
-!use mod_parameters, n_period
+
   use constants, only: TWOPI
   class(edge_elements_patch), intent(in) :: this
   integer, intent(in)                    :: i_elm

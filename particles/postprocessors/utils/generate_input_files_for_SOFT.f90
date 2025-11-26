@@ -651,9 +651,8 @@ end subroutine soft_current_density_uniform_phase_pdf
 !> outptus:
 !>   int_jz: (real8) integral of the toroidal current density in SI units
 subroutine integrate_current_density_over_flux_surface(fields,flux_surface,int_zj)
-#include "mod_model_settings.h"
   use constants,          only: MU_ZERO,TWOPI
-  !use mod_model_settings, only: var_zj
+  use mod_model_settings, only: var_zj
   use data_structure,     only: type_surface
   use mod_interp,         only: interp_RZ,interp
   use mod_fields,         only: fields_base

@@ -5,7 +5,6 @@
 subroutine solve_pastix_all(ptss, ad_mat, rhs_vec, solve_only, tag)
   use tr_module
 #include "mod_parameters.h"
-!use mod_parameters, n_var
   use mpi_mod
   use mod_clock
 

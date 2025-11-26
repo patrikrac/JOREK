@@ -3,7 +3,6 @@ subroutine export_boundary(node_list, boundary_list, bnd_node_list)
 
   use data_structure 
 #include "mod_parameters.h"
-!use mod_parameters, n_coord_period
 
   implicit none
 

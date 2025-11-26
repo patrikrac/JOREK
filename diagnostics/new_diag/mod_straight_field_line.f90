@@ -8,7 +8,6 @@ module mod_straight_field_line
   use constants
   use tr_module 
 #include "mod_parameters.h"
-!use mod_parameters, n_var
   use phys_module,     only: F0, xpoint, xcase
   use equil_info
   use mod_interp

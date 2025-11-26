@@ -4,7 +4,6 @@
 module mod_basisfunctions
 
 #include "mod_parameters.h"
-!use mod_parameters, n_degrees
 
 implicit none
 
