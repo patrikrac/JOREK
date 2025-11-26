@@ -10,7 +10,6 @@ module mod_sparse_matrix
     integer(kind=int_all), dimension(:), pointer   :: irn => Null()
     integer(kind=int_all), dimension(:), pointer   :: jcn => Null()
     integer(kind=int_all), dimension(:), pointer   :: jcn_block => Null()
-    integer(kind=int_all), dimension(:), pointer   :: jcn_block => Null()
     real(kind=8), dimension(:), pointer            :: val => Null()
     integer(kind=int_all), dimension(:), pointer   :: ijA_size => Null()
     integer(kind=int_all), dimension(:,:), pointer :: ijA_index => Null()

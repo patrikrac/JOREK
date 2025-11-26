@@ -11,7 +11,7 @@ public :: gpu_update_phys_module_kinetic, gpu_update_phys_module
 
 contains
 subroutine gpu_mpi_init(my_id, my_gpu_id)
-  use mpi_mod
+  use mpi_mod, only: MPI_COMM_SPLIT_TYPE, MPI_COMM_RANK, MPI_COMM_SIZE, MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, MPI_INFO_NULL
   use omp_lib, only: omp_get_num_devices, omp_set_default_device
 
   integer, intent(in) :: my_id

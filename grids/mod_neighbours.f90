@@ -7,7 +7,6 @@ module mod_neighbours
   public :: neighbours, update_neighbours
   public :: coord_in_neighbour
   public :: coord_in_neighbour_gpu !> GPU version of coord_in_neighbour
-  public :: coord_in_neighbour_gpu_enhanced
 contains
 logical function neighbours(node_list,elm1,elm2,inb1,inb2)
 !-------------------------------------------------------
