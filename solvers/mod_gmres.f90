@@ -210,7 +210,7 @@ module mod_gmres
     
     type(type_SP_MATRIX)  :: a_mat
 
-    logical, parameter :: PRINT_TIMING_INFO = .false.
+    logical, parameter :: PRINT_TIMING_INFO = .true.
 
     ! --- Routine parameters
     integer(kind=int_all), intent(in)  :: size_x, size_y

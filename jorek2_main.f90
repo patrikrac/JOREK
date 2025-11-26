@@ -780,6 +780,7 @@ mpi_required = 0
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
 
+    rocfft_error = hipsetdevice_(my_gpu)
     rocfft_size = n_plane
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
                                           1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
@@ -789,9 +790,9 @@ mpi_required = 0
       call exit(1)
     endif
 
-    ! Plan the fft for the rhs with a smaller batchsize
     rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
                                           1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
+
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
       call exit(1)
@@ -914,7 +915,7 @@ mpi_required = 0
   
 #ifdef USE_GPU
     !$omp target update to(minRad) 
-    !$omp target update to(node_list%node(1:node_list%n_nodes), aux_node_list%node(1:aux_node_list%n_nodes), element_list%element(1:element_list%n_elements)) 
+    !$omp target update to(node_list%node(1:node_list%n_nodes), element_list%element(1:element_list%n_elements)) 
 #endif
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)
