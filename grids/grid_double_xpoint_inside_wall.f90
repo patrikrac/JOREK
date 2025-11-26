@@ -3,7 +3,7 @@ subroutine grid_double_xpoint_inside_wall(node_list, element_list)
 ! subroutine defines a flux surface aligned finite element grid
 ! inclduing a single x-point
 !-----------------------------------------------------------------------
-
+#include "mod_parameters.h"
 use constants
 use tr_module 
 use data_structure

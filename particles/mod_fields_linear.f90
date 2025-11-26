@@ -1,6 +1,7 @@
 !> Module for linearly interpolating in time between values and deltas
 !> in JOREK restart files. Contains an action to read the fields.
 module mod_fields_linear
+#include "mod_parameters.h"
 use data_structure
 use mod_particle_sim
 use mod_event

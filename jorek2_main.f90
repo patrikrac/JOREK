@@ -570,7 +570,7 @@ write(*,*) "n elements:", element_list%n_elements
   mhd_sim%my_id = my_id
   mhd_sim%my_gpu_id = my_gpu
   mhd_sim%n_mpi = n_mpi
-  mhd_sim%n_tor = n_tor
+  mhd_sim%mhd_n_tor = n_tor
   mhd_sim%freeboundary = freeboundary
   mhd_sim%restart = restart
 

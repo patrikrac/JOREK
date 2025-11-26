@@ -59,6 +59,10 @@ module mod_sparse
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
     character(len=13)        :: fname
+
+    integer(kind=c_int), dimension(:), pointer   :: iptr => Null()
+    integer(kind=c_int), dimension(:), pointer   :: jcn => Null()
+    real(kind=c_double), dimension(:), pointer   :: val => Null()
     
 #ifdef USE_GPU
     integer :: device_id
@@ -246,7 +250,7 @@ module mod_sparse
             !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 
-      !$omp target data use_device_ptr(jcn, val, iblockptr) if(solver%gpu)
+      !$omp target data use_device_ptr(jcn, val, iptr) if(solver%gpu)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)

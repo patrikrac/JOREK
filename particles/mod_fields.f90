@@ -1,6 +1,7 @@
 !> Module containing base type for field interpolations, with interfaces
 !> to implement
 module mod_fields
+#include "mod_parameters.h"
   use data_structure
   implicit none
   private

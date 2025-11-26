@@ -4,6 +4,8 @@ subroutine find_RZ_gpu(node_list_SoA,element_list_SoA,R_find,Z_find,R_out,Z_out,
 !< Return the first result.
 !-------------------------------------------------------------------------
 use data_structure
+#include "mod_parameters.h"
+
 !#ifdef USE_NO_TREE
 !use mod_no_tree
 !#elif USE_QUADTREE
@@ -60,7 +62,6 @@ subroutine find_RZ_single_gpu(node_list_SoA,element_list_SoA,i_elm,R_find,Z_find
 use data_structure
 use mod_interp, only: interp_RZP_1_gpu
 use constants, only: pi
-use mod_parameters, only: n_period, n_plane
 !use phys_module, only: i_plane_rtree
 implicit none
 

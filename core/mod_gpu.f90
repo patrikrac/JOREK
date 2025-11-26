@@ -1,4 +1,5 @@
 module mod_gpu
+#include "mod_parameters.h"
 implicit none
 
 public :: gpu_mpi_init
