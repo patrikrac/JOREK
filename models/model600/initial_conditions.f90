@@ -1,5 +1,5 @@
 subroutine initial_conditions(my_id,node_list,element_list,bnd_node_list, bnd_elm_list, xpoint2, xcase2)
-
+#include "mod_parameters.h"
 use constants
 use data_structure
 use phys_module

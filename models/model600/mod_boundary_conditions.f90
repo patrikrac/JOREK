@@ -27,7 +27,7 @@ subroutine boundary_conditions( my_id, node_list, element_list, bnd_node_list, l
                                 n_local_elms, group_start_idx, group_size, n_batch, index_min, index_max, rhs_loc, xpoint2,     &
                                 xcase2, R_axis, Z_axis, psi_axis, psi_bnd,                &
                                 R_xpoint, Z_xpoint, psi_xpoint, a_mat)
-
+#include "mod_parameters.h"
 use constants, only : PI, MU_ZERO, MASS_PROTON
 use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
 use data_structure
