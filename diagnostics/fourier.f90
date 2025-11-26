@@ -5,7 +5,8 @@ module fourier
   
   use constants
   use tr_module 
-  use mod_parameters,      only: n_vertex_max, n_degrees, n_plane, n_tor, n_var, variable_names
+#include "mod_parameters.h"
+!use mod_parameters, variable_names
   use nodes_elements,  only: node_list, element_list
   use phys_module,     only: F0, xpoint, xcase
   use mod_straight_field_line

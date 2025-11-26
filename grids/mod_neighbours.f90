@@ -1,5 +1,6 @@
 module mod_neighbours
   use data_structure
+#include "mod_parameters.h"
   use mod_element_rtree, only: get_vertex_pos_in_rtree_plane
   implicit none
   private

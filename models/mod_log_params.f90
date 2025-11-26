@@ -16,6 +16,7 @@ use gauss, only: n_gauss
 #ifdef USE_CATALYST
   use mod_catalyst_adaptor, only: catalyst_scripts
 #endif
+#include "mod_parameters.h"
 
 implicit none
 

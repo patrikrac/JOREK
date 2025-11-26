@@ -6,7 +6,7 @@ module mod_elt_matrix_fft
                                   ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
                                   eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
                                   i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, element_opt, nodes_opt, aux_nodes_opt)
-    
+#include "mod_parameters.h"
       use constants
       use mod_parameters
       use data_structure

@@ -7,6 +7,7 @@ module sorting_module
   implicit none
   private
   public remove_duplicates, convert2csr, convert_sorting, set_block_csr_permutations
+  public remove_duplicates, convert2csr, convert_sorting, set_block_csr_permutations
 
 #define INTSIZE 8
 #define CINT c_int64_t

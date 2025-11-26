@@ -2,6 +2,7 @@
 module diffusivities
 
   use constants  
+#include "mod_parameters.h"
   use mod_parameters,  only: jorek_model
   use phys_module, only: num_d_perp, D_perp, num_d_perp_x, num_d_perp_y, num_d_perp_len,           &
                          num_zk_perp, num_zk_e_perp, num_zk_i_perp, ZK_perp, ZK_e_perp, ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len,      &
@@ -42,7 +43,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp1(psin)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -75,7 +76,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp3(psin,D_perp_sp)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -101,7 +102,7 @@ module diffusivities
   
   !> Determine perpendicular particle diffusivity, D_perp, as a function of Psi_N
   real*8 function get_dperp4(psin,num_d_prof_x,num_d_prof_y,num_d_prof_len)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
     implicit none
@@ -121,7 +122,7 @@ module diffusivities
 
   !> Determine perpendicular heat diffusivity, ZK_perp, as a function of Psi_N
   real*8 function get_zkperp1(psin)
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
     !$omp declare simd
 #endif
    

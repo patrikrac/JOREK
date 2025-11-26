@@ -203,7 +203,8 @@ module mod_gmres
 !> Sparse matrix vector product using coordinate scheme to be called only on all of MPI_COMM_WORLD
 !! result (y) is only known on id=0
   subroutine gmres_matrix_vector(size_x, x, size_y, y, a_mat)
-    use mod_parameters, only: n_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_tor
 
     implicit none
     

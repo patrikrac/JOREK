@@ -7,7 +7,8 @@ contains
   !-- converting matrix entries into the complex form
   subroutine real2complex_a(my_id, my_id_n)
  
-    use mod_parameters, only: n_var
+#include "mod_parameters.h"
+!use mod_parameters, only: n_var
     use mumps_module
     use global_distributed_matrix
     use mpi_mod 

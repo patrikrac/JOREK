@@ -339,7 +339,7 @@ do i=1, n_local_elms !=== do elements
                  .or. ((k .eq. var_T)    .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_Te)   .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_Ti)   .and. apply_dirichlet_all)  &
-                 .or. ((k .eq. var_vpar) .and. apply_dirichlet_all)  &
+                 .or. ((k .eq. var_Vpar) .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_rhon) .and. apply_dirichlet_all)  &
               ) then
 
@@ -450,7 +450,7 @@ do i=1, n_local_elms !=== do elements
           dl       = sqrt(R_b**2 + Z_b**2)
           dl_b     = (R_b*R_bb + Z_b*Z_bb) / dl
 
-          bn     = dot_product( (/ps0_y,-ps0_x/), normal ) /  (BigR*Btot)  ! B·n/Btot
+          bn     = dot_product( (/ps0_y,-ps0_x/), normal ) /  (BigR*Btot)  ! Bï¿½n/Btot
           bn_b   = 1.d0 / (Btot*dl*BigR) * (ps0_bb - ps0_b * dl_b /dl )
 
           bn_1 = + ps0_b/(BigR*Btot*dl)
@@ -491,7 +491,7 @@ do i=1, n_local_elms !=== do elements
           T0        = max(node_list%node(inode)%values(1,1,var_T), T_min)
           T0_b      = node_list%node(inode)%values(1,iv_dir,var_T)      * element_size_0 
 
-          Vpar0     = node_list%node(inode)%values(1,1,var_vpar)
+          Vpar0     = node_list%node(inode)%values(1,1,var_Vpar)
           Vpar0_b   = node_list%node(inode)%values(1,iv_dir,var_Vpar)   * element_size_0 
 
           u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)      * element_size_0 

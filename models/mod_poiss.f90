@@ -29,7 +29,7 @@ use mod_pastix
 #endif
 use mod_sparse_data, only: type_SP_SOLVER, mumps, pastix, strumpack
 use mod_sparse, only: solve_sparse_system
-
+#include "mod_parameters.h"
 implicit none
 
 ! --- Routine parameters

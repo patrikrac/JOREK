@@ -173,6 +173,8 @@
       REAL*8   XWERT, A(N), B(N), C(N), D(N), X(N), ABLTG(3), XX
       INTEGER  I, K, M
 
+!$omp declare target
+
 !     SUCHE PASSENDES INTERVALL (BINAERE SUCHE)
 
       I = 1

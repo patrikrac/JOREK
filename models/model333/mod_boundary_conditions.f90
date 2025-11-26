@@ -565,7 +565,8 @@ contains
                            index_min, index_max, a_mat)
 
   
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use data_structure
     use phys_module, only: RMP_har_cos, RMP_har_sin
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
@@ -649,7 +650,8 @@ contains
   !******************************************************************************
   subroutine apply_Dirichlet_BCs(node, side, k_var,i_tor, index_min,index_max, a_mat)
   
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use data_structure
     use phys_module, only: RMP_har_cos, RMP_har_sin
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
@@ -699,7 +701,8 @@ contains
   !******************************************************************************
   subroutine apply_Mach1_BCs(rhs_loc, node, side, i_tor, index_min,index_max, a_mat)
   
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use data_structure
     use phys_module, only: GAMMA, tauIC, central_density, mu_zero
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
@@ -878,7 +881,8 @@ contains
   !******************************************************************************
   subroutine apply_U_sheath(rhs_loc, node, side, i_tor, index_min,index_max, a_mat)
   
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use data_structure
     use phys_module, only: GAMMA, tauIC, central_density, mu_zero, F0, FF_0
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS

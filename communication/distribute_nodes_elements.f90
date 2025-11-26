@@ -8,7 +8,7 @@ subroutine distribute_nodes_elements(my_id, m_mpi, index_size, node_list, elemen
 use data_structure
 use mod_integer_types
 use tr_module
-
+#include "mod_parameters.h"
 implicit none
 
 type (type_node_list)    :: node_list

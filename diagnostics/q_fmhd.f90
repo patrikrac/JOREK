@@ -2,7 +2,8 @@
 program q_fmhd
 
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use nodes_elements, only:bnd_node_list,bnd_elm_list
 use equil_info

@@ -7,7 +7,8 @@ subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcas
 ! implement consistent (i.e. nonzero) boundary conditions for zj
 ! the current in the grad(chi) direction on the boundary must match the corresponding quantity in GVEC
 !-----------------------------------------------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian
@@ -195,7 +196,8 @@ subroutine boundary_matrix_open_chi_correction(vertex, direction, element, nodes
 ! implement consistent (i.e. nonzero) boundary conditions for zj
 ! the current in the grad(chi) direction on the boundary must match the corresponding quantity in GVEC
 !-----------------------------------------------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

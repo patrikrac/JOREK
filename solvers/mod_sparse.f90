@@ -33,6 +33,7 @@ module mod_sparse
 #endif
     use matio_module, only: save_mat_h5
     use sorting_module, only : convert_sorting, set_block_csr_permutations
+    use sorting_module, only : convert_sorting, set_block_csr_permutations
     use mpi_mod
 #ifdef USE_GPU
     use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
@@ -88,7 +89,6 @@ module mod_sparse
 
     if (.not.solver%iterative) then
 
-
       if (verbose) tag = 0
 
       if (solver%equilibrium) then
@@ -117,8 +117,9 @@ module mod_sparse
 #ifdef USE_STRUMPACK
         if (verbose) write(*,*) "Using STRUMPACK solver"
 # ifdef USE_GPU
-      ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+        ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
+        !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+        a_mat%allocated = .false.
 # endif
         solver%spss%equilibrium = solver%equilibrium
         call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
@@ -236,12 +237,16 @@ module mod_sparse
       call clck_time_barrier(t_solve_tot_0)
 # endif
 
+       iptr => a_mat%iblockptr
+       jcn  => a_mat%jcn
+       val  => a_mat%val
+
 # ifdef USE_GPU
       if (solver%gpu .and. .not. a_mat%device_mapped) then
             !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 
-      !$omp target data use_device_ptr(a_mat%jcn, a_mat%val, a_mat%iblockptr) if(solver%gpu)
+      !$omp target data use_device_ptr(jcn, val, iblockptr) if(solver%gpu)
 # endif
       call gmres2_driver(a_mat=a_mat,b=rhs_vec%val,x=sol_vec%val,n=sol_vec%n, solver=solver)
       !call gmres_driver(a_mat, rhs_vec, sol_vec, solver)

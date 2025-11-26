@@ -1,5 +1,5 @@
 module mod_newton_solver
-
+#include "mod_parameters.h"
   implicit none
 
   private
@@ -120,7 +120,7 @@ module mod_newton_solver
 !> Save values and deltas to temporary storage
   subroutine node_list_save(node_list, store_value, store_delta)
     use data_structure, only: type_node_list
-    use phys_module,    only: n_var, n_tor
+    use mod_parameters, only: n_var
     implicit none
 
     class(type_node_list)         :: node_list
@@ -149,7 +149,7 @@ module mod_newton_solver
 !> Restore values and deltas from temporary storage
   subroutine node_list_restore(node_list, store_value, store_delta)
     use data_structure, only: type_node_list
-    use phys_module,    only: n_var, n_tor
+    use mod_parameters, only: n_var
     implicit none
 
     class(type_node_list)     :: node_list

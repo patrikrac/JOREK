@@ -3,7 +3,8 @@ subroutine export_helena(node_list,element_list,bnd_elm_list)
 
 use constants
 use tr_module 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module
 use mod_interp

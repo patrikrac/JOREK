@@ -12,12 +12,12 @@ module equil_info
   use constants,          only: PI, LOWER_XPOINT, UPPER_XPOINT, DOUBLE_NULL,SYMMETRIC_XPOINT
   use data_structure,     only: type_node_list, type_element_list, type_bnd_element_list
   use gauss
-  use basis_at_gaussian,  only: H, H_s, H_t, n_degrees
-  use phys_module,        only: i_plane_rtree, n_plane, n_period, R_geo, Z_geo, FF_0, psi_axis_t, psi_bnd_t, Z_xpoint_t, index_now, SDN_threshold, &
+  use basis_at_gaussian,  only: H, H_s, H_t
+  use phys_module,        only: i_plane_rtree, R_geo, Z_geo, FF_0, psi_axis_t, psi_bnd_t, Z_xpoint_t, index_now, SDN_threshold, &
                                 R_axis_t, Z_axis_t, index_start, tokamak_device, Z_xpoint_limit, xpoint_search_tries
   use mod_interp
-  
-  
+#include "mod_parameters.h"  
+
   
   implicit none
   

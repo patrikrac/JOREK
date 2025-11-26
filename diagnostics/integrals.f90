@@ -3,7 +3,8 @@ subroutine integrals(node_list, element_list, R_axis, Z_axis, psi_axis, R_xpoint
   aminor, Bgeo, current, beta_p, beta_t, beta_n, density, density_in, density_out, pressure,       &
   pressure_in, pressure_out, heat_src_in, heat_src_out, part_src_in, part_src_out)
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

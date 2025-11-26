@@ -23,7 +23,8 @@ contains
   !!    pc%mat%jcn(1:pc%mat%nnz)
   subroutine update_pc_mat(pc, a_mat, sim)
 
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
+    use mod_parameters, only: n_var
     use mpi_mod
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
@@ -227,7 +228,8 @@ contains
   subroutine set_pc_structure(pc,a_mat)
     use mpi_mod
     use mod_integer_types
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
+    use mod_parameters, only: n_var
     use data_structure, only: type_SP_MATRIX, type_PRECOND    
     
     implicit none
@@ -372,7 +374,8 @@ contains
 
     use mpi_mod
     use mod_integer_types
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
+use mod_parameters, only: n_var
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS    
     
     implicit none

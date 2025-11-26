@@ -7,7 +7,7 @@ use gauss
 use basis_at_gaussian
 use phys_module
 use nodes_elements
-
+#include "mod_parameters.h"
 implicit none
 
 type (type_element)      :: element

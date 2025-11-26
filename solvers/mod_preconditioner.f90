@@ -9,7 +9,8 @@ module mod_preconditioner
 !! call subroutines for setting mode families, creating communicators, distributing tasks
   subroutine initialize_preconditioner(pc,comm_glob)
     use phys_module, only: autodistribute_modes, n_mode_families, autodistribute_ranks, centralize_harm_mat
-    use mod_parameters, only: n_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_tor
     use data_structure, only: type_PRECOND
     use mpi_mod
     implicit none

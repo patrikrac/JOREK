@@ -2,7 +2,8 @@ subroutine import_equil(node_list,element_list)
 !**************************************************************************
 ! import the grid and values of the nodes/elements                        *
 !**************************************************************************
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 
 implicit none

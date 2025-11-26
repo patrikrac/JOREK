@@ -6,7 +6,7 @@ module mod_elm_apply_fft
     
         ! --- Modules
         use phys_module
-        use mod_parameters    
+#include "mod_parameters.h" 
         use data_structure
         use, intrinsic :: iso_c_binding
 

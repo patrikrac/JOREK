@@ -21,6 +21,7 @@ subroutine flux_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id
   use mod_boundary,        only: boundary_from_grid
   use mod_element_rtree,   only: populate_element_rtree
   use mod_exchange_indices
+#include "mod_parameters.h"
   
   implicit none
   

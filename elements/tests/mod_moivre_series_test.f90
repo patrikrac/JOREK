@@ -2,7 +2,8 @@ module mod_moivre_series_test
 use fruit
 use fruit_mpi
 #ifndef UNIT_TESTS
-use mod_parameters, only: n_tor,n_period
+#include "mod_parameters.h"
+!use mod_parameters,n_period
 #endif
 implicit none
 private

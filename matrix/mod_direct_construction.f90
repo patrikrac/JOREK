@@ -8,7 +8,7 @@ contains
 
   subroutine update_pc_mat(pc, a_mat, mhd_sim)
 
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
     use mpi_mod
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
@@ -33,7 +33,7 @@ contains
 
     use tr_module
     use mod_integer_types
-    use mod_parameters, only : n_tor, n_var
+#include "mod_parameters.h"
     use data_structure, only: type_SP_MATRIX, type_PRECOND
     use mod_simulation_data, only: type_MHD_SIM
     use mod_global_matrix_structure, only: global_matrix_structure
@@ -76,9 +76,9 @@ contains
 
     allocate(pc%row_index(pc%rhs%n))
     
-    do ind = 0, a_mat%ng/mhd_sim%n_tor - 1
+    do ind = 0, a_mat%ng/mhd_sim%mhd_n_tor - 1
       do i = 1, pc%mode_set_n
-        pc%row_index(i + ind*pc%mode_set_n) =  pc%mode_set(i) + ind*mhd_sim%n_tor
+        pc%row_index(i + ind*pc%mode_set_n) =  pc%mode_set(i) + ind*mhd_sim%mhd_n_tor
       enddo
     enddo
     

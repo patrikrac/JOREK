@@ -1,6 +1,5 @@
 !> Module containing plasma functions t
 module mod_plasma_functions 
-  
   use phys_module
   use mod_model_settings, only:  with_impurities, with_TiTe
   use constants

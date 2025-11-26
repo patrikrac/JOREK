@@ -4,7 +4,7 @@
 !  For pastix5 solver matrix is centralized into ac_mat
 subroutine solve_pastix_all(ptss, ad_mat, rhs_vec, solve_only, tag)
   use tr_module
-  use mod_parameters, only: n_tor, n_var
+#include "mod_parameters.h"
   use mpi_mod
   use mod_clock
 

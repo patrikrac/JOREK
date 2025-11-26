@@ -1,6 +1,7 @@
 !> Definitions of derived data types for grid nodes and elements, boundary nodes and elements,
 !! and flux surface elements, as well as the shattered pellets
 module data_structure
+#include "mod_parameters.h"
   use mod_parameters
   use mod_integer_types
   use tr_module
@@ -161,6 +162,7 @@ module data_structure
   END TYPE type_thread_buffer
 
   TYPE type_gpu_buffer
+    logical                              :: allocated = .false.
     real*8, dimension (:,:,:,:), pointer :: ELM_p
     real*8, dimension (:,:,:,:), pointer:: ELM_n
     real*8, dimension (:,:,:,:), pointer:: ELM_k
@@ -212,6 +214,7 @@ module data_structure
     real(kind=8), dimension(:), pointer :: val => Null()
     integer(kind=int_all)               :: n                    !< vector length
     integer                             :: nrhs = 1             !< number of right hand sides, used only when %.projection. is set to .true. in the associated SP_SOLVER object
+    logical                             :: allocated = .false.
   end type type_RHS  
   
   !> Preconditioner type  

@@ -19,7 +19,8 @@ contains
 subroutine set_high_order_sizes(element_list)
 
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_node_indices
 
@@ -34,7 +35,8 @@ integer :: i_elm, i_vertex, k, l, node_index
 integer :: node_indices( (n_order+1)/2, (n_order+1)/2 )
 real*8  :: size_u, size_v
 
-if (n_order .lt. 5) return
+!if (n_order .lt. 5) return
+#if n_order >= 5
 
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
@@ -66,6 +68,7 @@ do i_elm = 1,element_list%n_elements
     enddo
   enddo
 enddo
+#endif
 
 return
 
@@ -85,7 +88,8 @@ end subroutine set_high_order_sizes
 subroutine set_high_order_sizes_on_axis(node_list,element_list)
 
 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_node_indices
 use phys_module, only: fix_axis_nodes
@@ -102,7 +106,8 @@ integer :: i_elm, i_vertex, i_node, k, l, node_index
 integer :: node_indices( (n_order+1)/2, (n_order+1)/2 )
 
 if (.not. fix_axis_nodes) return
-if (n_order .lt. 5) return
+!if (n_order .lt. 5) return
+#if n_order >= 5
 
 ! --- calculate node_indices
 call calculate_node_indices(node_indices)
@@ -127,6 +132,7 @@ do i_elm = 1,element_list%n_elements
   enddo
 enddo
 
+#endif
 
 return
 
@@ -148,7 +154,8 @@ subroutine align_2nd_derivatives(node_list,element_list, newnode_list,newelement
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_interp
 use phys_module, only: R_geo, Z_geo
@@ -184,6 +191,8 @@ integer              :: n_alignment_loops, i_align
 integer, parameter   :: n_range = 10
 real*8               :: psi_range(n_range), size_range(n_range), diff_min
 real*8, parameter    :: tolerance = 1.d-5 ! convergence tolerance in absolute psi
+
+#if n_order >= 5
 
 ! --- First, get an approximation of the 2nd derivative alignment, it's a good starting point
 ! --- Note, this is actually a very good guess in most cases, particularly if
@@ -350,7 +359,7 @@ deallocate(n_parents      )
 deallocate(node_parents   )
 deallocate(parent_elm_node)
 
-
+#endif
 
 return
 
@@ -383,7 +392,8 @@ subroutine approximate_2nd_derivatives(node_list,element_list)
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module, only: R_geo, Z_geo
 
@@ -405,6 +415,8 @@ real*8               :: size_tmp
 real*8               :: point1(2), point2(2)
 real*8               :: distance1, distance2
 real*8               :: direction
+
+#if n_order >= 5
 
 allocate( n_parents      (  node_list%n_nodes) )
 allocate( node_parents   (8,node_list%n_nodes) )
@@ -567,6 +579,8 @@ deallocate(n_parents      )
 deallocate(node_parents   )
 deallocate(parent_elm_node)
 
+#endif
+
 return
 
 end subroutine approximate_2nd_derivatives
@@ -620,7 +634,8 @@ subroutine transform_to_bi_quintic(node_list,element_list)
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module, only: R_geo, Z_geo
 
@@ -643,6 +658,8 @@ real*8                        :: point1(2), point2(2)
 real*8                        :: distance1, distance2
 real*8                        :: direction
 real*8                        :: scale_uv, scale_ij, scale_wk
+
+#if n_order >= 5
 
 allocate( n_parents      (  node_list%n_nodes) )
 allocate( node_parents   (4,node_list%n_nodes) )
@@ -1034,6 +1051,7 @@ do i_node = 1, node_list%n_nodes
   endif
 enddo
 
+#endif
 
 return
 

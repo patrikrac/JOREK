@@ -604,4 +604,150 @@ enddo
 #endif
  end subroutine bcsr_cusparse_matv_gpu
 
+   subroutine bcsr_rocparse_matv_gpu(a_mat, x, b)
+    use data_structure,  only: type_SP_MATRIX
+    use iso_c_binding
+    use iso_fortran_env, only: real64, int32
+    use omp_lib
+#ifdef USE_ROCSPARSE
+    use hipfort
+    use hipfort_rocsparse
+    use hipfort_rocsparse_enums
+#endif
+    implicit none
+
+    type(type_SP_MATRIX)                   :: a_mat
+    real(kind=8), dimension(:)              :: x
+    real(kind=8), dimension(:)              :: b
+   ! real(kind=real64), intent(in), target   :: x(a_mat%ng)
+   ! real(kind=real64), intent(out)          :: b(a_mat%ng)
+
+#ifdef USE_ROCSPARSE
+    type(c_ptr) :: handle
+    integer               :: err 
+
+    type(c_ptr) :: descrA
+
+    real(kind=real64), pointer      :: val(:)
+    integer(kind=int32), pointer    :: iblockptr(:), jcn(:)
+
+    real(kind=real64), allocatable, target         :: b_tmp(:)
+
+    integer                           :: i, ierr, my_id, n_cpu
+    integer(kind=int32) :: n_local_block, n_col_block, blocksize, nnz_blocks
+    integer :: n_glob, nnz, blocksize2, index_offset, n_local
+
+    real(kind=real64) :: alpha_r = 1.d0
+    real(kind=real64) :: beta_r = 0.d0
+
+    !type(c_ptr) :: d_val, d_iblockptr, d_jcn, d_x, d_btmp
+    real(kind=real64),target   :: d_val(a_mat%nnz)
+    integer(kind=int32),target :: d_jcn(a_mat%nnz)
+    integer(kind=int32),target :: d_iblockptr((a_mat%my_ind_max - a_mat%my_ind_min + 1) + 1)
+    real(kind=real64),target   :: d_x(a_mat%ng)
+    real(kind=real64),target   :: d_btmp((a_mat%my_ind_max - a_mat%my_ind_min + 1) * a_mat%block_size)
+
+    integer, allocatable              :: rc(:), rd(:)
+
+    integer                  :: cc, cr
+    real                     :: t1,t0
+
+    !$omp target data map(alloc: d_val, d_jcn, d_iblockptr, d_x) map(from: d_btmp)
+
+    call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
+    call MPI_COMM_SIZE(a_mat%comm, n_cpu, ierr)
+
+    call system_clock(count=cc, count_rate=cr)
+    t0 =  real(cc)/cr
+
+    !val => a_mat%val
+    !iblockptr => a_mat%iblockptr
+    !jcn => a_mat%jcn_block
+
+    ! set module values
+    n_glob = a_mat%ng ! rank of global sparse matrix
+    nnz = a_mat%nnz ! number of nonzero entries in the local piece of global sparse matrix
+
+    blocksize = a_mat%block_size
+    blocksize2 = blocksize*blocksize
+
+    index_offset = (a_mat%my_ind_min - 1)*blocksize
+    n_local_block = a_mat%my_ind_max - a_mat%my_ind_min + 1
+    n_local   = n_local_block*a_mat%block_size
+
+    n_col_block = n_glob / blocksize
+
+    nnz_blocks = a_mat%nnz / blocksize2
+
+    !allocate(b_tmp(n_local))
+    !$omp target teams distribute parallel do map(to: a_mat%val, a_mat%jcn)
+    do i = 1,a_mat%nnz
+      d_val(i) = a_mat%val(i)
+      d_jcn(i) = a_mat%jcn(i)
+    enddo
+    !$omp end target teams distribute parallel do 
+
+    !$omp target teams distribute parallel do map(to: a_mat%iblockptr)
+    do i = 1,n_local_block+1
+      d_iblockptr(i) = a_mat%iblockptr(i)
+    enddo
+    !$omp end target teams distribute parallel do 
+
+    !$omp target teams distribute parallel do map(to: x)
+    do i = 1,n_glob
+      d_x(i) = x(i)
+    enddo
+    !$omp end target teams distribute parallel do 
+
+    !!$omp target data map(to: x, val, iblockptr, jcn) map(from: b_tmp) 
+
+    err = rocsparse_create_handle_(handle)
+
+    err = rocsparse_create_mat_descr_(descrA)
+    err = rocsparse_set_mat_type_(descrA, rocsparse_matrix_type_general)
+    err = rocsparse_set_mat_index_base_(descrA, rocsparse_index_base_one)
+
+    !$omp target data use_device_addr(d_x, d_btmp, d_val, d_iblockptr, d_jcn)
+    !d_val       = omp_get_mapped_ptr(c_loc(val),       omp_get_default_device())
+    !d_iblockptr = omp_get_mapped_ptr(c_loc(iblockptr), omp_get_default_device())
+    !d_jcn       = omp_get_mapped_ptr(c_loc(jcn),       omp_get_default_device())
+    !d_x         = omp_get_mapped_ptr(c_loc(x),         omp_get_default_device())
+    !d_btmp      = omp_get_mapped_ptr(c_loc(b_tmp),     omp_get_default_device())
+    err = rocsparse_dbsrmv_(handle, rocsparse_direction_row, rocsparse_operation_none, &
+                                    n_local_block, n_col_block, nnz_blocks, & 
+                                    alpha_r, descrA, c_loc(d_val), c_loc(d_iblockptr), c_loc(d_jcn), blocksize, &
+                                    c_loc(d_x), beta_r, c_loc(d_btmp))
+    err = hipdevicesynchronize_()
+    !$omp end target data
+
+    !!$omp end target data
+
+    !$omp end target data
+
+    if (err /= 0) then
+      write(*,*) "Matrix-vector multiplication failed"
+      stop 1
+    endif
+
+    err = rocsparse_destroy_mat_descr_(descrA)
+    err = rocsparse_destroy_handle_(handle)
+
+    allocate(rc(n_cpu),rd(n_cpu))
+    call MPI_Allgather(n_local, 1, MPI_INT, rc, 1, MPI_INT, a_mat%comm, ierr)
+
+    rd(1) = 0
+      do i = 2, n_cpu
+      rd(i) = rd(i-1) + rc(i-1)
+    enddo
+
+    call MPI_Allgatherv(d_btmp,n_local,MPI_DOUBLE_PRECISION,b,rc,rd,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
+    !deallocate(b_tmp)
+    deallocate(rc,rd)
+
+    call system_clock(count=cc, count_rate=cr)
+    t1 =  real(cc)/cr
+    if (my_id.eq.0) write(*,*) "Elapsed time matv (s) = ", t1 - t0
+#endif
+  end subroutine bcsr_rocparse_matv_gpu
+
 end module mod_gmres2

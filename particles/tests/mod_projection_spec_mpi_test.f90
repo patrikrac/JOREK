@@ -111,7 +111,8 @@ end subroutine test_project_0_square
 
 !> Project one onto a square grid
 subroutine test_project_1_square()
-  use mod_parameters,                    only: n_degrees
+#include "mod_parameters.h"
+!use mod_parameters,                    only: n_degrees
   use mod_projection_helpers_test_tools, only: f_1,default_square_grid
   implicit none
   integer                                  :: ii,jj

@@ -4,7 +4,8 @@ subroutine grid_polar_bezier(Rgeo,Zgeo,amin,acentre,angle_start,fbnd,fpsi,mf,nr,
 
 use constants
 use tr_module
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use mod_neighbours, only: update_neighbours
 use phys_module, only: psi_axis_init, XR_r, SIG_r, XR_tht, SIG_tht, bgf_rpolar, bgf_tht, fix_axis_nodes, force_central_node, treat_axis, n_flux
@@ -419,7 +420,7 @@ do k=n_element_start+1 , element_list%n_elements   ! fill in the size of the ele
 enddo
 
 ! --- Special treatment for higher-order FEM
-if (n_order .ge. 5) then
+#if n_order >= 5
   ! --- Set element sizes for higher orders
   call set_high_order_sizes(element_list)
   !call align_2nd_derivatives(node_list,element_list, newnode_list,newelement_list) ! only for grid on top of another grid
@@ -443,7 +444,7 @@ if (n_order .ge. 5) then
     call set_high_order_sizes_on_axis(node_list,element_list)
   endif
 
-endif
+#endif
 
 if ( .not. skip_update_neighbours ) call update_neighbours(node_list,element_list, force_rtree_initialize=.true.)
 

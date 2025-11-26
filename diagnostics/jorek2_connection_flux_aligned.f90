@@ -738,6 +738,7 @@ subroutine find_starting_element(i_elm, &
                                  s_ini, t_ini, &
                                  previous_r_lower, previous_r_upper, &
                                  R_start, Z_start)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module
@@ -897,6 +898,7 @@ subroutine find_starting_element(i_elm, &
 end
 
 subroutine get_rcoord(i_elem,s_in,t_in,psi_axis,psi_bnd,rcoord_out)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module
@@ -928,6 +930,7 @@ subroutine find_new_element(s_bnd, i_elm, i_elm_prev, &
                             s_line, t_line, p_line, small_delta, delta_s, delta_t, delta_phi_step, &
                             element_to_neighbour_idx, neighbour_to_element_idx, vertex_1, vertex_2, &
                             dl2)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module
@@ -1015,6 +1018,7 @@ end
 
 ! Take step along the traced field line
 subroutine step(i_elm,s_in,t_in,p_in,delta_p,delta_s,delta_t,R,Z,R_s,R_t,Z_s,Z_t)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module
@@ -1135,6 +1139,7 @@ subroutine step(i_elm,s_in,t_in,p_in,delta_p,delta_s,delta_t,R,Z,R_s,R_t,Z_s,Z_t
 end
 
 subroutine var_value(i_elm,i_var,s_in,t_in,p_in,value_out)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module

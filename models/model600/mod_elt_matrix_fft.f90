@@ -13,6 +13,7 @@ module mod_elt_matrix_fft
   !---------------------------------------------------------------
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
+#include "mod_parameters.h"
   use constants
   use mod_parameters
   use data_structure

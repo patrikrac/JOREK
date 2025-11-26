@@ -26,6 +26,7 @@ program JOREK2
   use constants
   use data_structure
   use phys_module
+#include "mod_parameters.h"
   use mod_parameters
   use mod_log_params
   use nodes_elements
@@ -74,12 +75,12 @@ program JOREK2
 #endif
 #endif
   use tr_module
-  use mod_clock
+  use mod_clock, only: clck_init, clck_time, clck_time_barrier, clck_ldiff, clcktype, FMT_TIMING
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
 #endif
-  use mpi_mod
+  use mpi_mod, only: MPI_COMM_WORLD, MPI_Barrier, MPI_Init_thread, MPI_Finalize, MPI_Comm_rank, MPI_Comm_size, MPI_Get_processor_name, MPI_Comm_split_type, MPI_Comm_rank, MPI_Comm_size, MPI_Info_null, MPI_MAX_PROCESSOR_NAME
   use mod_impurity,        only: init_imp_adas
   use mod_sparse,          only: solve_sparse_system
   use mod_sparse_data,     only: type_SP_SOLVER
@@ -639,7 +640,7 @@ write(*,*) "n elements:", element_list%n_elements
     a_mat%nmpi = n_mpi
     
     mhd_sim%local_elms    => local_elms
-    mhd_sim%sr_n_tor      = sr%n_tor
+    mhd_sim%sr_n_tor      = sr%n_tor_sr
     
     call distribute_nodes_elements(id_elements, n_mpi, index_size, mhd_sim%node_list, mhd_sim%element_list, .false., mhd_sim%local_elms, & 
                                    mhd_sim%n_local_elms, restart, freeboundary, a_mat)    
@@ -793,7 +794,7 @@ write(*,*) "n elements:", element_list%n_elements
 # ifdef USE_GPU
     write(*,*) "Saving matrix to file"
     write(*,*) "WARNING: Matrix is moved from GPU to CPU before saving"
-  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) device(my_gpu)
+  !$omp target update from(a_mat%irn, a_mat%jcn, a_mat%val, rhs_vec%val) 
 # endif
 
     write(fname,'(A5,I2.2,A1,I2.2, A3)') "matA_",my_id,"_",index_now,".h5"

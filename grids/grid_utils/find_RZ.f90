@@ -54,7 +54,7 @@ subroutine find_RZ_single(node_list,element_list,i_elm,R_find,Z_find,R_out,Z_out
 use data_structure
 use mod_interp, only: interp_RZP
 use constants, only: pi
-use mod_parameters, only: n_period, n_plane
+#include "mod_parameters.h"
 use phys_module, only: i_plane_rtree
 implicit none
 

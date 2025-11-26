@@ -5,6 +5,7 @@ contains
 !! a diagnostic program by the routine import_restart.
 subroutine export_restart(node_list,element_list,filename,aux_node_list)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module
@@ -46,6 +47,7 @@ end subroutine export_restart
 ! Export in a binary restart file
 subroutine export_binary_restart(node_list,element_list,filename,aux_node_list)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module
@@ -306,6 +308,7 @@ subroutine export_hdf5_restart(node_list,element_list,filename,aux_node_list)
   use hdf5
   use hdf5_io_module
   use tr_module
+#include "mod_parameters.h"
   use mod_parameters
 #endif
  

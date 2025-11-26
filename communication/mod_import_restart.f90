@@ -1,5 +1,6 @@
 !> Routines to import a restart file written out by a routine in [[export_restart]].
 module mod_import_restart
+#include "mod_parameters.h"
 implicit none
 
 character(len=20), parameter :: rst_file_ind_fmt(2) = (/'(a,i6.6)', '(a,i5.5)'/)
@@ -909,6 +910,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
+#include "mod_parameters.h"
   use mod_parameters 
 #endif
   
@@ -1331,7 +1333,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
     end do
 #endif
 
-
+#ifdef WITH_TiTe
     ! --- Split "total" temperature into electron and ion temperature
     if ( import_3xx_4xx ) then
       do j=1,n_degrees_tmp
@@ -1341,7 +1343,7 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
         node_list%node(i)%deltas(:,j,var_Ti) = node_list%node(i)%deltas(:,j,6) / 2.d0
       enddo
     end if
-
+#endif
 
 #ifdef fullmhd
     node_list%node(i)%psi_eq   = t_psi_eq(i,:)
@@ -2275,6 +2277,7 @@ subroutine import_hdf5_restart_aux(aux_node_list, filename, format_rst, error)
 #ifdef USE_HDF5
   use hdf5
   use hdf5_io_module
+#include "mod_parameters.h"
   use mod_parameters
 #endif
 

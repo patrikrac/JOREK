@@ -4,7 +4,7 @@ module pellet_module
   use data_structure
   use phys_module
   use mod_interp, only: interp, interp_PRZ
-
+#include "mod_parameters.h"
   
   real*8 :: total_pellet_particles    !< the (total) pellet particles added in this timestep
   real*8 :: total_plasma_particles    !< the total plasma density (before this timestep)
@@ -54,7 +54,7 @@ module pellet_module
     ! --- local variables
     real*8  :: radius, atn, atn_psi, atn_phi, atomic_mass, ablation_rate
 
-#if _OPENMP >= 201511
+#if _OPENMP >= 201511 && !defined(DISABLESIMD)
   !$omp declare simd uniform(pellet_amplitude,pellet_R,pellet_Z,pellet_psi,pellet_phi,              &
   !$omp pellet_radius, pellet_delta_psi, pellet_sig, pellet_length, pellet_ellipse, pellet_theta,   &
   !$omp R, Z, r0, T0, central_density, pellet_particles, pellet_density, pellet_volume)
@@ -968,7 +968,8 @@ module pellet_module
 #ifdef USE_HDF5
     use hdf5
     use hdf5_io_module
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 #endif    
 
     implicit none
@@ -1292,7 +1293,8 @@ module pellet_module
   !! If it already exists the old handle is returned
   function get_pellet_derived_type() result(dtype_out)
     use mpi_mod
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
   
     implicit none
   

@@ -1,6 +1,7 @@
 !> Create a square grid based on the Bezier/modified cubic Hermite representation
 subroutine grid_inside_wall(n_R,n_Z,R_begin,R_end,Z_begin,Z_end,boundary,node_list,element_list)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use mod_export_restart
@@ -270,14 +271,14 @@ subroutine grid_inside_wall(n_R,n_Z,R_begin,R_end,Z_begin,Z_end,boundary,node_li
     enddo
   enddo
   
-  if (n_order .ge. 5) then
+#if n_order >= 5
     call set_high_order_sizes(element_list)
     ! this grid is better without 2nd derivatives...
     call approximate_2nd_derivatives(node_list,element_list)
     do i=1,node_list%n_nodes
       node_list%node(i)%x(1,7:n_degrees,:) = 0.d0
     enddo
-  endif
+#endif
   
   ! --- Update neighbours and boundary
   call update_neighbours_basic(element_list,node_list)

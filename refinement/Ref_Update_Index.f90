@@ -2,7 +2,8 @@ subroutine Ref_Update_Index( element_list,node_list)
 
 
 
- use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
  use data_structure
 
 implicit none
