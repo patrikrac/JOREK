@@ -204,7 +204,8 @@ subroutine gpu_init_fft(mhd_sim)
 #ifdef USE_ROCFFT
     integer                     :: rocfft_error
     character(kind=c_char, len=30), target  :: rocfft_version 
-    integer(c_int), target      :: rocfft_size(1)
+    integer(c_size_t), target      :: rocfft_size(1)
+    integer(c_size_t)              :: rocfft_batch_elm, rocfft_batch_rhs
 #endif
 
 #ifdef USE_GPU
@@ -236,17 +237,18 @@ subroutine gpu_init_fft(mhd_sim)
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
 
-    rocfft_size = n_plane
+    rocfft_size(1) = n_plane
+    rocfft_batch_elm = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
+                                          1, c_loc(rocfft_size), rocfft_batch_elm, c_null_ptr)
 
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
       call exit(1)
     endif
-
+    rocfft_batch_rhs = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees)
     rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
+                                          1, c_loc(rocfft_size), rocfft_batch_rhs, c_null_ptr)
 
     if(rocfft_error .ne. rocfft_status_success) then
       print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
