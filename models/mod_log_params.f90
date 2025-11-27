@@ -7,7 +7,8 @@ contains
 !> Write out all relevant parameters defined in parameters
 !! and by the namelist input file.
 subroutine log_parameters(my_id, short)
-
+  
+#include "mod_parameters.h"
 use phys_module
 use mod_coupling_settings
 use vacuum
@@ -16,7 +17,6 @@ use gauss, only: n_gauss
 #ifdef USE_CATALYST
   use mod_catalyst_adaptor, only: catalyst_scripts
 #endif
-#include "mod_parameters.h"
 
 implicit none
 

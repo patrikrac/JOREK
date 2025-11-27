@@ -491,8 +491,8 @@ subroutine export_hdf5_restart(node_list,element_list,filename,aux_node_list)
   !
   do i=1,node_list%n_nodes
      t_x(i,:,:,:)          = node_list%node(i)%x
-     t_values(i,:,:,:)     = node_list%node(i)%values
-     t_deltas(i,:,:,:)     = node_list%node(i)%deltas
+     t_values(i,:,:,:)     = node_list%node(i)%values(:,:,1:n_var)
+     t_deltas(i,:,:,:)     = node_list%node(i)%deltas(:,:,1:n_var)
 
 #if STELLARATOR_MODEL
      t_r_tor_eq(i,:)           = node_list%node(i)%r_tor_eq
