@@ -45,23 +45,21 @@ contains
     
     real*8,allocatable :: feedback_rhs(:,:,:,:,:)
     
-    !> feedback rhs inverse for REs
-    real*8,allocatable :: feedback_rhs_inv(:,:,:,:,:)
-    integer :: n, m, i_elm, i_tor
-
     type (type_node_list),         pointer :: feedback_nodelist
     type (type_element_list),      pointer :: feedback_element_list
     type (particle_group),         pointer :: part_group
     real*8 :: start_time, end_time, tot_time(3)
 
-#ifdef USE_GPU_HYBRID
     !> hybrid GPU-CPU specific
-    integer             :: start_idx
+    integer             :: start_idx_cpu, end_idx_cpu
+    integer             :: start_idx_gpu, end_idx_gpu
     real*8              :: percentage_particles_on_gpu
-    real*8, allocatable :: feedback_rhs_inv_hybrid(:,:,:,:,:)
-#endif
+    real*8, allocatable :: feedback_rhs_inv_gpu(:,:,:,:,:)
+    real*8, allocatable :: feedback_rhs_inv_cpu(:,:,:,:,:)
+    integer :: n, m, i_elm, i_tor
 
-    integer :: alive_particle_count, j
+    !> ordering
+    integer :: alive_particle_count
 
     character(len=3) :: cs
 
@@ -84,18 +82,14 @@ contains
     feedback_element_list => jorek_feedback%element_list
     feedback_rhs       = 0.d0
 
-    !> allocate inverse feedback rhs
-    allocate(feedback_rhs_inv(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
-#ifdef USE_GPU_HYBRID
-    allocate(feedback_rhs_inv_hybrid(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+    !> allocate inverse feedback rhs: TODO refactor this to avoid code duplication
+    allocate(feedback_rhs_inv_cpu(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
+#ifdef USE_GPU
+    allocate(feedback_rhs_inv_gpu(sim%fields%element_list%n_elements, 8, n_tor, n_vertex_max, n_order+1), source=0.d0)
 #endif
 
-    alive_particle_count = size(sim%groups(group_num)%particles,1)
-
-#ifdef USE_ORDERING
     !> reorder particles by i_elm to improve data locality
     call sort_particles(sim, group_num, particle_global_sort, alive_particle_count)
-#endif
 #ifdef USE_GPU
     !> when using the GPU, we must keep the SoA updated
     call copy_particles_to_SoA(sim%groups(group_num)%particles_SoA, sim%groups(group_num)%particles)
@@ -118,28 +112,26 @@ contains
       call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, imp_q_idx)
       case ('rep')
 #ifdef USE_GPU
-#ifdef USE_GPU_HYBRID
       ! prepare data for GPU
-      percentage_particles_on_gpu = 97.d0 ! TODO: move to input file
-      alive_particle_count = int(real(size(sim%groups(group_num)%particles,1),8) * percentage_particles_on_gpu / 100.d0)
-      start_idx = alive_particle_count + 1
+      percentage_particles_on_gpu = 95.d0 ! TODO: move to input file
+      start_idx_cpu = 1
+      end_idx_cpu = alive_particle_count - int(alive_particle_count * percentage_particles_on_gpu / 100.d0)
+      start_idx_gpu = end_idx_cpu + 1
+      end_idx_gpu = alive_particle_count
 
       if (sim%my_id .eq. 0) then
         write(*,*) 'INFO: Using hybrid GPU-CPU RE evolution'
-        write(*,*) 'INFO: Evolving ', alive_particle_count, ' particles on GPU'
-        write(*,*) 'INFO: Evolving ', size(sim%groups(group_num)%particles,1) - alive_particle_count, ' particles on CPU'
+        write(*,*) 'INFO: Evolving ', end_idx_gpu - start_idx_gpu + 1, ' particles on GPU'
+        write(*,*) 'INFO: Evolving ', end_idx_cpu - start_idx_cpu + 1, ' particles on CPU'
       endif
 
-      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj, alive_particle_count)
-      call evolve_REs(sim, group_num, feedback_rhs_inv_hybrid, rng, tstep_part_adj, start_idx)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv_gpu, rng, tstep_part_adj, end_idx_gpu, start_idx_gpu)
+      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, end_idx_cpu, start_idx_cpu)
 
       !> wait for GPU to finish
       !$omp taskwait
 #else
-      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj, alive_particle_count)
-#endif
-#else
-      call evolve_REs(sim, group_num, feedback_rhs_inv, rng, tstep_part_adj)
+      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, alive_particle_count, 1)
 #endif
       case default
       write(*,*) "ERROR: Unknown coupling scheme: '", part_group%coupling_scheme, "' found for group '", part_group%id, "'"
@@ -182,23 +174,23 @@ contains
 
     !> rep specific projections
     if (part_group%coupling_scheme == 'rep') then
-      feedback_rhs_inv = feedback_rhs_inv / real(nstep_particles,8) 
-#ifdef USE_GPU_HYBRID
-      feedback_rhs_inv_hybrid = feedback_rhs_inv_hybrid / real(nstep_particles,8)
+      feedback_rhs_inv_cpu = feedback_rhs_inv_cpu / real(nstep_particles,8) 
+#ifdef USE_GPU
+      feedback_rhs_inv_gpu = feedback_rhs_inv_gpu / real(nstep_particles,8)
 #endif
 
       do n=1,n_degrees
         do m=1,n_vertex_max
           do i_elm=1,sim%fields%element_list%n_elements
             do i_tor=1,n_tor
-#ifdef USE_GPU_HYBRID
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,P_par_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,P_perp_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n) + feedback_rhs_inv_hybrid(i_elm,j_Phi_idx_kin,i_tor,m,n)
+#ifdef USE_GPU
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
 #else
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv(i_elm,P_par_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv(i_elm,P_perp_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv(i_elm,j_Phi_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
 #endif
             enddo
           enddo
@@ -209,16 +201,16 @@ contains
     jorek_feedback%rhs_gather_time = 0.d0
 
     deallocate(feedback_rhs)
-    deallocate(feedback_rhs_inv) 
-#ifdef USE_GPU_HYBRID
-    deallocate(feedback_rhs_inv_hybrid)
+    deallocate(feedback_rhs_inv_cpu) 
+#ifdef USE_GPU
+    deallocate(feedback_rhs_inv_gpu)
 #endif
     
     if (sim%my_id .eq. 0) write(*,*) '---------- Finished evolving group: ', part_group%id, " ----------"
     
   end subroutine evolve_particle_group
 
-  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj,start_idx)
+  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj, end_idx, start_idx)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -233,8 +225,8 @@ contains
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
-    integer, optional                                         :: start_idx
-    
+    integer, optional, intent(in)                             :: end_idx, start_idx
+
     character(len=3) :: cs
 
     !> RE specific variables
@@ -254,9 +246,8 @@ contains
       write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
     endif
 
-    if (.not. present(start_idx)) then
-      start_idx = 1
-    end if
+    if (.not. present(start_idx)) start_idx = 1
+    if (.not. present(end_idx))   end_idx   = size(sim%groups(group_num)%particles,1)
 
     n_norm   = CENTRAL_DENSITY * 1.d20                              ! (number) density normalisation
     rho_norm = CENTRAL_MASS * MASS_PROTON * n_norm                  ! rho_SI = rho_norm * rho
@@ -287,10 +278,10 @@ contains
       !$omp B_norm2, proj_factor, v_Ppar, v_Pperp, v_jPhi, v_n, i_tor, ifail, &
       !$omp cylindrical_velocity, cylindrical_momentum, v_par, v_perp, gamma_m ) &
       !$omp shared (particles, nstep_particles, tstep_part_adj, sim, group_num, rho_norm, &
-      !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin, start_idx) &
+      !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin, end_idx, start_idx) &
       !$omp reduction(+:feedback_rhs)
   
-      do j=start_idx,size(particles,1)
+      do j=start_idx, end_idx
         do k=1,nstep_particles
           if (j .eq. 0) write(*,*) "k = ", k
           if (particles(j)%i_elm .le. 0) exit
@@ -345,7 +336,7 @@ contains
   end subroutine evolve_REs
 
 !> Kernel to evolve REs on GPU
-subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, alive_particle_count)
+subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end_idx, start_idx)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -366,7 +357,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
-    integer, intent(in)                                       :: alive_particle_count !< last particle alive index, used to avoid evolving dead particles
+    integer, optional, intent(in)                             :: end_idx, start_idx
     
     character(len=3) :: cs !> TODO: not used
     integer :: particle_lost  
@@ -390,6 +381,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     !> hybrid GPU-CPU
     integer :: gpu_token
 
+    if (.not. present(start_idx)) start_idx = 1
+    if (.not. present(end_idx))   end_idx   = size(sim%groups(group_num)%particles,1)
+
     if (sim%my_id .eq. 0) then
       write(*,*) 'INFO: REs evolution executed on     : GPU'
       write(*,*) 'INFO: kernel                        : evolve_REs_gpu_SoA'
@@ -397,12 +391,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
       write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8.d0/(1024*1024) , ' MB'
       write(*,*) 'INFO: feedback_rhs shape            : (', size(feedback_rhs,1), ',', size(feedback_rhs,2), ',', size(feedback_rhs,3), ',', size(feedback_rhs,4), ',', size(feedback_rhs,5),')' 
       write(*,*) 'INFO: using feedback_rhs_inv'
-#ifdef USE_ORDERING
       write(*,*) 'INFO: using particle ordering'
-#endif
-#ifdef CALC_EBPSIU_ENHANCED
       write(*,*) 'INFO: using enhanced calc_EBpsiU'
-#endif
     endif
 
     ! TODO: not used
@@ -420,19 +410,18 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
     if (sim%my_id .eq. 0) write(*,*) 'INFO: Preparing GPU data structures...'
 
     !> Breaks the evolution in n_sort stage, and at each stage it orders the particles by i_elm to improve data locality
+    !> TODO: this not works when using hybrid GPU-CPU, need to fix it
     n_sort = 1 !10 ! TODO: move it to input file
 
     do s=1,n_sort
 
-#ifdef USE_ORDERING
     !> if we use multiple sorting, from the 2nd sort onwards we need to reorder the particles again
     if (s .gt. 1) then
       !> reorder particles by i_elm to improve data locality
-      call sort_particles(sim, group_num, particle_global_sort, alive_particle_count)
+      call sort_particles(sim, group_num, particle_global_sort, end_idx)
       !> update SoA after sorting
       call copy_particles_to_SoA(sim%groups(group_num)%particles_SoA, sim%groups(group_num)%particles)
     endif
-#endif
 
 
     select type (particles_SoA => sim%groups(group_num)%particles_SoA)
@@ -468,7 +457,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
       !$omp        fields,  feedback_rhs,                                      &
       !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,      & 
       !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,               &
-      !$omp        alive_particle_count, n_sort)                               &
+      !$omp        end_idx, start_idx, n_sort)                                 &
       !$omp private(ifail, j, k)                                               &
       !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                          &
       !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,              &
@@ -477,7 +466,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
       !$omp device(sim%my_gpu_id)                                                 &
       !$omp nowait depend(inout:gpu_token)
 #endif
-      do j=1, alive_particle_count
+      do j=start_idx, end_idx
         do k=1, nstep_particles/n_sort
         
           if (particles_SoA%i_elm(j) .le. 0) cycle
@@ -491,11 +480,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
           cylindrical_velocity = cylindrical_momentum / &
                                   sqrt(dot_product(cylindrical_momentum,cylindrical_momentum)/SPEED_OF_LIGHT**2 + group_mass**2)
 
-#ifdef CALC_EBPSIU_ENHANCED
           call calc_EBpsiU_linear_gpu_enhanced(fields, sim_time, particles_SoA%i_elm(j), particles_SoA%st(:,j), particles_SoA%x(3,j), E, B, psi, U)
-#else
-          call calc_EBpsiU_linear_gpu(fields, sim_time, particles_SoA%i_elm(j), particles_SoA%st(:,j), particles_SoA%x(3,j), E, B, psi, U)
-#endif
+
           ! norm2 is really slow on GPU
           !B_norm2 = B/norm2(B)
           B_norm2  = B / sqrt(dot_product(B,B)) 
@@ -542,8 +528,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, ali
       !$omp device(sim%my_gpu_id)                                 &                                           
       !$omp nowait depend(in:gpu_token)
 #endif
-    
-
     
     !> End timing the sorting section
     end_time = MPI_WTIME()

@@ -171,11 +171,7 @@ subroutine volume_preserving_push_jorek_gpu(x, p, st, i_elm, q, fields, mass, ti
   x = half_position(4:6)
   ! compute magnetic and electric fields
 
-#ifdef CALC_EBPSIU_ENHANCED
   call calc_EBpsiU_linear_gpu_enhanced(fields, time+5.d-1*timestep, i_elm, st, x(3), E, B, psi, U)
-#else
-  call calc_EBpsiU_linear_gpu(fields, time+5.d-1*timestep, i_elm, st, x(3), E, B, psi, U)
-#endif
 
   ! compute the second half-step
   E_cartesian = vector_cylindrical_to_cartesian(x(3),E)
