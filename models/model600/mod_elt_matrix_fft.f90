@@ -13,6 +13,7 @@ module mod_elt_matrix_fft
   !---------------------------------------------------------------
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
+#include "mod_parameters.h"
   use constants
   use mod_parameters
   use data_structure
@@ -295,9 +296,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   else
     ! In case of "direct construction" of harmonic matrix never FFT:
     use_fft = .false.
-  end if
+  end if 
+
 #ifdef USE_GPU
-  use_fft = .true. ! => GPU version always runs with FFT (for now)
+  use_fft = .true. ! => GPU version always runs with FFT (TODO: This might lead to issues...)
 #endif
   
   if ( use_fft ) then

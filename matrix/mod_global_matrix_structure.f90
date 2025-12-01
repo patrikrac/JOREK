@@ -12,7 +12,7 @@ subroutine global_matrix_structure(node_list, element_list, boundary_list, freeb
   use vacuum, only: sr
   use mod_integer_types
   use mpi_mod
-
+#include "mod_parameters.h"
   implicit none
 
   type (type_node_list)          :: node_list
@@ -42,7 +42,7 @@ subroutine global_matrix_structure(node_list, element_list, boundary_list, freeb
     write(*,*) '**********************************'
     write(*,*) '* global_matrix_structure        *'
     write(*,*) '**********************************'
-    if ( freeboundary .and. (sr%n_tor/=0) ) write(*,*) ' FREEBOUNDARY is ON'
+    if ( freeboundary .and. (sr%n_tor_sr/=0) ) write(*,*) ' FREEBOUNDARY is ON'
   end if
  
   n_tor_local = i_tor_max - i_tor_min + 1
@@ -171,7 +171,7 @@ subroutine global_matrix_structure(node_list, element_list, boundary_list, freeb
   enddo                 ! loop over local elements
 
 
-  if ( freeboundary .and. (sr%n_tor/=0) ) then      ! add contributions from all boundary nodes
+  if ( freeboundary .and. (sr%n_tor_sr/=0) ) then      ! add contributions from all boundary nodes
 
   do ibnd = 1,boundary_list%n_bnd_elements                                 ! loop over the boundary elements
 

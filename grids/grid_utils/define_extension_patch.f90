@@ -10,6 +10,7 @@ use phys_module, only: tokamak_device, n_ext_block, n_wall_blocks, n_wall_block_
                        n_block_points_right, R_block_points_right, Z_block_points_right, xcase, &
                        n_limiter, R_limiter, Z_limiter
 use py_plots_grids
+#include "mod_parameters.h"
 
 implicit none
 

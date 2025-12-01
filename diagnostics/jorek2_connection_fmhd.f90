@@ -665,6 +665,7 @@ end
 
 
 subroutine var_value(i_elm,i_var,s_in,t_in,p_in,value_out)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module

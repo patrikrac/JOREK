@@ -4,6 +4,7 @@
 !!
 !! This module is used by stellarator models to represent the vacuum field.
 module mod_chi
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module, only: domm, dcoef, F0, R_domm, PI
   implicit none

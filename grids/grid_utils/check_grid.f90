@@ -1,5 +1,6 @@
 subroutine check_grid(my_id, node_list, element_list)
 
+#include "mod_parameters.h"
 use mod_parameters
 use data_structure
 use mod_basisfunctions

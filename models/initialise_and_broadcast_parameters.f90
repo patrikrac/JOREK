@@ -2,7 +2,7 @@
 subroutine initialise_and_broadcast_parameters(my_id, filename, use_particles)
   
   use constants, only: mu_zero
-  use mod_parameters,  only: n_tor, n_period
+#include "mod_parameters.h"
   use mod_plasma_functions, only: initialise_reference_parameters
   use mod_particle_group_id
   use mod_coupling_settings

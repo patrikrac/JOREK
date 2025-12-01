@@ -5,6 +5,7 @@ module mod_jorek2IMAS
   use ids_schemas !, only: ids_equilibrium
   use ids_routines
 
+#include "mod_parameters.h"
   use mod_parameters 
   use mod_new_diag
   use data_structure

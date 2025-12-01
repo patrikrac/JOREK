@@ -58,10 +58,12 @@ end function new_charge
 
 pure subroutine fields_interp_ne_Te(fields, time, s, t, phi, i_elm, n_e, T_e)
 use mod_fields
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use phys_module, only: central_density
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 class(fields_base), intent(in)                    :: fields
 real*8, intent(in)                                :: time, s, t, phi
 integer, intent(in)                               :: i_elm

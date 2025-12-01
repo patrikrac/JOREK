@@ -5,6 +5,7 @@ contains
 !! a diagnostic program by the routine import_restart.
 subroutine export_restart(node_list,element_list,filename,aux_node_list)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module
@@ -46,6 +47,7 @@ end subroutine export_restart
 ! Export in a binary restart file
 subroutine export_binary_restart(node_list,element_list,filename,aux_node_list)
 
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use phys_module
@@ -306,6 +308,7 @@ subroutine export_hdf5_restart(node_list,element_list,filename,aux_node_list)
   use hdf5
   use hdf5_io_module
   use tr_module
+#include "mod_parameters.h"
   use mod_parameters
 #endif
  
@@ -488,8 +491,8 @@ subroutine export_hdf5_restart(node_list,element_list,filename,aux_node_list)
   !
   do i=1,node_list%n_nodes
      t_x(i,:,:,:)          = node_list%node(i)%x
-     t_values(i,:,:,:)     = node_list%node(i)%values
-     t_deltas(i,:,:,:)     = node_list%node(i)%deltas
+     t_values(i,:,:,:)     = node_list%node(i)%values(:,:,1:n_var)
+     t_deltas(i,:,:,:)     = node_list%node(i)%deltas(:,:,1:n_var)
 
 #if STELLARATOR_MODEL
      t_r_tor_eq(i,:)           = node_list%node(i)%r_tor_eq

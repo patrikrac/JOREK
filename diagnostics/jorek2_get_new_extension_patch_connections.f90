@@ -8,7 +8,8 @@
 !> and then change n_wall_blocks back to the value you need before running this code.
 program jorek2_get_new_extension_patch_connections
 
-use mod_parameters, only: n_var, variable_names
+#include "mod_parameters.h"
+!use mod_parameters, variable_names
 use data_structure
 use phys_module
 use basis_at_gaussian

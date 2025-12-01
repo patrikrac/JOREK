@@ -3,7 +3,8 @@ subroutine element_matrix_Poisson3D(itype,element,nodes,ivar_in,ivar_out,i_harm,
 ! calculates the matrix contribution of one element to a 3D 
 ! Laplace equation 
 !---------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

@@ -7,7 +7,8 @@ subroutine element_matrix(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_ax
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian
@@ -218,7 +219,7 @@ do ms=1, n_gauss
      psi_norm = s_norm(ms,mt)
      
      ! The Psi in the equations differs by a factor of F0 from the normal JOREK Psi
-     eq(var_Psi,:,:,:,1) = eq(var_Psi,:,:,:,1)/F0
+     eq(var_psi,:,:,:,1) = eq(var_psi,:,:,:,1)/F0
      eq( var_zj,:,:,:,1) = eq( var_zj,:,:,:,1)/F0
 
      ! Auxiliary variables (aux)
@@ -316,7 +317,7 @@ do ms=1, n_gauss
                  
                  ! Include pre-factor to contribution
                  do i_var = 1, n_var
-                   if ((i_var .eq. var_Psi) .or. (i_var .eq.var_zj)) then
+                   if ((i_var .eq. var_psi) .or. (i_var .eq.var_zj)) then
                      prefactor =  wst*BigR*xjac/F0
                    else
                      prefactor =  wst*BigR*xjac

@@ -1,6 +1,7 @@
 !> Input parameters and physical variables.
 module phys_module
   
+#include "mod_parameters.h"
   use mod_parameters
   use constants
   use data_structure              !< Added in order to dynamically allocate pellets
@@ -1023,8 +1024,16 @@ module phys_module
   
   integer             :: n_tor_fft_thresh   !< If n_tor >= n_tor_fft_thresh, element_matrix_fft will be used
   integer*8           :: fftw_plan          !< Required for FFTW library
+#ifdef USE_GPU
+# ifdef USE_CUFFT
   integer               :: cufft_plan_elm   !< Required for CUFFT library
   integer               :: cufft_plan_rhs   !< Required for CUFFT library
+# endif
+# ifdef USE_ROCFFT
+  type(c_ptr)           :: rocfft_plan_elm  !< Required for ROCFFT library
+  type(c_ptr)           :: rocfft_plan_rhs  !< Required for ROCFFT library
+# endif
+#endif
   real*8              :: corr_neg_temp_coef(2) !< Parameters used in models/corr_neg.f90
   real*8              :: corr_neg_dens_coef(2) !< Parameters used in models/corr_neg.f90
 

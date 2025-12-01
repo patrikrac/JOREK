@@ -1,6 +1,6 @@
 !> Initialise input parameters and read the input namelist
 subroutine initialise_parameters(my_id, filename)
-
+#include "mod_parameters.h"
 use tr_module
 use phys_module
 use mod_plasma_functions, only: initialise_reference_parameters

@@ -2,7 +2,8 @@
 program q_stel
 
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use basis_at_gaussian
 use nodes_elements, only:bnd_node_list,bnd_elm_list
@@ -404,6 +405,7 @@ contains
 
  !> Determine change in s and t for a given step size
   subroutine determine_step_in_element(delta_p, s_in, t_in, p_in, delta_s, delta_t)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module
@@ -492,6 +494,7 @@ contains
   subroutine find_new_element(s_bnd, i_elm,  &
                             s_line, t_line, p_line, small_delta, delta_s, delta_t, delta_phi_step, &
                             element_to_neighbour_idx, neighbour_to_element_idx, vertex_1, vertex_2)
+#include "mod_parameters.h"
   use mod_parameters
   use elements_nodes_neighbours
   use phys_module

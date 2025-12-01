@@ -5,7 +5,7 @@ subroutine broadcast_num_profiles(my_id)
 use tr_module
 use phys_module
 use mpi_mod
-
+#include "mod_parameters.h"
 implicit none
 
 
@@ -205,8 +205,9 @@ if ( num_d_perp ) then
   end if
   call MPI_BCAST(num_d_perp_x,num_d_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_d_perp_y,num_d_perp_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
-
+#ifdef USE_GPU
   !$omp target enter data map(always,to:num_d_perp_x, num_d_perp_y)
+#endif
 end if
 
 if ( num_d_perp_imp ) then

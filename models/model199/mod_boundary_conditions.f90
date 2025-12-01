@@ -34,6 +34,7 @@ contains
     use mod_integer_types
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
     use mod_node_indices
+#include "mod_parameters.h"
 
     implicit none
 

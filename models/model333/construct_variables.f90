@@ -9,6 +9,7 @@ subroutine ELM_build_RZ_and_Jacobians(element, nodes, ms, mt)
 !DEC$ ATTRIBUTES FORCEINLINE :: ELM_build_RZ_and_Jacobians
 
   ! --- Modules
+#include "mod_parameters.h"
   use mod_parameters    
   use basis_at_gaussian
   use equation_variables
@@ -87,6 +88,7 @@ subroutine ELM_build_variables(element, nodes, ms, mt, i_plane)
 !DEC$ ATTRIBUTES FORCEINLINE :: ELM_build_variables
 
   ! --- Modules
+#include "mod_parameters.h"
   use mod_parameters    
   use basis_at_gaussian
   use equation_variables
@@ -354,6 +356,7 @@ subroutine ELM_build_diffusivities_and_sources(element, nodes, xpoint2, xcase2, 
 !DEC$ ATTRIBUTES FORCEINLINE :: ELM_build_diffusivities_and_sources
 
   ! --- Modules
+#include "mod_parameters.h"
   use mod_parameters    
   use basis_at_gaussian
   use phys_module
@@ -752,6 +755,7 @@ subroutine ELM_build_basis_functions(element, nodes, ms, mt, i_plane, i_vertex, 
 !DEC$ ATTRIBUTES FORCEINLINE :: ELM_build_basis_functions
 
   ! --- Modules
+#include "mod_parameters.h"
   use mod_parameters    
   use basis_at_gaussian
   use equation_variables

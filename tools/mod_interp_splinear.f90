@@ -247,6 +247,10 @@ real*8, external :: spwert ! Evaluation of spline
 real*8  :: ABLTG1(3), ABLTG2(3)        ! The evaluated first, second and third derivatives
 logical :: flag_extra ! Extrapolation flag, if true use linear extrapolation instead of spline
 
+#if defined(USE_GPU) && defined(USE_AMD)
+!$omp declare target
+#endif
+
 flag_extra = .false.
 ! Find the neighboring index in linear direction
 ix1 = minloc(abs(f%xspline - x), dim=1)

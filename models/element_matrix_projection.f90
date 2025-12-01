@@ -2,7 +2,8 @@ subroutine element_matrix_projection(itype,element,nodes,ivar_in,ivar_out,i_harm
 !---------------------------------------------------------------
 ! calculates the matrix contribution of one element
 !---------------------------------------------------------------
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian

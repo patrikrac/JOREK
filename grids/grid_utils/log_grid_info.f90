@@ -1,7 +1,7 @@
 subroutine log_grid_info(verbose, node_list, element_list, dir_in, filename_appendix_in)
 
 use data_structure
-
+#include "mod_parameters.h"
 implicit none
 
 ! --- Routine parameters

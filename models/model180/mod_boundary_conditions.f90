@@ -106,8 +106,8 @@ contains
                       !------------------------------------ the open field lines (in case of x-point grid)
                       if ((node_list%node(inode)%boundary .eq. 1) .or. (node_list%node(inode)%boundary .eq. 3)) then
 
-                         if ((k .eq. var_Psi) .or. (k .eq. var_Phi) .or. (k .eq. var_zj) .or. &
-                              (k .eq. var_w) .or. (k .eq. var_rho) .or. (k .eq. var_T) .or. (k .eq. var_vpar) .or. &
+                         if ((k .eq. var_psi) .or. (k .eq. var_Phi) .or. (k .eq. var_zj) .or. &
+                              (k .eq. var_w) .or. (k .eq. var_rho) .or. (k .eq. var_T) .or. (k .eq. var_Vpar) .or. &
                               (k .eq. var_Ti) .or. (k .eq.  var_Te)) then
  
                           if ( (.not. is_freebound(in,k)) ) then ! apply fixed boundary conditions where necessary
@@ -171,7 +171,8 @@ contains
   !  decreasing along the integration path.
   !---------------------------------------------------------------------------------------------------------------------------------
     use constants, only: pi
-    use mod_parameters, only: n_period, n_plane, n_order, n_tor, n_coord_tor
+#include "mod_parameters.h"
+    use mod_parameters, only: n_var
     use phys_module, only: F0, m_pol_bc
     use gauss
     use basis_at_gaussian
@@ -316,7 +317,8 @@ contains
 
   subroutine setup_boundary_condition(node_list, bnd_node_list)
     use constants, only: pi
-    use mod_parameters, only: n_tor, n_order, n_plane, n_period, n_coord_tor, var_Psi
+#include "mod_parameters.h"
+!use mod_parameters, var_psi
     use phys_module, only: F0, m_pol_bc
     use basis_at_gaussian
     use data_structure
@@ -387,13 +389,14 @@ contains
       end if
       
       ! Multiply by F0 so that the internally stored Psi matches the Grad-Shafranov solution in the tokamak limit
-      node_list%node(in)%values(:,1,var_Psi) = F0*Psi_dof
-      node_list%node(in)%values(:,j,var_Psi) = F0*Psi_dof2
+      node_list%node(in)%values(:,1,var_psi) = F0*Psi_dof
+      node_list%node(in)%values(:,j,var_psi) = F0*Psi_dof2
     end do
   end subroutine setup_boundary_condition
 
   pure real*8 function Zn(n, chi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: F0
     implicit none
     integer, intent(in) :: n
@@ -412,7 +415,8 @@ contains
   end function Zn
 
   pure real*8 function Zn_chi(n, chi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: F0
     implicit none
     integer, intent(in) :: n
@@ -467,7 +471,8 @@ contains
   end function Zm_tht_2
 
   pure real*8 function HZn(n, phi)
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     implicit none
     integer, intent(in) :: n
     real*8,  intent(in) :: phi

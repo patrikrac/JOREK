@@ -9,7 +9,8 @@ use phys_module
 use equil_info, only : get_psi_n
 use mod_interp
 use mod_chi
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 
 
 implicit none

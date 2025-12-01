@@ -14,7 +14,7 @@ use mod_grid_conversions
 use mod_poiss
 use mod_node_indices
 use equil_info
-
+#include "mod_parameters.h"
 implicit none
 
 ! --- Routine parameters
@@ -1097,7 +1097,7 @@ do k=1, newelement_list%n_elements   ! fill in the size of the elements
   element_list%element(Index)%sons(:)   = 0
 enddo
 
-if (n_order .ge. 5) then
+#if n_order >= 5
   call set_high_order_sizes(newelement_list)
   call align_2nd_derivatives(node_list,element_list, newnode_list,newelement_list)
   do i=1,newnode_list%n_nodes
@@ -1115,7 +1115,7 @@ if (n_order .ge. 5) then
     newnode_list%node(7)%x(1,5:n_degrees,:) = 0.d0
     newnode_list%node(8)%x(1,5:n_degrees,:) = 0.d0
   endif
-endif
+#endif
 
 
 
@@ -1184,7 +1184,7 @@ enddo
 
 ! --- Use Poisson to project psi variable from old grid onto new grid
 ! --- At high order, this is the best way to do it.
-if (n_order .ge. 5) then
+#if n_order >= 5
   ! --- Temporary, just for projection
   index = 0
   do i=1,node_list%n_nodes
@@ -1199,7 +1199,7 @@ if (n_order .ge. 5) then
   ! --- Project variable
   call Poisson(0,0,newnode_list,newelement_list,bnd_node_list,bnd_elm_list, var_psi,var_psi,1, &
                0.0,1.0,.true.,xcase,ES%Z_xpoint,.false.,.false.,1)
-endif
+#endif
 
 !-------------------------------- Empty Xpoints
 newnode_list%node(1)%values(1,2:n_degrees,1) = 0.d0
@@ -1403,7 +1403,9 @@ if (fix_axis_nodes) then
       endif
     enddo
   enddo
-  if (n_order .ge. 5) call set_high_order_sizes_on_axis(node_list,element_list)
+#if n_order >= 5 
+  call set_high_order_sizes_on_axis(node_list,element_list)
+#endif
 endif
 
 

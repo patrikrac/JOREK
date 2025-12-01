@@ -113,7 +113,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
  
     node_list%node(i)%values(1,:,var_w) = 0.d0        ! vorticity (will be filled just below with inverse Poisson)
 
-    node_list%node(i)%values(1,:,var_vpar) = 0.d0        ! parallel velocity
+    node_list%node(i)%values(1,:,var_Vpar) = 0.d0        ! parallel velocity
     if ( (abs(V_0) .ge. 1.d-19) .or. (num_rot) ) then
       ! set Vpar,0 (JOREK normalized, ie without unit)= parallel velocity given as input profile 
       if (normalized_velocity_profile) then

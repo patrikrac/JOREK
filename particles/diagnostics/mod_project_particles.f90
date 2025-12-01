@@ -438,8 +438,8 @@ function new_projection(node_list, element_list,                                
                         nsub, filename, basename, decimal_digits, fractional_digits, calc_integrals,&
                         do_dirichlet) result(new)
   use mpi_mod
+#include "mod_parameters.h"
   use phys_module, only: use_mumps_prj, use_pastix_prj, use_strumpack_prj
-  !use mod_parameters, only n_node_max
   type(projection) :: new
   type(type_node_list), intent(in)       :: node_list
   type(type_element_list), intent(in), target    :: element_list
@@ -934,7 +934,8 @@ subroutine sample_rhs(this, sim)
   use mod_interp, only: mode_moivre, interp_RZ
   use constants, only: PI
   use mod_basisfunctions
-  use mod_parameters, only: n_degrees
+#include "mod_parameters.h"
+!use mod_parameters, only: n_degrees
   !$ use omp_lib
   class(projection), intent(inout)  :: this
   type(particle_sim), intent(inout) :: sim

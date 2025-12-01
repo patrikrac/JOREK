@@ -42,7 +42,8 @@ module vacuum_response
   
     use mpi_mod
     use constants
-    use mod_parameters, only: n_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_tor
     use data_structure, only: type_node_list, type_bnd_element_list, type_bnd_node_list
     use phys_module,    only: central_mass, central_density
 
@@ -521,7 +522,7 @@ module vacuum_response
   subroutine read_starwall_response(my_id, sr, filename, n_bnd)
 
     use constants
-    use mod_parameters, only: n_tor, n_period
+#include "mod_parameters.h"
     use phys_module, only : resistive_wall
     use mpi_mod
 
@@ -618,10 +619,10 @@ module vacuum_response
         call read_array_not_distr(filehandle, 'zs_w',        (/sr%max_mn_w,0/),  disp,  float1d=sr%zs_w)
       endif
 
-      sr%n_tor  = read_intparam_parallel(filehandle, 'n_tor' , disp)
-      sr%n_tor0 = sr%n_tor
+      sr%n_tor_sr  = read_intparam_parallel(filehandle, 'n_tor' , disp)
+      sr%n_tor0 = sr%n_tor_sr
 
-      call read_array_not_distr(filehandle, 'i_tor', (/sr%n_tor,0/), disp, int1d=sr%i_tor)
+      call read_array_not_distr(filehandle, 'i_tor', (/sr%n_tor_sr,0/), disp, int1d=sr%i_tor)
 
       if ( sr%file_version >= 3) then
          if (.not. CARIDDI_mode)   sr%ntri_c                 = read_intparam_parallel(filehandle, 'ntri_c',          disp)
@@ -745,7 +746,7 @@ module vacuum_response
     ! --- Transform STARWALL harmonics to account for periodicity
     if ( my_id==0 ) then
       j = 0
-      do i = 1, sr%n_tor
+      do i = 1, sr%n_tor_sr
         i_starw = sr%i_tor(i)
         n       = i_starw / 2
         is_sin  = i_starw - 2 * n
@@ -761,7 +762,7 @@ module vacuum_response
         end if
       end do
      
-      sr%n_tor = j
+      sr%n_tor_sr = j
       if ( vacuum_debug) write(*,*) 'End of routine read_starwall_response.'
     end if
 
@@ -1130,7 +1131,7 @@ module vacuum_response
     call MPI_bcast(sr%npot_w,                  1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
     call MPI_bcast(sr%n_w,                     1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
     call MPI_bcast(sr%ntri_w,                  1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
-    call MPI_bcast(sr%n_tor,                   1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
+    call MPI_bcast(sr%n_tor_sr,                   1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
     call MPI_bcast(sr%n_tor0,                  1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
 
     call MPI_bcast(sr%nv,                      1, MPI_INTEGER,  0, MPI_COMM_WORLD, ierr)
@@ -1157,7 +1158,7 @@ module vacuum_response
     
     ! --- Allocate matrices.
     if ( my_id /= 0 ) then
-      if (allocated(sr%i_tor)   ) deallocate(sr%i_tor);    allocate(sr%i_tor(sr%n_tor))
+      if (allocated(sr%i_tor)   ) deallocate(sr%i_tor);    allocate(sr%i_tor(sr%n_tor_sr))
       if (allocated(sr%d_yy)    ) deallocate(sr%d_yy);     allocate(sr%d_yy(sr%n_w))
       if (.not. CARIDDI_mode) then
         if (allocated(sr%xyzpot_w)) deallocate(sr%xyzpot_w); allocate(sr%xyzpot_w(sr%npot_w,3))
@@ -1189,7 +1190,7 @@ module vacuum_response
     end if
     
     ! --- Broadcast matrices.
-    call MPI_bcast(sr%i_tor,    sr%n_tor,                MPI_INTEGER,          0, MPI_COMM_WORLD, ierr)
+    call MPI_bcast(sr%i_tor,    sr%n_tor_sr,                MPI_INTEGER,          0, MPI_COMM_WORLD, ierr)
     call MPI_bcast(sr%d_yy,     sr%n_w,                  MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
     if (.not. CARIDDI_mode) then
       call MPI_bcast(sr%xyzpot_w, sr%npot_w*3,             MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
@@ -1227,7 +1228,7 @@ module vacuum_response
 
         loc_sum =   loc_sum + sum(sr%i_tor) + sum(sr%d_yy)     &
                    + sr%n_bnd + sr%nd_bez + sr%ncoil + sr%npot_w &
-                  + sr%n_w + sr%ntri_w + sr%n_tor + sr%eta_thin_w                &
+                  + sr%n_w + sr%ntri_w + sr%n_tor_sr + sr%eta_thin_w                &
                   + sr%file_version + sr%ntri_c + sr%n_pol_coils                 &
                   + sr%n_rmp_coils + sr%n_voltage_coils + sr%n_diag_coils        &
                   + sr%ind_start_pol_coils + sr%ind_start_rmp_coils              &
@@ -1257,7 +1258,8 @@ module vacuum_response
   !> Write out information about the STARWALL response matrices.
   subroutine log_starwall_response(my_id, sr)
 
-    use mod_parameters, only: n_period
+#include "mod_parameters.h"
+!use mod_parameters, only: n_period
     use phys_module, only: resistive_wall
     use mpi_mod
 
@@ -1295,7 +1297,7 @@ module vacuum_response
        write(*,33) 'nwv                     =', sr%nwv    
        write(*,33) 'mn_w                    =', sr%mn_w   
        write(*,33) 'max_mn_w                =', sr%max_mn_w   
-       write(*,33) 'n_tor                   =', sr%n_tor
+       write(*,33) 'n_tor                   =', sr%n_tor_sr
        write(*,33) 'n_tor0                  =', sr%n_tor0
        write(*,33) 'n_pol_coils             =', sr%n_pol_coils
        write(*,33) 'n_rmp_coils             =', sr%n_rmp_coils
@@ -1306,7 +1308,7 @@ module vacuum_response
        write(*,33) 'ind_start_voltage_coils =', sr%ind_start_voltage_coils
        write(*,33) 'ind_start_diag_coils    =', sr%ind_start_diag_coils
       if ( sr%file_version >= 2) write(*,37) 'eta_thin_w        =', sr%eta_thin_w
-      if (allocated(sr%i_tor)) write(*,33) 'i_tor               ='//trim(modes_to_str(sr%i_tor,sr%n_tor,n_period))
+      if (allocated(sr%i_tor)) write(*,33) 'i_tor               ='//trim(modes_to_str(sr%i_tor,sr%n_tor_sr,n_period))
       if (vacuum_min) write(*,*) 'WARNING: vacuum_min = .true. this means you can only diagnose coil currents during the run'
     end if 
 
@@ -1892,7 +1894,8 @@ module vacuum_response
     freeboundary_equil, resistive_wall, index_min, index_max, rhs_loc, tstep, index_now, a_mat)
 
     use data_structure, only: type_node_list, type_bnd_node_list,type_bnd_element_list, type_bnd_element, type_SP_MATRIX
-    use mod_parameters, only: n_plane, n_var, n_tor
+#include "mod_parameters.h"
+
     use gauss,          only: n_gauss, xgauss, wgauss
     use global_distributed_matrix, only: det_row_col, det_sparse_pos
     use basis_at_gaussian, only: H1, H1_s, HZ
@@ -1953,8 +1956,8 @@ module vacuum_response
     real*8, allocatable :: rhs_contrib_arr(:)
     real*8, allocatable :: diag_1(:)
 
-    if ( sr%n_tor == 0 ) then
-      write(*,*) 'Skipping vacuum_boundary_integral since sr%n_tor==0.'
+    if ( sr%n_tor_sr == 0 ) then
+      write(*,*) 'Skipping vacuum_boundary_integral since sr%n_tor_sr==0.'
       return
     end if
     
@@ -1977,7 +1980,7 @@ module vacuum_response
     call update_response(my_id, tstep, resistive_wall)
 
     ! --- Perform the time-stepping for the wall currents.
-    if ( resistive_wall .and.  (sr%n_tor>0) ) call evolve_wall_currents(my_id, psibnd_vec, dpsibnd_vec)
+    if ( resistive_wall .and.  (sr%n_tor_sr>0) ) call evolve_wall_currents(my_id, psibnd_vec, dpsibnd_vec)
 
     ! --- Update old_dpsibnd_vec  (used for updating the wall currents in the next iteration)
     old_dpsibnd_vec(:) = dpsibnd_vec(:)
@@ -2060,7 +2063,7 @@ module vacuum_response
                 i_index     = node_list%node(i_node)%index(i_dir)
                 i_size      = bndelem_m%size(i_vertex,i_dof)
 
-                L_IS: do i_starwall = 1, sr%n_tor ! (loop over STARWALL harmonics)
+                L_IS: do i_starwall = 1, sr%n_tor_sr ! (loop over STARWALL harmonics)
 
                   i_tor    = sr%i_tor(i_starwall)
 
@@ -2115,7 +2118,7 @@ module vacuum_response
                       j_dir       = bnd_node_list%bnd_node(j_node_bnd)%direction(j_dof)
                       j_index     = node_list%node(j_node)%index(j_dir)
 
-                      L_JS: do j_starwall = 1, sr%n_tor ! (loop over STARWALL harmonics)
+                      L_JS: do j_starwall = 1, sr%n_tor_sr ! (loop over STARWALL harmonics)
 
                         j_tor  = sr%i_tor(j_starwall)
                   
@@ -2270,7 +2273,7 @@ module vacuum_response
 
       jnode_glob = bnd_node_list%bnd_node(jnode)%index_jorek
 
-      do j_starwall = 1, sr%n_tor     ! loop over STARWALL harmonics
+      do j_starwall = 1, sr%n_tor_sr     ! loop over STARWALL harmonics
 
         jtor = sr%i_tor(j_starwall)   ! (mode corresponding to STARWALL harmonic)
 
@@ -2806,8 +2809,8 @@ module vacuum_response
     integer :: i, j, k, j2, k2
     integer :: ierr
 
-    if ( sr%n_tor == 0 ) then
-      write(*,*) 'Remark: Routine init_vacuum_response is not doing anything since sr%n_tor==0.'
+    if ( sr%n_tor_sr == 0 ) then
+      write(*,*) 'Remark: Routine init_vacuum_response is not doing anything since sr%n_tor_sr==0.'
       sr%initialized = .true.
       return
     end if
@@ -2829,7 +2832,7 @@ module vacuum_response
 
     if (my_id .eq. 0) write(*,*) 'INIT vacuum response, calculate response_m_eq'
     ! --- Allocate matrices if required
-    if ( .not. allocated(response_m_eq)) allocate( response_m_eq(sr%nd_bez/sr%n_tor, sr%nd_bez/sr%n_tor) )
+    if ( .not. allocated(response_m_eq)) allocate( response_m_eq(sr%nd_bez/sr%n_tor_sr, sr%nd_bez/sr%n_tor_sr) )
     ! --- Derived response matrix for equilibrium (extract n=0 part from STARWALL EE matrix)
     response_m_eq = 0.d0
 
@@ -2894,8 +2897,8 @@ module vacuum_response
     real*8,  save :: old_zeta    = 0.0
     logical, save :: old_reswall = .false.
 
-    if ( sr%n_tor == 0 ) then
-      write(*,*) 'Remark: Routine update_response is not doing anything since sr%n_tor==0.'
+    if ( sr%n_tor_sr == 0 ) then
+      write(*,*) 'Remark: Routine update_response is not doing anything since sr%n_tor_sr==0.'
       return
     end if
 
@@ -3116,7 +3119,7 @@ module vacuum_response
     integer, intent(in)    :: i_starwall !< STARWALL harmonic
     integer, intent(in)    :: ibas       !< Basis function (1 or 2)
     
-    if ( (i_starwall < 0) .or. (i_starwall > sr%n_tor) ) then
+    if ( (i_starwall < 0) .or. (i_starwall > sr%n_tor_sr) ) then
       write(*,*) 'response_index: illegal value i_starwall=', i_starwall
       stop
     end if
@@ -3150,7 +3153,7 @@ module vacuum_response
   
   
   !> Return a description for a given toroidal mode index (mode number, cos/sin).
-  character(len=12) function mode_to_str(i_tor, n_period)
+  character(len=12) function mode_to_str(i_tor, n_period_local)
     
     use phys_module, only: mode, mode_type
     
@@ -3158,7 +3161,7 @@ module vacuum_response
     
     ! --- Routine parameters
     integer, intent(in) :: i_tor     !< Toroidal mode index
-    integer, intent(in) :: n_period  !< Periodicity
+    integer, intent(in) :: n_period_local  !< Periodicity
     
     ! --- Local variables
     integer           :: n                ! Toroidal mode number
@@ -3178,22 +3181,22 @@ module vacuum_response
   
   
   !> Return a description of several toroidal modes.
-  character(len=1400) function modes_to_str(i_tors, n_tor, n_period)
+  character(len=1400) function modes_to_str(i_tors, n_tor_local, n_period_local)
   
     implicit none
     
     ! --- Routine parameters
-    integer, intent(in) :: n_tor         !< Dimension of i_tors
-    integer, intent(in) :: i_tors(n_tor) !< Toroidal mode numbers
-    integer, intent(in) :: n_period      !< Periodicity
+    integer, intent(in) :: n_tor_local         !< Dimension of i_tors
+    integer, intent(in) :: i_tors(n_tor_local) !< Toroidal mode numbers
+    integer, intent(in) :: n_period_local      !< Periodicity
     
     ! --- Local variables
     integer :: i
     
     modes_to_str = ''
-    do i = 1, n_tor
-      modes_to_str = trim(modes_to_str)//' '//mode_to_str(i_tors(i), n_period)
-      if ( i == n_tor ) exit
+    do i = 1, n_tor_local
+      modes_to_str = trim(modes_to_str)//' '//mode_to_str(i_tors(i), n_period_local)
+      if ( i == n_tor_local ) exit
       modes_to_str = trim(modes_to_str)//', '
     end do
     

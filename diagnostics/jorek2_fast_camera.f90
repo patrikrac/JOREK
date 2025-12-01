@@ -1,7 +1,8 @@
 !> Program to convert a JOREK2 restart file into binary VTK format
 program jorek2_fast_camera
 
-  use mod_parameters, only: n_var, variable_names, jorek_model
+#include "mod_parameters.h"
+!use mod_parameters, jorek_model
   use mod_import_restart
   use data_structure
   use phys_module

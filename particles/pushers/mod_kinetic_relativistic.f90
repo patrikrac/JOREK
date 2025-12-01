@@ -122,7 +122,7 @@ subroutine volume_preserving_push_jorek_gpu(x, p, st, i_elm, q, fields, mass, ti
   ! declare input variables
   real(kind=8),intent(in) :: mass, time, timestep
   type(jorek_fields_interp_linear), intent(in) :: fields
-
+#ifdef USE_GPU
   ! declare internal variables
   real(kind=8) :: psi, U
   real(kind=8),dimension(3) :: B, E
@@ -135,9 +135,7 @@ subroutine volume_preserving_push_jorek_gpu(x, p, st, i_elm, q, fields, mass, ti
   real*8 :: cayley_transform_mat_tmp(3,3) !< temporary matrix for the Cayley transform
   real*8 :: p_old(3) !< old momentum to be used in the Cayley transform
 
-#ifdef USE_GPU
   !$omp declare target
-#endif
 
   ! check if the particle is valid
   !if(particle%i_elm.le.0) return ! we can remove this check (we already check it in the calling routine)
@@ -212,7 +210,7 @@ subroutine volume_preserving_push_jorek_gpu(x, p, st, i_elm, q, fields, mass, ti
 
   ! copy new RZPHI position into particle
   x = half_position(4:6)
-
+#endif
 end subroutine volume_preserving_push_jorek_gpu
 
 

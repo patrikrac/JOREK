@@ -5,7 +5,8 @@ module mod_catalyst_adaptor
   use basis_at_gaussian
   use nodes_elements
   use mod_interp
-  use mod_parameters, only: n_var, variable_names
+#include "mod_parameters.h"
+!use mod_parameters, variable_names
 
   implicit none
 

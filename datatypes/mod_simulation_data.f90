@@ -37,12 +37,12 @@ module mod_simulation_data
     !< GPU settings
     integer                                       :: my_gpu_id = -1 ! if not initialized, act as if there
 
-    integer                                       :: n_tor = 1
+    integer                                       :: mhd_n_tor = 1
     
     logical                                       :: freeboundary
     logical                                       :: restart
     
-    integer                                       :: sr_n_tor !< to pass sr%n_tor for direct construction
+    integer                                       :: sr_n_tor !< to pass sr%n_tor_sr for direct construction
   end type type_MHD_SIM
   
   contains

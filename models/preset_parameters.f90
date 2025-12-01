@@ -6,6 +6,7 @@
 subroutine preset_parameters
   
   use phys_module
+#include "mod_parameters.h"
   implicit none
 
   integer :: i, j ! for iterations

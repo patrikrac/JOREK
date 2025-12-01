@@ -1,12 +1,12 @@
 module mod_neighbours
   use data_structure
+#include "mod_parameters.h"
   use mod_element_rtree, only: get_vertex_pos_in_rtree_plane
   implicit none
   private
   public :: neighbours, update_neighbours
   public :: coord_in_neighbour
   public :: coord_in_neighbour_gpu !> GPU version of coord_in_neighbour
-  public :: coord_in_neighbour_gpu_enhanced
 contains
 logical function neighbours(node_list,elm1,elm2,inb1,inb2)
 !-------------------------------------------------------

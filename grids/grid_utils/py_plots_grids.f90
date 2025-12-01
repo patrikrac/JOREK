@@ -1,4 +1,5 @@
 module py_plots_grids
+#include "mod_parameters.h"
   implicit none
 contains
 

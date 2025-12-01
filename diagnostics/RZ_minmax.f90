@@ -1,10 +1,12 @@
 subroutine RZ_minmax(node_list,element_list,i_elm,Rmin,Rmax,Zmin,Zmax)
-use mod_parameters, only: n_coord_tor
+#include "mod_parameters.h"
+!use mod_parameters, only: n_coord_tor
 use data_structure
 use basis_at_gaussian, only: HZ_coord
 use phys_module, only: i_plane_rtree
 use mod_newton_methods
-use mod_parameters, only: n_order
+#include "mod_parameters.h"
+!use mod_parameters, only: n_order
 
 implicit none
 
@@ -22,11 +24,11 @@ integer :: k
 
 ! --- For n_order>3, we need to use Newton methods (not exactly true, should implement quartic root finder) 
 ! --- Could be important/faster for particles module!!!
-if (n_order .ge. 5) then
+#if n_order >= 5
   call find_variable_minmax(node_list,element_list,i_elm, -1, Rmin, Rmax)
   call find_variable_minmax(node_list,element_list,i_elm, -2, Zmin, Zmax)
   return
-endif
+#endif
 
 ! --- Continue for bi-cubic elements
 

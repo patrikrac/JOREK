@@ -3,6 +3,7 @@
 !! Writes all input profiles to 'macroscopic_vars.dat'.
 subroutine init_live_data_model(file_handle)
   
+#include "mod_parameters.h"
   use mod_parameters
   use phys_module,   only: xpoint, xcase
   use diffusivities, only: get_dperp, get_zkperp, get_zk_iperp, get_zk_eperp

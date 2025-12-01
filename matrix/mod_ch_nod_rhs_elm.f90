@@ -5,6 +5,7 @@ module mod_ch_nod_rhs_elm
   implicit none
 contains  
 subroutine Ch_nod_rhs_elm(i_element, element,nodes,element_father,nodes_father,ELM,RHS,node_out)
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure
   use mod_basisfunctions
@@ -285,7 +286,8 @@ end subroutine Ch_nod_rhs_elm
 
 #ifdef USE_GPU
 subroutine Ch_nod_rhs_elm_gpu(local_elms, max_batch_size, n_batch_elms, batch_start, ELM, RHS, node_out_batch, harmonic_matrix)
-     use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
      use data_structure
      use mod_basisfunctions
      use phys_module

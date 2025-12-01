@@ -3,7 +3,8 @@ subroutine plot_grid_3d(node_list, element_list, boundary_list, bnd_node_list, f
   gridname)
 
 use tr_module 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use basis_at_gaussian
 use phys_module,          only: PI

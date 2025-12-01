@@ -1,6 +1,7 @@
 !> Module for linearly interpolating in time between values and deltas
 !> in JOREK restart files. Contains an action to read the fields.
 module mod_fields_linear
+#include "mod_parameters.h"
 use data_structure
 use mod_particle_sim
 use mod_event
@@ -58,7 +59,7 @@ pure subroutine calc_EBpsiU_linear_gpu_enhanced(fields, time, i_elm, st, phi, E,
   real*8, intent(in)  :: phi
   real*8, intent(out) :: E(3), B(3)
   real*8, intent(out) :: psi, U
-
+#ifdef USE_GPU
   ! Internal variables
   integer            :: kv, iv, kf
   real*8             :: P(2), P_s(2), P_t(2), P_phi(2), P_time(2)
@@ -70,9 +71,7 @@ pure subroutine calc_EBpsiU_linear_gpu_enhanced(fields, time, i_elm, st, phi, E,
   real*8             :: HZ(n_tor), dHZ(n_tor)
   real*8             :: xR(n_degrees,n_vertex_max), xZ(n_degrees,n_vertex_max)
 
-#ifdef USE_GPU
   !$omp declare target 
-#endif
 
   ! JOREK normalization factor
   t_norm = sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20)
@@ -176,7 +175,7 @@ pure subroutine calc_EBpsiU_linear_gpu_enhanced(fields, time, i_elm, st, phi, E,
 
   ! Projection to perpendicular component
   E = E - E * B / sqrt(dot_product(B,B))
-
+#endif
 end subroutine calc_EBpsiU_linear_gpu_enhanced
 
 
@@ -201,7 +200,7 @@ pure subroutine calc_EBpsiU_linear_gpu(fields, time, i_elm, st, phi, E, B, psi, 
   real*8, intent(out) :: B(3) !< Magnetic field [T]
   real*8, intent(out) :: psi !< psi in JOREK units
   real*8, intent(out) :: U !< velocity stream function in m/s
-
+#ifdef USE_GPU
   ! Internal parameters
   !> Variab
   !integer, parameter :: i_var(2) = [1,2]
@@ -223,9 +222,7 @@ pure subroutine calc_EBpsiU_linear_gpu(fields, time, i_elm, st, phi, E, B, psi, 
   real*8  :: xR(n_degrees,n_vertex_max), xZ(n_degrees,n_vertex_max)
   real*8  :: sizes(n_degrees), v, vp
 
-#ifdef USE_GPU
   !$omp declare target 
-#endif
 
   t_norm  = sqrt(mu_zero * mass_proton * central_mass * central_density * 1.d20) ! 1 jorek time unit in seconds
 
@@ -379,7 +376,7 @@ pure subroutine calc_EBpsiU_linear_gpu(fields, time, i_elm, st, phi, E, B, psi, 
   E(3)  = E(3) - R_inv*P_time(1) ! because this is not normalized with t_norm
 
   E = E - E * B / sqrt(dot_product(B,B))
-
+#endif
 end subroutine calc_EBpsiU_linear_gpu
 
 !> Interpolate a variable at a specific position (with phi), with first derivatives only

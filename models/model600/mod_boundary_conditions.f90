@@ -27,7 +27,7 @@ subroutine boundary_conditions( my_id, node_list, element_list, bnd_node_list, l
                                 n_local_elms, group_start_idx, group_size, n_batch, index_min, index_max, rhs_loc, xpoint2,     &
                                 xcase2, R_axis, Z_axis, psi_axis, psi_bnd,                &
                                 R_xpoint, Z_xpoint, psi_xpoint, a_mat)
-
+#include "mod_parameters.h"
 use constants, only : PI, MU_ZERO, MASS_PROTON
 use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
 use data_structure
@@ -359,7 +359,7 @@ do i=1, group_size(ib) !=== do elements
             ! --- If special conditions apply (e.g. freeboundary, mach1), do not apply Dirichlet even if specified in the namelist
             if ( (k==var_psi  ) .and. (.not. apply_psi_BC    ) )       cycle
             if ( (k==var_zj   ) .and. (.not. apply_current_BC) )       cycle
-            if ( (k==var_vpar ) .and.  apply_cs .and. (bnd_type/=3)  ) cycle  ! vpar=cs is a special case (this is done below)
+            if ( (k==var_Vpar ) .and.  apply_cs .and. (bnd_type/=3)  ) cycle  ! vpar=cs is a special case (this is done below)
                                                                               ! however bnd_type=3 needs both BCs for different directions
 
 !            if ((k.eq.7) .and. (node_list%node(inode)%boundary .eq. 3)) cycle  !=== better included for ITER extended wall
@@ -418,16 +418,17 @@ do i=1, group_size(ib) !=== do elements
           if (t_constant_boundary .and. ((iv2 .eq. 2) .or. (iv2 .eq. 3))) element_size_2 = - element_size_2
           if (s_constant_boundary .and. ((iv2 .eq. 3) .or. (iv2 .eq. 4))) element_size_2 = - element_size_2
           
-          if (n_order .ge. 5) then
-            element_size_3 =  element_list%element(ielm)%size(iv, iv_dir+3) * H1_ss(1,2) 
-            if (t_constant_boundary .and. ((iv  .eq. 2) .or. (iv  .eq. 3))) element_size_3 = - element_size_3
-            if (s_constant_boundary .and. ((iv  .eq. 3) .or. (iv  .eq. 4))) element_size_3 = - element_size_3
-          endif
+#if n_order >= 5
+          element_size_3 =  element_list%element(ielm)%size(iv, iv_dir+3) * H1_ss(1,2) 
+          if (t_constant_boundary .and. ((iv  .eq. 2) .or. (iv  .eq. 3))) element_size_3 = - element_size_3
+          if (s_constant_boundary .and. ((iv  .eq. 3) .or. (iv  .eq. 4))) element_size_3 = - element_size_3
+#endif
 
           index_node    = node_list%node(inode)%index(1)             ! position of value
           index_node2   = node_list%node(inode)%index(iv_dir)        ! position of first deriative
-          if (n_order .ge. 5) &
-            index_node3 = node_list%node(inode)%index(iv_dir+3)      ! position of 2nd deriative
+#if n_order >= 5
+          index_node3 = node_list%node(inode)%index(iv_dir+3)      ! position of 2nd deriative
+#endif
 
           ! --- Determine the direction of the BCs and apply smoothing factors if requested
           ps0       = node_list%node(inode)%values(1,1,var_psi)
@@ -541,24 +542,24 @@ do i=1, group_size(ib) !=== do elements
             Te0_b = T0_b / 2.d0
           end if
 
-          Vpar0     = node_list%node(inode)%values(1,1,var_vpar)
+          Vpar0     = node_list%node(inode)%values(1,1,var_Vpar)
           Vpar0_b   = node_list%node(inode)%values(1,iv_dir,var_Vpar) * element_size_0 
 
           u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)    * element_size_0 
 
-          if (n_order .ge. 5) then
-            if ( with_TiTe ) then
-              Ti0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Ti)   * element_size_3 
-              Te0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Te)   * element_size_3 
-              T0_bb     = Ti0_bb + Te0_bb
-            else
-              T0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_T)    * element_size_3 
-              Ti0_bb = T0_bb / 2.d0
-              Te0_bb = T0_bb / 2.d0
-            endif
-            Vpar0_bb  = node_list%node(inode)%values(1,iv_dir+3,var_Vpar) * element_size_3 
-            u0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_u)    * element_size_3 
+#if n_order >= 5
+          if ( with_TiTe ) then
+            Ti0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Ti)   * element_size_3 
+            Te0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Te)   * element_size_3 
+            T0_bb     = Ti0_bb + Te0_bb
+          else
+            T0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_T)    * element_size_3 
+            Ti0_bb = T0_bb / 2.d0
+            Te0_bb = T0_bb / 2.d0
           endif
+          Vpar0_bb  = node_list%node(inode)%values(1,iv_dir+3,var_Vpar) * element_size_3 
+          u0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_u)    * element_size_3 
+#endif
 
           ! --- Mach1 BC's and derivatives
           cs0      =   sqrt(gamma*(Ti0+Te0))
@@ -582,22 +583,22 @@ do i=1, group_size(ib) !=== do elements
           dMach1BC_Tb =           + direction / Btot * factor  * cs0_T * element_size_0
 
 
-          if (n_order .ge. 5) then
-            dMach1BC     = dMach1BC + factor / Btot * BigR**2 * U0_bb/ps0_b
-            dMach1BC_ubb = + factor / Btot * BigR**2 * element_size_3/ps0_b
-            d2Mach1BC    = - Vpar0_bb + direction / Btot * factor   * cs0_TT * (Ti0_b+Te0_b)**2   &
-                                      + direction / Btot * factor   * cs0_T  * (Ti0_bb+Te0_bb)   !&
-                                      !+ direction / Btot * Hfact_b  * cs0_T  * T0_b *2.0 !&
-                                      !+ direction / Btot * Hfact_bb * cs0         
-            d2Mach1BC_v  = - element_size_3
-            d2Mach1BC_T  =            + direction / Btot * factor   * cs0_TTT * (Ti0_b+Te0_b)**2   &
-                                      + direction / Btot * factor   * cs0_TT  * (Ti0_bb+Te0_bb)    &
-                                      + direction / Btot * Hfact_b  * cs0_TT  * (Ti0_b+Te0_b) *2.0 &
-                                      + direction / Btot * Hfact_bb * cs0_T 
-            d2Mach1BC_Tb =            + direction / Btot * factor   * cs0_TT  * (Ti0_b+Te0_b) * 2.0 * element_size_0 &
-                                      + direction / Btot * Hfact_b  * cs0_T                   * 2.0 * element_size_0 
-            d2Mach1BC_Tbb=            + direction / Btot * factor   * cs0_T   * element_size_3 
-          endif
+#if n_order >= 5
+          dMach1BC     = dMach1BC + factor / Btot * BigR**2 * U0_bb/ps0_b
+          dMach1BC_ubb = + factor / Btot * BigR**2 * element_size_3/ps0_b
+          d2Mach1BC    = - Vpar0_bb + direction / Btot * factor   * cs0_TT * (Ti0_b+Te0_b)**2   &
+                                    + direction / Btot * factor   * cs0_T  * (Ti0_bb+Te0_bb)   !&
+                                    !+ direction / Btot * Hfact_b  * cs0_T  * T0_b *2.0 !&
+                                    !+ direction / Btot * Hfact_bb * cs0         
+          d2Mach1BC_v  = - element_size_3
+          d2Mach1BC_T  =            + direction / Btot * factor   * cs0_TTT * (Ti0_b+Te0_b)**2   &
+                                    + direction / Btot * factor   * cs0_TT  * (Ti0_bb+Te0_bb)    &
+                                    + direction / Btot * Hfact_b  * cs0_TT  * (Ti0_b+Te0_b) *2.0 &
+                                    + direction / Btot * Hfact_bb * cs0_T 
+          d2Mach1BC_Tb =            + direction / Btot * factor   * cs0_TT  * (Ti0_b+Te0_b) * 2.0 * element_size_0 &
+                                    + direction / Btot * Hfact_b  * cs0_T                   * 2.0 * element_size_0 
+          d2Mach1BC_Tbb=            + direction / Btot * factor   * cs0_T   * element_size_3 
+#endif
 
           ! --- Apply Mach1
           ku = var_u

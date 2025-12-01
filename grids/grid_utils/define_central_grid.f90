@@ -9,7 +9,7 @@ use grid_xpoint_data
 use phys_module, only: n_tht_equidistant
 use mod_interp, only: interp_RZ
 use equil_info
-
+#include "mod_parameters.h" 
 implicit none
 
 ! --- Routine parameters

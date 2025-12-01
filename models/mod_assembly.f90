@@ -24,7 +24,8 @@ contains
        &   index_node,  k,  in,                 &
        &   index_node2, k2, in2,                &
        &   zbig, index_min, index_max, a_mat)
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use mod_locate_irn_jcn
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX
@@ -81,7 +82,8 @@ contains
        &   index_min, index_max,          &
        &   rhs_loc,  val,                 &
        &   i_tor_min, i_tor_max)
-    use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
     use mod_integer_types
     integer,               intent(in)    :: k,  in
     integer,               intent(in)    :: index_node

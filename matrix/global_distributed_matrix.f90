@@ -28,7 +28,7 @@ module global_distributed_matrix
   !> Determine the matrix row or column for given values of ::i_index, ::i_var, and ::i_tor.
   integer pure function det_row_col(i_index, i_var, i_tor, i_tor_min, i_tor_max)
     
-    use mod_parameters, only: n_tor, n_var
+    use mod_parameters, only: n_var
     
     implicit none
     
@@ -139,7 +139,7 @@ module global_distributed_matrix
   !> Initialize the (freeboundary related) row and column numbers in the sparse matrix structure.
   subroutine global_matrix_structure_vacuum(node_list, bnd_node_list, a_mat, i_tor_min, i_tor_max)
     
-    use mod_parameters, only: n_tor, n_var
+    use mod_parameters, only: n_var
     use data_structure, only: type_node_list, type_bnd_node_list, type_SP_MATRIX
     use mod_integer_types
     

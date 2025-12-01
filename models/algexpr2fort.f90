@@ -10,6 +10,7 @@ program algexpr2fort
   use phys_module
   use mod_semianalytical
   use mod_equations
+#include "mod_parameters.h"
   use mod_parameters
   use mod_equations
   implicit none

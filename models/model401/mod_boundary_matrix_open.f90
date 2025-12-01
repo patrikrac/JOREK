@@ -9,7 +9,8 @@ subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcas
 ! implements the natural boundary conditions
 !---------------------------------------------------------------------
 use constants
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use gauss
 use basis_at_gaussian
@@ -218,7 +219,7 @@ do ms=1, n_gauss
     Te0_x = (   y_t(ms) * Te0_s - y_s(ms) * Te0_t ) / xjac
     Te0_y = ( - x_t(ms) * Te0_s + x_s(ms) * Te0_t ) / xjac
 
-    Vpar0 = eq_g(mp,var_vpar,ms)
+    Vpar0 = eq_g(mp,var_Vpar,ms)
 
     Ti0_corr = corr_neg_temp1(Ti0)
     Te0_corr = corr_neg_temp1(Te0)

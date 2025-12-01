@@ -17,6 +17,7 @@ program jorek2_wall_forces
   use mod_vacuum_fields,   only: total_wall_forces 
   use data_structure
   use phys_module
+#include "mod_parameters.h"
   use mod_parameters
   use nodes_elements
   use mod_boundary,            only: boundary_from_grid

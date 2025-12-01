@@ -340,7 +340,7 @@ do i=1, n_local_elms !=== do elements
                  .or. ((k .eq. var_T)    .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_Te)   .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_Ti)   .and. apply_dirichlet_all)  &
-                 .or. ((k .eq. var_vpar) .and. apply_dirichlet_all)  &
+                 .or. ((k .eq. var_Vpar) .and. apply_dirichlet_all)  &
                  .or. ((k .eq. var_rhon) .and. apply_dirichlet_all)  &
               ) then
 
@@ -496,7 +496,7 @@ do i=1, n_local_elms !=== do elements
           Te0       = max(node_list%node(inode)%values(1,1,var_Te), T_min)
           Te0_b     = node_list%node(inode)%values(1,iv_dir,var_Te)   * element_size_0 
 
-          Vpar0     = node_list%node(inode)%values(1,1,var_vpar)
+          Vpar0     = node_list%node(inode)%values(1,1,var_Vpar)
           Vpar0_b   = node_list%node(inode)%values(1,iv_dir,var_Vpar) * element_size_0 
 
           u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)    * element_size_0 

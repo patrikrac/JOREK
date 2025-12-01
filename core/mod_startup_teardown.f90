@@ -111,7 +111,7 @@ end subroutine initialise
 !> Verify that we are not doing stupid things. Run this after loading parameters
 !> from the input file.
 subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
-  use mod_parameters, only: n_tor, n_plane
+#include "mod_parameters.h"
   use phys_module
   use gauss
 

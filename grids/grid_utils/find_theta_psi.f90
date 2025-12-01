@@ -9,6 +9,7 @@
 !> Be careful when using this routine with psi_n > 1, as multiple intersections
 !> can exist.
 subroutine find_theta_psi(node_list,element_list,psi_minmax,theta,psi,phi,R_axis,Z_axis,i_elm,s,t,R,Z)
+#include "mod_parameters.h"
 use constants
 use data_structure
 use mod_interp

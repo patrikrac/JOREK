@@ -5,6 +5,7 @@ module mod_new_diag
   
   
   
+#include "mod_parameters.h"
   use mod_parameters
   use mod_position
   use mod_straight_field_line

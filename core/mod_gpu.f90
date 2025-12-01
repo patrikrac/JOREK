@@ -1,4 +1,5 @@
 module mod_gpu
+#include "mod_parameters.h"
 implicit none
 
 public :: gpu_mpi_init
@@ -10,7 +11,7 @@ public :: gpu_update_phys_module_kinetic, gpu_update_phys_module
 
 contains
 subroutine gpu_mpi_init(my_id, my_gpu_id)
-  use mpi_mod
+  use mpi_mod, only: MPI_COMM_SPLIT_TYPE, MPI_COMM_RANK, MPI_COMM_SIZE, MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, MPI_INFO_NULL
   use omp_lib, only: omp_get_num_devices, omp_set_default_device
 
   integer, intent(in) :: my_id
@@ -190,6 +191,7 @@ subroutine gpu_init_fft(mhd_sim)
 #ifdef USE_ROCFFT
     use hipfort 
     use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
+    use hipfort_rocfft_enums
 #endif
 
     type(type_MHD_SIM), intent(inout)   :: mhd_sim
@@ -199,8 +201,14 @@ subroutine gpu_init_fft(mhd_sim)
     integer(c_int)    :: cufft_version
 #endif
 
+#ifdef USE_ROCFFT
+    integer                     :: rocfft_error
+    character(kind=c_char, len=30), target  :: rocfft_version 
+    integer(c_int), target      :: rocfft_size(1)
+#endif
+
 #ifdef USE_GPU
-#ifdef USE_CUFFT
+# ifdef USE_CUFFT
     ! --- Initialize CuFFT
     cufft_error = cufftGetVersion(cufft_version)
     write(*,*) '******************************************************'
@@ -218,7 +226,33 @@ subroutine gpu_init_fft(mhd_sim)
      print *, "Failed to plan CuFFT. Error code: ", cufft_error
      call exit(1)
    endif  
-#endif
+# endif
+# ifdef USE_ROCFFT
+    ! --- Initialize ROCFFT
+    rocfft_error = rocfft_setup_()
+    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), len(rocfft_version))
+    write(*,*) '******************************************************'
+    write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
+    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
+    write(*,*) '******************************************************'
+
+    rocfft_size = n_plane
+    rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees, c_null_ptr)
+
+    if(rocfft_error .ne. rocfft_status_success) then
+      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
+      call exit(1)
+    endif
+
+    rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
+                                          1, c_loc(rocfft_size), mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees, c_null_ptr)
+
+    if(rocfft_error .ne. rocfft_status_success) then
+      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
+      call exit(1)
+    endif
+# endif
 #endif
 
 end subroutine gpu_init_fft

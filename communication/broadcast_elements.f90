@@ -5,6 +5,7 @@ subroutine Broadcast_elements(my_id,element_list)
 use tr_module
 use data_structure
 use mpi_mod
+#include "mod_parameters.h"
 implicit none
 
 type (type_element_list) :: element_list

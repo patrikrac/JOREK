@@ -1,5 +1,6 @@
 module mod_equations
   use mod_semianalytical
+#include "mod_parameters.h"
   use mod_parameters
   use data_structure, only: nbthreads
   implicit none
@@ -12,13 +13,13 @@ module mod_equations
   end type type_thread_eq
   
   ! Indices
-  integer, parameter  :: var_dPsi        = n_var+var_Psi
+  integer, parameter  :: var_dPsi        = n_var+var_psi
   integer, parameter  :: var_dPhi        = n_var+var_Phi
   integer, parameter  :: var_dzj         = n_var+var_zj
   integer, parameter  :: var_dw          = n_var+var_w
   integer, parameter  :: var_drho        = n_var+var_rho
   integer, parameter  :: var_dT          = n_var+var_T
-  integer, parameter  :: var_dvpar       = n_var+var_vpar
+  integer, parameter  :: var_dvpar       = n_var+var_Vpar
   integer, parameter  :: var_dTi         = n_var+var_Ti
   integer, parameter  :: var_dTe         = n_var+var_Te
   integer, parameter  :: var_v           = 2*n_var+1
@@ -61,14 +62,14 @@ module mod_equations
   integer, parameter  :: var_zero        = 2*n_var+38
 
   ! Variables at current time step
-  type(algexpr), parameter, private :: Psi0       = algexpr(basic=.true.,var=var_Psi)
+  type(algexpr), parameter, private :: Psi0       = algexpr(basic=.true.,var=var_psi)
   type(algexpr), parameter, private :: Phi0       = algexpr(basic=.true.,var=var_Phi)
   type(algexpr), parameter, private :: zj0        = algexpr(basic=.true.,var=var_zj)
   type(algexpr), parameter, private :: w0         = algexpr(basic=.true.,var=var_w)
   type(algexpr), parameter, private :: rho0       = algexpr(basic=.true.,var=var_rho)
   type(algexpr), parameter, private :: T0         = algexpr(basic=.true.,var=var_T)
 #if WITH_Vpar
-  type(algexpr), parameter, private :: vpar0      = algexpr(basic=.true.,var=var_vpar)
+  type(algexpr), parameter, private :: vpar0      = algexpr(basic=.true.,var=var_Vpar)
 #else
   type(algexpr), parameter, private :: vpar0      = algexpr(basic=.true., var=var_zero)
 #endif
@@ -237,21 +238,21 @@ module mod_equations
     !###################################################################################################
     !#  Induction Equation                                                                             #
     !###################################################################################################
-    rhs_semianalytic(var_Psi) = tstep*v*((Bv_parderiv(Phi0) - Bv_pbrack(Psi0,Phi0))/Bv2     &       ! v x B ideal component
+    rhs_semianalytic(var_psi) = tstep*v*((Bv_parderiv(Phi0) - Bv_pbrack(Psi0,Phi0))/Bv2     &       ! v x B ideal component
                               + eta*(zj0 - S_j))                                            &       ! Resistivity and current source
                               + tstep*eta_num*inprod(v,zj0)                                 &       ! Hyper resistivity
                               + zeta*v*delta_Psi                                                    ! dPsi_dt
                                                                                                     
-    amat_semianalytic(var_Psi, var_Psi) = (1.d0 + zeta)*v*Psi                               &       ! dPsi_dt
+    amat_semianalytic(var_psi, var_psi) = (1.d0 + zeta)*v*Psi                               &       ! dPsi_dt
                                         + tstep*theta*v*Bv_pbrack(Psi,Phi0)/Bv2                     ! v x B ideal component
-    amat_semianalytic(var_Psi, var_Phi) = (-tstep*theta)*v*(Bv_parderiv(Phi)                &       ! v x B ideal component
+    amat_semianalytic(var_psi, var_Phi) = (-tstep*theta)*v*(Bv_parderiv(Phi)                &       ! v x B ideal component
                                         - Bv_pbrack(Psi0,Phi))/Bv2                                  ! v x B ideal component
-    amat_semianalytic(var_Psi, var_zj ) = (-tstep*theta)*(eta*v*zj                          &       ! Resistivity and current source
+    amat_semianalytic(var_psi, var_zj ) = (-tstep*theta)*(eta*v*zj                          &       ! Resistivity and current source
                                         + eta_num*inprod(v,zj))                                     ! Hyper resistivity
     if (with_TiTe) then                                                                             
-      amat_semianalytic(var_Psi, var_Te) = (-tstep*theta)*v*deta_dT*T_e*(zj0 - S_j)                 ! Resistivity and current source
+      amat_semianalytic(var_psi, var_Te) = (-tstep*theta)*v*deta_dT*T_e*(zj0 - S_j)                 ! Resistivity and current source
     else                                                                                            
-      amat_semianalytic(var_Psi, var_T) = (-tstep*theta)*v*deta_dT*T*(zj0 - S_j)                    ! Resistivity and current source
+      amat_semianalytic(var_psi, var_T) = (-tstep*theta)*v*deta_dT*T*(zj0 - S_j)                    ! Resistivity and current source
     end if
 
     !###################################################################################################
@@ -281,7 +282,7 @@ module mod_equations
                                   -tstep * Bv_pbrack(v,rho0*T0)/Bv2                                  ! grad(p) component
     end if                                                                                           
                                                                                                      
-    amat_semianalytic(var_Phi, var_Psi) = tstep*theta*(Bv_pbrack(rho0/Bv2,v)*v2_Psi/2.d0      &      ! 1/2 rho grad(v^2)
+    amat_semianalytic(var_Phi, var_psi) = tstep*theta*(Bv_pbrack(rho0/Bv2,v)*v2_Psi/2.d0      &      ! 1/2 rho grad(v^2)
                                         - div_rhov_Psi*inprod(v,Phi0)/Bv2                     &      ! v_ExB div(rho v)
                                         - v*Bv_pbrack(zj0,Psi))                                      ! j x B component
 
@@ -306,7 +307,7 @@ module mod_equations
                                         + nu_phi_source*rho*inprod(v,S_phi_pol-Phi0_pol))/Bv2)       ! Ad-hoc poloidal momentum source
 
     if (with_vpar) then
-      amat_semianalytic(var_Phi, var_vpar) = tstep*theta*(Bv_pbrack(rho0/Bv2,v)*v2_vpar/2.d0       & ! 1/2 rho grad(v^2)
+      amat_semianalytic(var_Phi, var_Vpar) = tstep*theta*(Bv_pbrack(rho0/Bv2,v)*v2_vpar/2.d0       & ! 1/2 rho grad(v^2)
                                            - div_rhov_vpar*inprod(v,Phi0)/Bv2)                       ! v_ExB div(rho v)
     endif
 
@@ -332,7 +333,7 @@ module mod_equations
     rhs_semianalytic(var_zj) = -Bv2*inprod(v,Psi0)                                                  & ! Lap(Psi) 
                              - v*Bv2*zj0                                                              ! current zj
     
-    amat_semianalytic(var_zj, var_Psi) = theta*Bv2*inprod(v,Psi)                                      ! change in Lap(Psi)
+    amat_semianalytic(var_zj, var_psi) = theta*Bv2*inprod(v,Psi)                                      ! change in Lap(Psi)
     amat_semianalytic(var_zj,  var_zj) = theta*v*Bv2*zj                                               ! change in zj
 
     !###################################################################################################
@@ -399,7 +400,7 @@ module mod_equations
                                - v*i_S_e)                                                             & ! heat source
                                + zeta*v*(rho0*i_delta_T + i_T0*delta_rho)                               ! dp_dt
 
-      amat_semianalytic(i_var, var_Psi)  = tstep*theta*(v*vpar0*Bv_pbrack(rho0*i_T0, Psi)            & ! v_par.grad(p) component
+      amat_semianalytic(i_var, var_psi)  = tstep*theta*(v*vpar0*Bv_pbrack(rho0*i_T0, Psi)            & ! v_par.grad(p) component
                                          + gamma*v*rho0*i_T0*Bv_pbrack(vpar0, Psi)                   & ! gamma p div(v_par) component 
                                          + (i_k_par - i_k_perp)*gradDgrad_par(v,i_T0-i_T0_equil)     & ! (K_par - K_perp) grad_par(T)
                                          + (D_par - D_perp)*i_T0*gradDgrad_par(v,rho0-rho0_equil))     ! (D_par - D_perp) T grad_par(rho)
@@ -432,7 +433,7 @@ module mod_equations
                                          + (D_par - D_perp)*i_T*B0_parderiv(v)*B0_parderiv(rho0-rho0_equil)/B2) ! (D_par - D_perp) T grad_par(rho)
 
       if (with_vpar) then
-        amat_semianalytic(i_var, var_vpar) = tstep*theta*(v*vpar*Bv_parderiv(rho0*i_T0)              &  ! v_par.grad(p) component
+        amat_semianalytic(i_var, var_Vpar) = tstep*theta*(v*vpar*Bv_parderiv(rho0*i_T0)              &  ! v_par.grad(p) component
                                            + v*vpar*Bv_pbrack(rho0*i_T0, Psi0)                       &  ! v_par.grad(p) component
                                            + gamma*v*rho0*i_T0*Bv_parderiv(vpar)                     &  ! gamma p div(v_par) component
                                            + gamma*v*rho0*i_T0*Bv_pbrack(vpar, Psi0))                   ! gamma p div(v_par) component
@@ -477,7 +478,7 @@ module mod_equations
     !#      - hyper-viscosity seems to be destabilising                                                #
     !###################################################################################################
     if (with_vpar) then
-      rhs_semianalytic(var_vpar) = tstep*(vpar2/2.0 * Bv_parderiv(v*rho0)                                     &     ! 1/2 rho grad(v^2)
+      rhs_semianalytic(var_Vpar) = tstep*(vpar2/2.0 * Bv_parderiv(v*rho0)                                     &     ! 1/2 rho grad(v^2)
                                  - vpar2*Bv_pbrack(Psi0, rho0*v)/2.0                                          &     ! 1/2 rho grad(v^2)
                                  - v*div_rhov0*vpar0*B2                                                       &     ! vpar div(rho v)
                                  - visco_par*gradprod(v, vpar0)                                               &     ! ad-hoc parallel viscosity
@@ -488,7 +489,7 @@ module mod_equations
                                  + zeta*v*Bv2*inprod(Psi0,delta_Psi)*rho0*vpar0                                     ! 1/2 rho vpar d(B2)_dt
 
                                                                                                               
-      amat_semianalytic(var_vpar, var_Psi)  = (1.0 + zeta)*v*B2_psi*rho0*vpar0/2.0                            &     ! 1/2 rho vpar d(B2)_dt
+      amat_semianalytic(var_Vpar, var_psi)  = (1.0 + zeta)*v*B2_psi*rho0*vpar0/2.0                            &     ! 1/2 rho vpar d(B2)_dt
                                             - tstep*theta*(vpar2_Psi*Bv_parderiv(v*rho0)/2.0                  &     ! 1/2 rho grad(v^2)
                                             - vpar2*Bv_pbrack(Psi, rho0*v)/2.0                                &     ! 1/2 rho grad(v^2)
                                             - vpar2_Psi*Bv_pbrack(Psi0, rho0*v)/2.0                           &     ! 1/2 rho grad(v^2)
@@ -496,16 +497,16 @@ module mod_equations
                                             - v*div_rhov0*vpar0*B2_psi                                        &     ! vpar div(rho v)
                                             - (visco_par_par-visco_par)*gradDgrad_par(v,vpar0))                     ! ad-hoc parallel viscosity                                                                 
 
-      amat_semianalytic(var_vpar, var_Phi)  = -tstep*theta*(vpar2_Phi/2.0 * Bv_parderiv(v*rho0)               &     ! 1/2 rho grad(v^2) 
+      amat_semianalytic(var_Vpar, var_Phi)  = -tstep*theta*(vpar2_Phi/2.0 * Bv_parderiv(v*rho0)               &     ! 1/2 rho grad(v^2) 
                                             - vpar2_Phi*Bv_pbrack(Psi0, rho0*v)/2.0                           &     ! 1/2 rho grad(v^2)
                                             - v*div_rhov_Phi*vpar0*B2)                                              ! vpar div(rho v)                                                                
 
-      amat_semianalytic(var_vpar, var_rho)  = (1.d0 + zeta)*v*B2*rho*vpar0                                    &     ! rho B2 d(v_par)_dt 
+      amat_semianalytic(var_Vpar, var_rho)  = (1.d0 + zeta)*v*B2*rho*vpar0                                    &     ! rho B2 d(v_par)_dt 
                                             - tstep*theta*(vpar2/2.0 * Bv_parderiv(v*rho)                     &     ! 1/2 rho grad(v^2)
                                             - vpar2*Bv_pbrack(Psi0, rho*v)/2.0                                &     ! 1/2 rho grad(v^2)
                                             - v*div_rhov_rho*vpar0*B2)                                              ! vpar div(rho v)                                                                  
                                                                                                               
-      amat_semianalytic(var_vpar, var_vpar) = (1.d0 + zeta)*v*B2*rho0*vpar                                    &     ! rho B2 d(v_par)_dt                                                                                  
+      amat_semianalytic(var_Vpar, var_Vpar) = (1.d0 + zeta)*v*B2*rho0*vpar                                    &     ! rho B2 d(v_par)_dt                                                                                  
                                             - tstep*theta*(vpar2_vpar/2.0 * Bv_parderiv(v*rho0)               &     ! 1/2 rho grad(v^2)     
                                             - vpar2_vpar*Bv_pbrack(Psi0, rho0*v)/2.0                          &     ! 1/2 rho grad(v^2)
                                             - v*div_rhov_vpar*vpar0*B2                                        &     ! vpar div(rho v)
@@ -515,35 +516,35 @@ module mod_equations
                                             - visco_par_num*Lap(v)*Lap(vpar))                                       ! ad-hoc parallel hyper viscosity
 
       if (with_TiTe) then                                                                              
-        rhs_semianalytic(var_vpar) = rhs_semianalytic(var_vpar)                                               &            
+        rhs_semianalytic(var_Vpar) = rhs_semianalytic(var_Vpar)                                               &            
                                    - tstep * (v*Bv_parderiv(rho0*(T0_i+T0_e))                                 &     ! grad(p) component
                                    + v*Bv_pbrack(rho0*(T0_i+T0_e),Psi0))                                            ! grad(p) component
                                                                                                               
-        amat_semianalytic(var_vpar, var_Psi) = amat_semianalytic(var_vpar, var_Psi)                           &     
+        amat_semianalytic(var_Vpar, var_psi) = amat_semianalytic(var_Vpar, var_psi)                           &     
                                              + tstep*theta*(v*Bv_pbrack(rho0*(T0_i+T0_e),Psi))                      ! grad(p) component
                                                                                                               
-        amat_semianalytic(var_vpar, var_rho) = amat_semianalytic(var_vpar, var_rho)                           &       
+        amat_semianalytic(var_Vpar, var_rho) = amat_semianalytic(var_Vpar, var_rho)                           &       
                                              + tstep*theta*(v*Bv_parderiv(rho*(T0_i+T0_e))                    &     ! grad(p) component
                                              + v*Bv_pbrack(rho*(T0_i+T0_e),Psi0))                                   ! grad(p) component
                                                                                                               
-        amat_semianalytic(var_vpar, var_Ti)  = tstep*theta*(v*Bv_parderiv(rho0*T_i)                    &     ! grad(p) component
+        amat_semianalytic(var_Vpar, var_Ti)  = tstep*theta*(v*Bv_parderiv(rho0*T_i)                    &     ! grad(p) component
                                              + v*Bv_pbrack(rho0*T_i,Psi0))                                   ! grad(p) component
                                                                                                               
-        amat_semianalytic(var_vpar, var_Te)  = tstep*theta*(v*Bv_parderiv(rho0*T_e)                    &     ! grad(p) component
+        amat_semianalytic(var_Vpar, var_Te)  = tstep*theta*(v*Bv_parderiv(rho0*T_e)                    &     ! grad(p) component
                                              + v*Bv_pbrack(rho0*T_e,Psi0))                                   ! grad(p) component
       else                                                                                                      
-         rhs_semianalytic(var_vpar) = rhs_semianalytic(var_vpar)                                              &            
+         rhs_semianalytic(var_Vpar) = rhs_semianalytic(var_Vpar)                                              &            
                                     - tstep * (v*Bv_parderiv(rho0*T0)                                         &     ! grad(p) component
                                     + v*Bv_pbrack(rho0*T0,Psi0))                                                    ! grad(p) component
                                                                                                               
-         amat_semianalytic(var_vpar, var_Psi) = amat_semianalytic(var_vpar, var_Psi)                          &   
+         amat_semianalytic(var_Vpar, var_psi) = amat_semianalytic(var_Vpar, var_psi)                          &   
                                               + tstep*theta*(v*Bv_pbrack(rho0*T0,Psi))                              ! grad(p) component
                                                                                                                    
-         amat_semianalytic(var_vpar, var_rho) = amat_semianalytic(var_vpar, var_rho)                          & 
+         amat_semianalytic(var_Vpar, var_rho) = amat_semianalytic(var_Vpar, var_rho)                          & 
                                               + tstep*theta*(v*Bv_parderiv(rho*T0)                            &     ! grad(p) component
                                               + v*Bv_pbrack(rho*T0,Psi0))                                           ! grad(p) component
                                                                                                                    
-         amat_semianalytic(var_vpar, var_T)   = tstep*theta*(v*Bv_parderiv(rho0*T)                            &     ! grad(p) component
+         amat_semianalytic(var_Vpar, var_T)   = tstep*theta*(v*Bv_parderiv(rho0*T)                            &     ! grad(p) component
                                               + v*Bv_pbrack(rho0*T,Psi0))                                           ! grad(p) component
       end if 
     endif
@@ -579,13 +580,13 @@ module mod_equations
     implicit none
     character(8), dimension(n_var), intent(out) :: varnames
       
-    varnames(var_Psi)    = " var_Psi"
+    varnames(var_psi)    = " var_psi"
     varnames(var_Phi)    = " var_Phi"
     varnames( var_zj)    = "  var_zj"
     varnames(  var_w)    = "   var_w"
     varnames(var_rho)    = " var_rho"
     if (with_vpar) then
-      varnames(var_vpar) = "var_vpar"
+      varnames(var_Vpar) = "var_Vpar"
     endif
     if (with_TiTe) then
       varnames( var_Ti)    = "  var_Ti"

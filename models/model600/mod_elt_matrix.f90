@@ -10,7 +10,7 @@ contains
   !--------------------------------------------------------------------------
   ! This is just a wrapper to the real routine since I combined both into one
   !--------------------------------------------------------------------------
-
+#include "mod_parameters.h"
     use data_structure
     use mod_elt_matrix_fft
 

@@ -3,7 +3,8 @@ subroutine plot_grid(node_list, element_list, boundary_list, bnd_node_list, fram
   gridname)
 
 use tr_module 
-use mod_parameters
+#include "mod_parameters.h"
+  use mod_parameters
 use data_structure
 use phys_module, only: write_ps
 
