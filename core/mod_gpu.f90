@@ -207,8 +207,10 @@ subroutine gpu_init_fft(mhd_sim)
     integer(c_size_t), target      :: rocfft_size(1)
     integer(c_size_t)              :: rocfft_batch_elm, rocfft_batch_rhs
 #endif
+    integer                        :: my_gpu
 
 #ifdef USE_GPU
+    my_gpu = mhd_sim%my_gpu_id
 # ifdef USE_CUFFT
     ! --- Initialize CuFFT
     cufft_error = cufftGetVersion(cufft_version)
@@ -236,7 +238,7 @@ subroutine gpu_init_fft(mhd_sim)
     write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
     write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
     write(*,*) '******************************************************'
-
+    rocfft_error = hipsetdevice_(my_gpu)
     rocfft_size(1) = n_plane
     rocfft_batch_elm = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
     rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
