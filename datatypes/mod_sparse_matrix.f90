@@ -36,6 +36,7 @@ module mod_sparse_matrix
     integer                                      :: comm = 0             !< communicator over which the matrix is distributed
     integer                                      :: nmpi = 1
     logical                                      :: allocated = .false.
+    logical                                      :: reallocate = .false.
     logical                                      :: scaled = .false.
     logical                                      :: row_distributed = .false.
     logical                                      :: col_distributed = .false.

@@ -215,6 +215,7 @@ module data_structure
     integer(kind=int_all)               :: n                    !< vector length
     integer                             :: nrhs = 1             !< number of right hand sides, used only when %.projection. is set to .true. in the associated SP_SOLVER object
     logical                             :: allocated = .false.
+    logical                             :: reallocate = .false. !< flag to indicate whether the RHS vector needs to be reallocated at every timestep
   end type type_RHS  
   
   !> Preconditioner type  

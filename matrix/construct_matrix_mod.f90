@@ -458,7 +458,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #ifdef USE_GPU
   ! --- Memory allocation on GPU
 
-  if(a_mat%allocated) then
+  if(a_mat%allocated .and. a_mat%reallocate) then
     !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
     if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
     if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
@@ -485,12 +485,19 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   enddo
   !$omp end target teams distribute parallel do
 
-  !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng))
-  if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
-  call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
-  !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
+  if (rhs_vec%allocated .and. rhs_vec%reallocate) then
+    !$omp target exit data map(delete: rhs_vec%val(1:a_mat%ng))
+    if (associated(rhs_vec%val)) call tr_deallocatep(rhs_vec%val,"rhs",CAT_DMATRIX)
+    rhs_vec%allocated = .false.
+  endif
+  
+  if (.not. rhs_vec%allocated) then 
+    call tr_allocatep(rhs_vec%val, Int1, a_mat%ng, "rhs", CAT_DMATRIX, pzeroing=.false.)
+    !$omp target enter data map(alloc: rhs_vec%val(1:a_mat%ng))
+    rhs_vec%allocated = .true.
+  endif
 
-  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu =.true.)
+  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu=.true.)
 
   !--- Set the rhs_vec and rhs_local values to zero
   !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:))
@@ -900,7 +907,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
 #ifdef USE_GPU
-  call tr_deallocatep(RHS_local,"RHS_local",CAT_DMATRIX, pgpu=.true.)
+  call tr_deallocatep(RHS_local,"RHS_local",CAT_DMATRIX,pgpu=.true.)
 #else
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
 #endif
