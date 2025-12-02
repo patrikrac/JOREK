@@ -59,6 +59,7 @@
 !>
 !> For the VTK output we repeat the elements and nodes in the toroidal direction if n_period .ne. 1.
 module mod_edge_elements
+#include "mod_parameters.h"
 use data_structure
 use mod_particle_sim
 use mod_fields

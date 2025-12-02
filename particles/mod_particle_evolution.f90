@@ -14,6 +14,7 @@ module mod_particle_evolution
     use mod_sampling, only: boxmueller_transform,sample_chi_squared_3
     use mod_coordinate_transforms, only: vector_cartesian_to_cylindrical
     use mod_particle_sorting
+    #include "mod_parameters.h"
     !$ use omp_lib
 
     implicit none
@@ -113,16 +114,18 @@ contains
       case ('rep')
 #ifdef USE_GPU
       ! prepare data for GPU
-      percentage_particles_on_gpu = 95.d0 ! TODO: move to input file
+      percentage_particles_on_gpu = 100.d0 ! TODO: move to input file
       start_idx_cpu = 1
       end_idx_cpu = alive_particle_count - int(alive_particle_count * percentage_particles_on_gpu / 100.d0)
       start_idx_gpu = end_idx_cpu + 1
       end_idx_gpu = alive_particle_count
 
       if (sim%my_id .eq. 0) then
-        write(*,*) 'INFO: Using hybrid GPU-CPU RE evolution'
+        write(*,*) 'INFO: REs evolution executed on     : GPU + CPU'
         write(*,*) 'INFO: Evolving ', end_idx_gpu - start_idx_gpu + 1, ' particles on GPU'
         write(*,*) 'INFO: Evolving ', end_idx_cpu - start_idx_cpu + 1, ' particles on CPU'
+        write(*,*) 'INFO: number of timesteps           : ', nstep_particles
+        write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
       endif
 
       call evolve_REs_gpu(sim, group_num, feedback_rhs_inv_gpu, rng, tstep_part_adj, end_idx_gpu, start_idx_gpu)
@@ -131,6 +134,11 @@ contains
       !> wait for GPU to finish
       !$omp taskwait
 #else
+      if (sim%my_id .eq. 0) then
+        write(*,*) 'INFO: REs evolution executed on     : CPU'
+        write(*,*) 'INFO: number of timesteps           : ', nstep_particles
+        write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
+      endif
       call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, alive_particle_count, 1)
 #endif
       case default
@@ -238,13 +246,6 @@ contains
     real*8    :: cylindrical_velocity(3), cylindrical_momentum(3)
     real*8    :: v_par, v_perp, gamma_m, proj_factor
     integer   :: j, k, m, n, ifail, i_tor, n_lost
-    
-    if (sim%my_id .eq. 0) then
-      write(*,*) 'INFO: REs evolution executed on     : CPU'
-      write(*,*) 'INFO: kernel                        : evolve_REs'
-      write(*,*) 'INFO: number of timesteps           : ', nstep_particles
-      write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
-    endif
 
     if (.not. present(start_idx)) start_idx = 1
     if (.not. present(end_idx))   end_idx   = size(sim%groups(group_num)%particles,1)
@@ -386,10 +387,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
     if (sim%my_id .eq. 0) then
       write(*,*) 'INFO: REs evolution executed on     : GPU'
-      write(*,*) 'INFO: kernel                        : evolve_REs_gpu_SoA'
-      write(*,*) 'INFO: number of timesteps           : ', nstep_particles
-      write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8.d0/(1024*1024) , ' MB'
-      write(*,*) 'INFO: feedback_rhs shape            : (', size(feedback_rhs,1), ',', size(feedback_rhs,2), ',', size(feedback_rhs,3), ',', size(feedback_rhs,4), ',', size(feedback_rhs,5),')' 
       write(*,*) 'INFO: using feedback_rhs_inv'
       write(*,*) 'INFO: using particle ordering'
       write(*,*) 'INFO: using enhanced calc_EBpsiU'

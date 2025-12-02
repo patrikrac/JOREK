@@ -4,6 +4,7 @@ module mod_ionisation_recombination
 use mod_openadas
 use mod_parameters, only : n_vertex_max, n_elements_max, n_order,n_nodes_max
 use nodes_elements
+#include "mod_parameters.h"
 use data_structure, only : type_node, type_element
 
 

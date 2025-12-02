@@ -8,6 +8,7 @@ subroutine integrate_recombination(my_id ,n_mpi, rec_rate_local, rec_v_R, rec_v_
 !---------------------------------------------------------------
 !
 !---------------------------------------------------------------
+#include "mod_parameters.h"
 use data_structure
 use gauss
 use basis_at_gaussian

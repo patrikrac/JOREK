@@ -813,8 +813,8 @@ end subroutine all_acts_in_group
 !> How and when to run depends on the details of the interaction
 subroutine do_wall_action(this, sim, ev)
   use mod_atomic_elements, only: element_symbols
-  use mod_parameters, only: n_plane, n_period
   use phys_module, only: use_manual_random_seed
+  #include "mod_parameters.h"
   
   class(wall_action), intent(inout)    :: this
   type(particle_sim), intent(inout)    :: sim
@@ -1692,8 +1692,8 @@ end function elm_in_patch
 
 !> adds this particle's contribution to the wall_projection diagnostic tool
 subroutine particle_projection_diagnostic(this, sim, particle, E, sputtering_yield)
-  use phys_module, only: n_period, n_plane
   use mod_edge_elements, only: find_edge_element
+  #include "mod_parameters.h"
 
   implicit none
 

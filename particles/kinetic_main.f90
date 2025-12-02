@@ -13,6 +13,7 @@
 
 program kinetic_main
 
+#include "mod_parameters.h"
 use particle_tracer
 use mod_particle_diagnostics
 use mpi
