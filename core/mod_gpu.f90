@@ -186,6 +186,7 @@ subroutine gpu_init_fft(mhd_sim)
 
 #ifdef USE_CUFFT
     use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
+    use cudafor
 #endif
 
 #ifdef USE_ROCFFT
@@ -223,6 +224,7 @@ subroutine gpu_init_fft(mhd_sim)
       print *, "Failed to plan CuFFT. Error code: ", cufft_error
       call exit(1)
    endif
+   cufft_error = cudaSetDevice(my_gpu)
    ! Plan the fft for the rhs with a smaller batchsize
    cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
    if(cufft_error .ne. CUFFT_SUCCESS) then
