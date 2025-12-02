@@ -151,7 +151,6 @@ subroutine test_update_neighbours
 end subroutine test_update_neighbours
 
 subroutine test_coordinate_in_neighbour_square()
-  !use mod_settings,                      only: n_vertex_max
 #include "mod_settings.h"
   use mod_element_rtree,                 only: rtree_initialized
   use mod_neighbours,                    only: neighbours

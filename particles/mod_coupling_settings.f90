@@ -1,7 +1,7 @@
 !> variables and functions related to settings for the coupling between kinetic particles and the fluid
 module mod_coupling_settings
+#include "mod_settings.h"
 use mod_model_settings
-use mod_settings, only: n_var_max
 use phys_module, only: n_part_groups, n_part_groups_max, part_group_configs
 use phys_module, only: n_aux_var, n_diag_var
 use coupling_variables

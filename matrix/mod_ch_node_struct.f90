@@ -3,7 +3,7 @@ implicit none
 contains
 subroutine Ch_node_struct(i_element, element,nodes,node_out)
 #include "mod_parameters.h"
-  use mod_parameters
+ use mod_parameters
  use data_structure
 
  type (type_element)   :: element

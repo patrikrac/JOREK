@@ -268,7 +268,8 @@ ifeq (1, $(USE_GPU_TEST))
 endif
 
 # polynomial order > 3 requires more Gauss points
-N_ORDER_PARAMETER = $(shell cat models/mod_settings.f90 |grep n_order |grep -v n_degrees | grep -v SETTINGS | awk '{print $$6}' | bc)
+#N_ORDER_PARAMETER = $(shell cat models/mod_settings.f90 |grep n_order |grep -v n_degrees | grep -v SETTINGS | awk '{print $$6}' | bc)
+N_ORDER_PARAMETER = $(shell cat models/mod_settings.h | grep n_order | grep -v n_degrees | grep -v SETTINGS | grep "\#define" | awk '{print $$3}' | bc)
 ifneq (3, $(N_ORDER_PARAMETER))
   DEFINES  := $(DEFINES) -DGAUSS_ORDER=8
 endif
