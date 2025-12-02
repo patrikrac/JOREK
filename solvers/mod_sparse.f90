@@ -106,8 +106,8 @@ module mod_sparse
       if (a_mat%device_mapped) then
             write(*,*) "WARNING: Solving the system directly leads to large memory transfers."
             ! If we choose to solve directly, we need to make sure that the matrix is on the CPU
-            !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
-            !$omp target update from(rhs_vec%val(1:rhs_vec%n)) device(device_id)
+            !$omp target update from(a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+            !$omp target update from(rhs_vec%val(1:rhs_vec%n))
       endif
 #endif
 
@@ -133,7 +133,7 @@ module mod_sparse
         if (verbose) write(*,*) "Using PaStiX solver"
 # ifdef USE_GPU
       ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz)) device(device_id)
+      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
 # endif
         solver%ptss%equilibrium = solver%equilibrium
         solver%ptss%refine = .true.

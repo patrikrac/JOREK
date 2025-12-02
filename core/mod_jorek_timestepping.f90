@@ -369,6 +369,9 @@ subroutine do_jorek_timestep(this, sim, ev)
   endif
 
   ! Update GPU data
+#ifdef USE_GPU
+    !$omp target update to(minRad)
+#endif
   call gpu_update_phys_module()
   call gpu_update_nodes_elements()
   call gpu_update_aux_nodes()
