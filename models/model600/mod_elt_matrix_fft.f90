@@ -353,13 +353,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   amu_neo_prof   = 0.d0
   aki_neo_prof   = 0.d0
 
-  if (with_impurities) then
+#if with_impurities
     if (allocated(P_imp)) deallocate(P_imp)
     if (allocated(dP_imp_dT)) deallocate(dP_imp_dT)
     
     allocate(P_imp(0:imp_adas(1)%n_Z))
     allocate(dP_imp_dT(0:imp_adas(1)%n_Z))
-  endif
+#endif
 
 #ifdef USE_GPU
   !$omp target data map(to: wgauss_copy(:n_gauss), rhs_ij(:), rhs_ij_k(:), amat(:,:), amat_k(:,:), amat_n(:,:), amat_kn(:,:), amat_nn(:,:), &
@@ -540,7 +540,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
  
 !changes deltas for variable time steps
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(5)  map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
+  !$omp target teams distribute parallel do collapse(5) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
 #endif
   do ife = 1,n_batch_elms
     do i = 1,n_plane
@@ -572,13 +572,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
         if (keep_current_prof) &
             call current(xpoint2, xcase2, x_g(ms,mt,ife), y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, current_source(ms,mt,ife))
         
-        if ( with_TiTe ) then
+#if with_TiTe
             call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, &
                         particle_source(ms,mt,ife),heat_source_i(ms,mt,ife),heat_source_e(ms,mt,ife))
-        else
+#else
             call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, &
                         particle_source(ms,mt,ife),heat_source(ms,mt,ife))
-        end if
+#endif
 
         ! Source of parallel velocity
         if ( ( abs(V_0) .ge. 1.e-12 ) .or. ( num_rot ) ) then
@@ -589,16 +589,16 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
         call density(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zne(ms,mt,ife), &
                     dn_dpsi(ms,mt,ife),dn_dz,dn_dpsi2,dn_dz2,dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dpsi2_dz)
 
-        if ( with_TiTe ) then
+#if with_TiTe
             call temperature_i(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, eq_zTi(ms,mt,ife), &
                             dTi_dpsi(ms,mt,ife),dTi_dz,dTi_dpsi2,dTi_dz2,dTi_dpsi_dz,dTi_dpsi3,dTi_dpsi_dz2, dTi_dpsi2_dz)
         
             call temperature_e(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zTe(ms,mt,ife), &
                             dTe_dpsi(ms,mt,ife),dTe_dz,dTe_dpsi2,dTe_dz2,dTe_dpsi_dz,dTe_dpsi3,dTe_dpsi_dz2, dTe_dpsi2_dz)
-        else
+#else
             call temperature(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zT(ms,mt,ife), &
                             dT_dpsi(ms,mt,ife),dT_dz,dT_dpsi2,dT_dz2,dT_dpsi_dz,dT_dpsi3,dT_dpsi_dz2, dT_dpsi2_dz)
-        end if
+#endif
     
         if ( NEO ) then 
             if (num_neo_file) then
@@ -694,7 +694,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   !$omp                               dnu_e_imp_drho, dnu_e_imp_drhoimp, dnu_e_bg_drho, dnu_e_bg_drhoimp, ddTi_e_dTi, ddTi_e_dTe, ddTi_e_drho, ddTi_e_drhoimp, ddTe_i_dTi, ddTe_i_dTe, ddTe_i_drho, ddTe_i_drhoimp, &
   !$omp                               dr0_corr_dn, E_ion, dE_ion_dT, E_ion_bg, ion_i, ion_k, T_or_Te, T_or_Te_corr, T_or_Te_0, dT_or_Te_corr_dT, visco_fact_old, visco_fact_new, &
   !$omp                               Ptot, Ptot_x,  Ptot_y,  Ptot_p, Ptot_corr, f_p, d_p, tau_sc, R_rho, R_Ti, R_Te, R_T, R_rhon, R_rhoimp, s_p, src_p, src_pi, src_pe, rho_eff, rhoi_eff, rhoe_eff, divU, &
-  !$omp                               index_ij, index_kl, k, l, in, ij, kl) device(device_num)
+  !$omp                               index_ij, index_kl, k, l, in, ij, kl)
 
 #endif
   do ife = 1,n_batch_elms
@@ -832,7 +832,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               r0_x_hat = 2.d0 * BigR * BigR_x  * r0 + BigR**2 * r0_x
               r0_y_hat = BigR**2 * r0_y
     
-              if ( with_TiTe ) then ! ******************************************************************
+#if with_TiTe
                 
                 T0    = 0.d0
                 T0_x  = 0.d0
@@ -885,7 +885,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 zn_y  =  dn_dpsi(ms,mt,ife) * ps0_y
     
                 Tie_min_neg = 0.5*T_min_neg
-              else ! (with_TiTe = .f.), i.e. with single temperature *****************************************
+#else 
     
                 T0    = eq_g(mp,var_T,ms,mt,ife)
                 T0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_T,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_T,ms,mt,ife) ) / xjac
@@ -936,9 +936,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 zTe_y = zTi_y
                 zn_x  = dn_dpsi(ms,mt,ife) * ps0_x
                 zn_y  = dn_dpsi(ms,mt,ife) * ps0_y
-              end if ! (with_TiTe) *********************************************************************
+#endif
     
-              if ( with_vpar ) then
+#if with_vpar
                 Vpar0    = eq_g(mp,var_Vpar,ms,mt,ife)
                 Vpar0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_Vpar,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_Vpar,ms,mt,ife) ) / xjac
                 Vpar0_y  = ( - x_t(ms,mt,ife) * eq_s(mp,var_Vpar,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_Vpar,ms,mt,ife) ) / xjac
@@ -948,7 +948,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 Vpar0_ss = eq_ss(mp,var_Vpar,ms,mt,ife)
                 Vpar0_st = eq_st(mp,var_Vpar,ms,mt,ife)
                 Vpar0_tt = eq_tt(mp,var_Vpar,ms,mt,ife)
-              else
+#else
                 Vpar0    = 0.d0
                 Vpar0_x  = 0.d0
                 Vpar0_y  = 0.d0
@@ -958,7 +958,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 Vpar0_ss = 0.d0
                 Vpar0_st = 0.d0
                 Vpar0_tt = 0.d0
-              end if
+#endif
     
               !> kinetics extension ---------------------------------
 
@@ -980,7 +980,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 endif
               endif
 
-              if (with_neutrals) then
+#if with_neutrals
                 rn0      = eq_g(mp,var_rhon,ms,mt,ife)
                 rn0_x    = (   y_t(ms,mt,ife) * eq_s(mp,var_rhon,ms,mt,ife) - y_s(ms,mt,ife) * eq_t(mp,var_rhon,ms,mt,ife) ) / xjac    
                 rn0_y    = ( - x_t(ms,mt,ife) * eq_s(mp,var_rhon,ms,mt,ife) + x_s(ms,mt,ife) * eq_t(mp,var_rhon,ms,mt,ife) ) / xjac   
@@ -991,7 +991,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 rn0_st   = eq_st(mp,var_rhon,ms,mt,ife)                                                            
                 rn0_tt   = eq_tt(mp,var_rhon,ms,mt,ife)  
                 rn0_corr = corr_neg_dens(rn0, (/ 0.d-5, 1.d-5 /)) 
-              else
+#else
                 rn0      = 0.d0
                 rn0_x    = 0.d0  
                 rn0_y    = 0.d0 
@@ -1002,7 +1002,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 rn0_st   = 0.d0
                 rn0_tt   = 0.d0
                 rn0_corr = 0.d0 
-              endif
+#endif
         
               rn0_xx = (rn0_ss * y_t(ms,mt,ife)**2 - 2.d0*rn0_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + rn0_tt * y_s(ms,mt,ife)**2     &
                 + rn0_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                                      &
@@ -1018,7 +1018,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               rn0_x_hat = 2.d0 * BigR * BigR_x * rn0 + BigR**2 * rn0_x                             
               rn0_y_hat = BigR**2 * rn0_y                                                            
     
-              if (with_impurities) then
+#if with_impurities
                 rimp0    = eq_g(mp,var_rhoimp,ms,mt,ife)
                 rimp0_x  = (   y_t(ms,mt,ife) * eq_s(mp,var_rhoimp,ms,mt,ife) &
                             - y_s(ms,mt,ife) * eq_t(mp,var_rhoimp,ms,mt,ife) ) / xjac    
@@ -1032,7 +1032,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 rimp0_tt   = eq_tt(mp,var_rhoimp,ms,mt,ife)  
                 rimp0_corr = corr_neg_dens(rimp0, (/ 0.d-5, 1.d-5 /)) 
                 drimp0_corr_dn = dcorr_neg_dens_drho(rimp0, (/ 0.d-5, 1.d-5 /))
-              else
+#else
                 rimp0      = 0.d0
                 rimp0_x    = 0.d0  
                 rimp0_y    = 0.d0 
@@ -1044,7 +1044,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 rimp0_tt   = 0.d0
                 rimp0_corr = 0.d0
                 drimp0_corr_dn = 0.d0 
-              endif
+#endif
     
               rimp0_xx = (rimp0_ss * y_t(ms,mt,ife)**2 - 2.d0*rimp0_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + rimp0_tt * y_s(ms,mt,ife)**2 &
                         + rimp0_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                                &
@@ -1233,7 +1233,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               dE_ion_dT = 0.
               E_ion_bg  = 0. 
     
-              if ( with_TiTe ) then ! ******************************************************************
+#if with_TiTe 
     
                 ! --- Temperature dependent parallel heat conductivity
                 call conductivity_parallel(ZK_i_par, ZK_par_max, Ti0, Ti0_corr, Ti_min_ZKpar, Ti_0, &
@@ -1249,7 +1249,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   ne_SI = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density
                   if (ne_SI < 1.d16) ne_SI = 1.d16 ! To prevent absurd numbers in the Coulomb log.
                 
-                  if (with_impurities) then
+# if with_impurities
                 
                     if (Te_corr_eV < 10.*Z_imp**2) then
                        lambda_e_imp = 23. - log((ne_SI*1.d-6)**0.5*Z_imp*Te_corr_eV**(-1.5))
@@ -1339,7 +1339,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                     ddTi_e_drhoimp  = -ddTe_i_drhoimp
                     ddTi_e_drho     = -ddTe_i_drho
                     
-                  else ! i.e. when with_impurities==.f.
+# else
                   
                      Te_corr_eV     = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
                      dTe_corr_eV_dT = dTe0_corr_dT/(EL_CHG*MU_ZERO*central_density*1.d20)
@@ -1375,7 +1375,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                      ddTi_e_dTi      = -ddTe_i_dTi
                      ddTi_e_dTe      = -ddTe_i_dTe
                      ddTi_e_drho     = -ddTe_i_drho
-                  endif
+# endif
                   ! end subroutine inline construct_thermalization_terms
                 else
                   dTe_i = 0.
@@ -1391,7 +1391,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 endif
     
                 !call construct_pressure() --> Forcefully inlined
-                if (with_impurities) then
+# if with_impurities
                   
                   Pi0    = (r0+rimp0*alpha_i) * Ti0
                   Pi0_x  = (r0_x+rimp0_x*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_x
@@ -1440,7 +1440,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   P0_yy  = Pi0_yy + Pe0_yy
                   P0_xy  = Pi0_xy + Pe0_xy
             
-              else ! i.e. when with_impurities==.f.
+# else
                   
                   Pi0    = r0    * Ti0
                   Pi0_x  = r0_x  * Ti0 + r0 * Ti0_x
@@ -1481,7 +1481,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   P0_yy  = Pi0_yy + Pe0_yy
                   P0_xy  = Pi0_xy + Pe0_xy
             
-              end if
+# endif
               !end subroutine inline construct_pressure
     
                 ! ---Temperature parameters used for general T-dependent functions (eta, visco, etc)
@@ -1490,7 +1490,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 T_or_Te_0        = Te_0
                 dT_or_Te_corr_dT = dTe0_corr_dT
                 
-              else ! (with_TiTe = .f.), i.e. with single temperature *****************************************
+#else 
     
                 ! --- Temperature dependent parallel heat diffusivity
                 call conductivity_parallel(ZK_par, ZK_par_max, T0, T0_corr, T_min_ZKpar, T_0, &
@@ -1499,7 +1499,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 !if (with_impurities) call construct_imp_charge_states() !MODIFIED !TODO: FIXME
                   
                 !call construct_pressure() --> Forcefully inlined                   
-                if (with_impurities) then
+#if with_impurities
                   
                   Pi0    = (r0+rimp0*alpha_i) * Ti0
                   Pi0_x  = (r0_x+rimp0_x*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_x
@@ -1548,7 +1548,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   P0_yy  = Pi0_yy + Pe0_yy
                   P0_xy  = Pi0_xy + Pe0_xy
             
-              else ! i.e. when with_impurities==.f.
+#else 
                   
                   Pi0    = r0    * Ti0
                   Pi0_x  = r0_x  * Ti0 + r0 * Ti0_x
@@ -1589,7 +1589,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   P0_yy  = Pi0_yy + Pe0_yy
                   P0_xy  = Pi0_xy + Pe0_xy
             
-              end if
+#endif
               !end subroutine inline construct_pressure
               
                 ! --- Temperature parameters used for general T-dependent functions (eta, visco, etc)
@@ -1598,7 +1598,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 T_or_Te_0        = T_0
                 dT_or_Te_corr_dT = dT0_corr_dT
                 
-              end if ! (with_TiTe) *********************************************************************
+#endif
     
               if (.not. with_impurities) then
                 Z_eff       = 1.d0
@@ -1685,16 +1685,16 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               D_perp_num_psin = D_perp_num +                                                  &
                                 D_perp_num_tanh * 0.5d0*(1.d0-                                &
                                 tanh((psi_norm-D_perp_num_tanh_psin)/D_perp_num_tanh_sig))
-              if (with_impurities) then
+#if with_impurities
                 if (num_d_perp_imp) then
                   D_prof_imp = get_dperp(psi_norm,num_d_prof_x=num_d_perp_x_imp,                          &
                                         num_d_prof_y=num_d_perp_y_imp,num_d_prof_len=num_d_perp_len_imp)
                 else
                   D_prof_imp = get_dperp(psi_norm,D_perp_sp=D_perp_imp)
                 end if        
-              else
+#else
                 D_prof_imp = 0.
-              endif
+#endif
               ! --- Increase diffusivity if very small density
               if ((r0-rimp0) .lt. D_prof_neg_thresh) then
                 D_prof         = D_prof_neg
@@ -1716,7 +1716,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               Dn0p = D_neutral_p    
     
               ! --- Perpendicular heat diffusivities
-              if ( with_TiTe ) then
+#if with_TiTe
                 ZKi_prof = get_zk_iperp(psi_norm)
                 ZKe_prof = get_zk_eperp(psi_norm)
                 ZK_i_perp_num_psin = ZK_i_perp_num +                                                  &
@@ -1725,13 +1725,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 ZK_e_perp_num_psin = ZK_e_perp_num +                                                  &
                                     ZK_e_perp_num_tanh * 0.5d0*(1.d0-                                &
                                     tanh((psi_norm-ZK_e_perp_num_tanh_psin)/ZK_e_perp_num_tanh_sig))
-              else
+#else
                 ZK_prof = get_zkperp(psi_norm)
                 ZK_perp_num_psin = ZK_perp_num +                                                  &
                                   ZK_perp_num_tanh * 0.5d0*(1.d0-                                &
                                   tanh((psi_norm-ZK_perp_num_tanh_psin)/ZK_perp_num_tanh_sig))
 
-              end if
+#endif
               ! --- Increase diffusivity if very small temperature
               !if ( with_TiTe ) then
               !  if (Ti0 .lt. ZK_i_prof_neg_thresh) then
@@ -1779,7 +1779,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
 
               ksi_ion_norm = central_density * 1.d20 * ksi_ion  ! Ionization energy 
     
-              if (with_neutrals) then
+#if with_neutrals
     
                 call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, &
                                             LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, GAMMA, r0, rn0, .true.)
@@ -1822,7 +1822,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
               
                 source_neutral       = max(0.,source_neutral)
                 source_neutral_drift = max(0.,source_neutral_drift)
-              else if (use_ncs .and. use_kin_recomb_global) then !< using kinetic neutrals (current not compatible with fluid neutrals)
+#else   
+              if (use_ncs .and. use_kin_recomb_global) then !< using kinetic neutrals (current not compatible with fluid neutrals)
             
                 call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr,gamma)  
                 
@@ -1849,8 +1850,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 dLradDcont_dT_corr = 0.d0
                 LradDrays_T        = 0.d0 
                 dLradDrays_dT      = 0.d0
-    
-              endif  ! with_neutrals
+              endif
+#endif 
               ! ------------
                     
               !------------------------------------------------------------------------------------------
@@ -2005,32 +2006,32 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                       - BigR  * (r0_x * u0_y  - r0_y * u0_x)         &
                       + F0    * Vpar0 * r0_p / BigR**2
                 
-                if(with_neutrals)then
+#if with_neutrals
                   ! approximate residual in the neutrals density equation: \nabla \cdot (\rho_n  \boldsymbol{v})
                   R_rhon =  delta_n_convection * ( rn0 * divU &
                          + Vpar0 * (rn0_x * ps0_y - rn0_y * ps0_x) / BigR &
                          - BigR  * (rn0_x * u0_y  - rn0_y * u0_x)         &
                          + F0    * Vpar0 * rn0_p / BigR**2 )
                 
-                endif
+#endif
                 
-                if( with_impurities ) then
+#if with_impurities
                   ! approximate residual in the impurities density equation: \nabla \cdot (\rho_imp \boldsymbol{v})
                   R_rhoimp =  rimp0 * divU &
                            + Vpar0 * (rimp0_x * ps0_y - rimp0_y * ps0_x) / BigR &
                            - BigR  * (rimp0_x * u0_y  - rimp0_y * u0_x)         &
                            + F0    * Vpar0 * rimp0_p / BigR**2
-                endif
+#endif
                 
                 ! approximate residual in the pressure equations: \boldsymbol{v} \cdot \nabla p + \gamma p \nabla \boldsymbol{v}
-                if ( with_TiTe ) then ! (with_TiTe)
+#if with_TiTe
                 
                   Ptot_corr = r0_corr * Ti0_corr + r0_corr * Te0_corr
                 
                   rhoi_eff = r0_corr
                   rhoe_eff = r0_corr
                 
-                  if( with_neutrals ) then
+# if with_neutrals
                     ! Define total pressure as (assuming neutrals are at same temperature as ions)
                     Ptot     = Ptot      + rn0 * Ti0
                     Ptot_corr= Ptot_corr + rn0_corr * Ti0_corr
@@ -2051,9 +2052,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                          + F0    * Vpar0 * Te0_p / BigR**2
                 
                     d_p = (Ti0+Te0)*R_rho + (r0+rn0)*R_Ti + r0*R_Te + Ti0*R_rhon
-                  endif
+# endif
                 
-                  if( with_impurities ) then
+# if with_impurities
                     ! Define 'total' pressure by including impurities and Ionization potential
                     ! P_tot = P0 + (GAMMA-1.d0) * rimp0 * E_ion
                     Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
@@ -2080,13 +2081,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 
                     d_p = (Ti0+Te0)*R_rho + rhoi_eff*R_Ti + rhoe_eff*R_Te + Ti0*R_rhon &
                         + (alpha_i*Ti0 + alpha_e*Te0 + (GAMMA-1.d0)*E_ion)*R_rhoimp
-                  endif
-                else
+# endif
+#else
                 
                   Ptot_corr = r0_corr * T0_corr
                   rho_eff   = r0_corr
                 
-                  if (with_neutrals)then
+# if with_neutrals
                     Ptot     = Ptot      + 0.5d0 * rn0 * T0
                     Ptot_corr= Ptot_corr + 0.5d0 * rn0_corr * T0_corr
                     Ptot_p   = Ptot_p    + 0.5d0 * (rn0 * T0_p + rn0_p * T0)
@@ -2100,9 +2101,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                          + F0    * Vpar0 * T0_p / BigR**2
                 
                     d_p = T0*R_rho + (r0+0.5d0*rn0)*R_T + 0.5d0*T0*R_rhon 
-                  endif
+# endif
                 
-                  if (with_impurities)then
+# if with_impurities
                     Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
                     Ptot_corr= Ptot_corr + rimp0_corr * alpha_e * T0_corr + (GAMMA-1.d0) * rimp0_corr * E_ion
                     Ptot_p   = Ptot_p    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * T0_p + rimp0_p * E_ion)
@@ -2118,8 +2119,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                          + F0    * Vpar0 * T0_p / BigR**2
                 
                     d_p = T0*R_rho +  rho_eff*R_T + T0*R_rhon + (alpha_imp*T0+(GAMMA-1.d0)*E_ion)*R_rhoimp
-                  endif
-                endif
+# endif
+#endif
                 
                 ! step 2.1: update modulation term by including sources (s_p)
                 s_p        = 0.d0
@@ -2128,10 +2129,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 src_p      = 0.d0
                 
                 if(add_sources_in_sc)then
-                  if ( with_TiTe ) then ! (with_TiTe)
+#if with_TiTe 
                     src_pi = heat_source_i(ms,mt,ife)
                     src_pe = heat_source_e(ms,mt,ife)
-                    if(with_neutrals)then
+# if with_neutrals
                       src_pi = src_pi                                                    &
                              + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (r0_corr*rn0*Sion_T) &
                              + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))
@@ -2139,35 +2140,35 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                              - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
                              - r0_corr * rn0_corr * LradDrays_T              &
                              - r0_corr * r0_corr  * LradDcont_T
-                    endif
-                    if(with_impurities)then
+# endif
+# if with_impurities
                       src_pi = src_pi                                                        &
                              + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
                              + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)
                       src_pe = src_pe                                                 &
                              - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg             &
                              - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad  
-                    endif
+# endif
                     s_p = src_pi + src_pe
-                  else ! (with_TiTe)
+#else 
                     src_p = heat_source(ms,mt,ife)
-                    if(with_neutrals)then
+# if with_neutrals
                       src_p = src_p                                                      &
                             + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
                             - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
                             - r0_corr * rn0_corr * LradDrays_T                           &
                             - r0_corr * r0_corr  * LradDcont_T                           &
                             - r0_corr * frad_bg
-                    endif
-                    if(with_impurities)then
+# endif
+# if with_impurities
                       src_p = src_p                                                         &
                             + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
                             + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)            & 
                             - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg                    &
                             - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad
-                    endif
+# endif
                     s_p = src_p
-                  endif
+#endif
                 
                 endif
                 
@@ -2177,15 +2178,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 
                 visco_T     = visco_T     + visco_sc_num   * tau_sc
                 D_prof      = D_prof      + D_perp_sc_num  * tau_sc
-                if ( with_TiTe ) then
+#if with_TiTe 
                   ZKi_prof  = ZKi_prof  + ZK_i_perp_sc_num * tau_sc
                   ZKi_par_T = ZKi_par_T + ZK_i_par_sc_num  * tau_sc
                   ZKe_prof  = ZKe_prof  + ZK_e_perp_sc_num * tau_sc
                   ZKe_par_T = ZKe_par_T + ZK_e_par_sc_num  * tau_sc
-                else
+#else
                   ZK_prof   = ZK_prof   + ZK_perp_sc_num   * tau_sc
                   ZK_par_T  = ZK_par_T  + ZK_par_sc_num    * tau_sc
-                endif
+#endif
                 Dn0x        = Dn0x        + Dn_pol_sc_num     * tau_sc
                 Dn0y        = Dn0y        + Dn_pol_sc_num     * tau_sc
                 Dn0p        = Dn0p        + Dn_p_sc_num       * tau_sc
@@ -2402,7 +2403,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                 !#  Parallel Velocity Equation                                                                     #
                 !###################################################################################################
     
-                if ( with_vpar ) then
+#if with_vpar
                   rhs_ij(var_vpar) = - v * F0 / BigR * P0_p                                                                 * xjac * tstep * factor(var_vpar,1) &
                                     - v * (P0_s * ps0_t - P0_t * ps0_s)                                                           * tstep * factor(var_vpar,1) &
     
@@ -2478,10 +2479,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                   - v * aux_rho0 * vpar0 * BB2 * BigR * (1.d0 - fact_conservative_u)                     * xjac * tstep * factor(var_vpar,11) &
                   + v * BigR * aux_mom_par0                                                              * xjac * tstep * factor(var_vpar,12) 
                 ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
-                end if ! (with_vpar)
+#endif 
                 
     
-                if ( with_TiTe ) then ! (with_TiTe) ****************************************************
+#if with_TiTe 
                   
                   !###################################################################################################
                   !#  Ion Energy Equation                                                                            #
@@ -2550,10 +2551,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                       *(0.5d0*Tie_min_neg*(1 + exp( (min(Ti0,Tie_min_neg)-Tie_min_neg)/(0.5d0*Tie_min_neg) )) -min(Ti0,Tie_min_neg))    &
                                       *xjac*tstep*BigR * factor(var_Ti,13)   
     
-                  if (with_impurities) then
+#if with_impurities
                     rhs_ij(var_Ti) = rhs_ij(var_Ti) + &
                             + zeta * v * alpha_i * Ti0 * delta_g(mp,var_rhoimp,ms,mt,ife) * BigR              * xjac         * factor(var_Ti,9)
-                  endif
+#endif
     
     
                   rhs_ij_k(var_Ti) = - (ZKi_par_T-ZKi_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_Ti * xjac * tstep * factor(var_Ti,5) &
@@ -2627,7 +2628,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                 * (0.5d0*Tie_min_neg*(1+exp( (min(Te0,Tie_min_neg)-Tie_min_neg)/(0.5d0*Tie_min_neg) )) -min(Te0,Tie_min_neg))    &
                                                                                               * xjac*tstep*BigR  * factor(var_Te,19)  
     
-                  if (with_impurities) then
+# if with_impurities
                     rhs_ij(var_Te) = rhs_ij(var_Te) + &
                   !===================== Additional terms from ionization energy terms============
                             + (GAMMA-1.) * zeta * v * E_ion * delta_g(mp,var_rhoimp,ms,mt,ife) *BigR            * xjac * factor(var_Te,10) &
@@ -2661,7 +2662,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                             - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*(r0_x-rimp0_x) + v_y*(r0_y-rimp0_y)                                 )  * xjac * tstep * factor(var_Te,17)&
                   !==============================End of ionization energy terms=================
                             + zeta * v * alpha_e * Te0 * delta_g(mp,var_rhoimp,ms,mt,ife) * BigR    * xjac         * factor(var_Te,10)
-                  endif ! (with_impurities)
+# endif
       
                   rhs_ij_k(var_Te) = - (ZKe_par_T-ZKe_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_Te * xjac * tstep * factor(var_Te,5) &
                                     - ZKe_prof * BigR * (                + v_p*Te0_p /BigR**2 )     * xjac * tstep * factor(var_Te,6) &
@@ -2672,7 +2673,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                       * (r0+alpha_e_bis*rimp0) * (Te0_x * ps0_y - Te0_y * ps0_x + F0 / BigR * Te0_p)                       &
                                       * (                                   + F0 / BigR * v_p) * xjac * tstep * tstep * factor(var_Te,8 )
     
-                  if (with_impurities) then
+# if with_impurities
                     rhs_ij_k(var_Te) = rhs_ij_k(var_Te) + &
                     !===================== Additional terms from ionization energy terms============
                                     - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_Te,17)&
@@ -2680,8 +2681,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_Te,17)&
                                     - (GAMMA - 1.) * E_ion_bg * D_prof * BigR * (                                 + v_p*(r0_p-rimp0_p) /BigR**2 )              * xjac * tstep * factor(var_Te,17)
                     !==============================End of ionization energy terms=================
-                  endif
-                else ! (with_TiTe = .f.), i.e. with single temperature ***************************************
+# endif
+#else 
       
                   !###################################################################################################
                   !#  Electron + Ion Energy Equation                                                                 #
@@ -2768,7 +2769,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                 - (gamma-1.d0)*v * aux_mom_par0 * vpar0 * BigR                                              * xjac * tstep * factor(var_T,26) 
                                 ! --------------------------------- end of terms from kinetic coupling ------------------------------------------
     
-                  if (with_impurities) then
+#if with_impurities
                     rhs_ij(var_T) = rhs_ij(var_T) + &
                     !===================== Additional terms from ionization energy terms============
                                 + (GAMMA-1.) * zeta * v * E_ion * delta_g(mp,var_rhoimp,ms,mt,ife) *BigR            * xjac * factor(var_T,10) &
@@ -2802,7 +2803,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                 - (GAMMA - 1.) * E_ion_bg * D_prof * BigR  * (v_x*(r0_x-rimp0_x) + v_y*(r0_y-rimp0_y)                                 )  * xjac * tstep * factor(var_T,17)&
                     !==============================End of ionization energy terms=================
                                 + zeta * v * alpha_imp * T0 * delta_g(mp,var_rhoimp,ms,mt,ife) * BigR * xjac * factor(var_T,10)
-                  endif ! (with_impurities)
+#endif 
       
                   rhs_ij_k(var_T) = - (ZK_par_T-ZK_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_T    * xjac * tstep * factor(var_T,5) &
                                     - ZK_prof * BigR * (                + v_p*T0_p /BigR**2 )       * xjac * tstep * factor(var_T,6) &
@@ -2814,7 +2815,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                         * (r0+alpha_imp_bis*rimp0) * (T0_x * ps0_y - T0_y * ps0_x + F0 / BigR * T0_p)                           &
                                         * (                                   + F0 / BigR * v_p)   * xjac * tstep * tstep * factor(var_T,8 )
     
-                  if (with_impurities) then
+# if with_impurities
                     rhs_ij_k(var_T) = rhs_ij_k(var_T) + &
                     !===================== Additional terms from ionization energy terms============
                                     - (GAMMA - 1.) * E_ion * ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rhoimp) * xjac * tstep * factor(var_T,17)&
@@ -2822,14 +2823,14 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     - (GAMMA - 1.) * E_ion_bg * ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_k_star * (Bgrad_rho-Bgrad_rhoimp)* xjac * tstep * factor(var_T,17)&
                                     - (GAMMA - 1.) * E_ion_bg * D_prof * BigR * (                                 + v_p*(r0_p-rimp0_p) /BigR**2 )              * xjac * tstep * factor(var_T,17)
                     !==============================End of ionization energy terms=================
-                  endif
-                end if ! (with_TiTe) *******************************************************************
+# endif
+#endif 
     
                 !###################################################################################################
                 !#  Neutral density equation                                                                       #
                 !###################################################################################################
     
-                if (with_neutrals) then
+#if with_neutrals 
                 
                   rhs_ij(var_rhon) = BigR * (- Dn0x * rn0_x * v_x - Dn0y * rn0_y * v_y )   * xjac * tstep * factor(var_rhon,1)  &         
                           
@@ -2851,13 +2852,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                   rhs_ij_k(var_rhon) = BigR * ( - Dn0p * rn0_p * v_p/BigR**2)   * xjac * tstep * factor(var_rhon,1)                             
     
-                endif ! with_neutrals
+#endif
     
                 !###################################################################################################
                 !#  Impurity density equation                                                                    #
                 !###################################################################################################
                 
-                if (with_impurities) then
+#if with_impurities
                   
                   rhs_ij(var_rhoimp) = & 
                                     ! The new diffusion scheme for the impurities
@@ -2899,7 +2900,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                         * (                            + F0 / BigR * v_p) * xjac * tstep * tstep * factor(var_rhoimp,7)
     
     
-                end if ! with_impurities
+#endif
                 
                 !###################################################################################################
                 !#  RHS equations end                                                                              #
@@ -3103,7 +3104,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                       amat_n(var_psi,var_rho) = - v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * Te0  * rho_p           * xjac * theta * tstep 
     
-                      if ( with_TiTe ) then ! (with_TiTe) **********************************************
+#if with_TiTe 
                         amat(var_psi,var_Te) = - deta_dT * v * Te * (zj0 - current_source(ms,mt,ife) - Jb)/ BigR * xjac  * theta * tstep &
                                       - deta_num_dT * Te * (v_x * zj0_x + v_y * zj0_y)              * xjac          * theta * tstep &
                                   + v * tauIC*2./(r0_corr*BB2) * F0**2/BigR**2 * r0 * (ps0_s * Te_t  - ps0_t * Te_s) * theta * tstep &
@@ -3111,7 +3112,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                   - v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * Te * r0_p * xjac                    * theta * tstep
     
                         amat_n(var_psi,var_Te) = - v * tauIC*2./(r0_corr*BB2) * F0**3/BigR**3 * r0 * Te_p     * xjac * theta * tstep
-                      else ! (with_TiTe = .f.), i.e. with single temperature *********************************
+#else 
                         amat(var_psi,var_T) = - deta_dT * v * T * (zj0 - current_source(ms,mt,ife) - Jb)/ BigR    * xjac * theta * tstep &
                                   ! -------------------------------------- from kinetic coupling -------------------------------------------------
                                               + deta_dT * v * T * aux_jre_ind                       / BigR    * xjac * theta * tstep &
@@ -3122,14 +3123,14 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                   - v * tauIC/(r0_corr*BB2) * F0**3/BigR**3 * T  * r0_p                    * xjac * theta * tstep
 
                         amat_n(var_psi,var_T) = - v * tauIC/(r0_corr*BB2) * F0**3/BigR**3 * r0 * T_p       * xjac * theta * tstep
-                      end if ! (with_TiTe) *************************************************************
+#endif
     
-                      if (with_impurities) then
+#if with_impurities
                         amat(var_psi,var_rhoimp) = - deta_drimp0 * v * rhoimp * (zj0-current_source(ms,mt,ife)-Jb) / BigR * xjac * theta * tstep &
                               ! -------------------------------------- from kinetic coupling -------------------------------------------------
                                                + deta_drimp0 * v * rhoimp * aux_jre_ind                    / BigR * xjac * theta * tstep
                               ! -------------------------------- end of terms from kinetic coupling ------------------------------------------
-                      endif
+#endif
     
                       !###################################################################################################
                       !#  Perpendicular Momentum Equation                                                                #
@@ -3280,9 +3281,11 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                       ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	 
                       amat_n(var_u,var_rho) = - BigR * vpar0 * F0 * rho_p * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep * fact_conservative_u
     
-                      if (with_vpar) amat(var_u,var_vpar) = 0.d0
+#if with_vpar         
+                        amat(var_u,var_vpar) = 0.d0
+#endif
     
-                      if ( with_TiTe ) then ! (with_TiTe) **********************************************
+#if with_TiTe 
                         amat(var_u,var_Ti) = - BigR**2 * (v_s * r0_t * Ti   - v_t * r0_s * Ti)           * theta * tstep  &
                                             - BigR**2 * (v_s * r0   * Ti_t - v_t * r0   * Ti_s)         * theta * tstep  &
     
@@ -3303,10 +3306,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     * (tauIC*2.*(ps0_x*(r0_x*Ti+r0*Ti_x) + ps0_y*(r0_y*Ti+r0*Ti_y))                       &
                                     + aki_neo_prof(ms,mt,ife) *tauIC*2. * r0 *(ps0_x*Ti_x + ps0_y*Ti_y)) * BigR * xjac * theta * tstep 
     
-                          if ( with_vpar ) &
+# if with_vpar 
                           amat(var_u,var_vpar) =  amat(var_u,var_vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
                                     * BigR * xjac * tstep * theta
-                        endif
+# endif
     
     
                         amat(var_u,var_Te) = - BigR**2 * (v_s * r0_t * Te   - v_t * r0_s * Te)           * theta * tstep  &
@@ -3325,7 +3328,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     + BigR**3 * (dalpha_e_dT * rimp0 * (r0-rimp0) * Srec_T * Te)  * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
                               )
     
-                      else ! (with_TiTe = .f.), i.e. with single temperature *********************************
+#else 
     
                         amat(var_u,var_T) = - BigR**2 * (v_s * r0_t * T   - v_t * r0_s * T)           * theta * tstep  &
                                             - BigR**2 * (v_s * r0   * T_t - v_t * r0   * T_s)         * theta * tstep  &
@@ -3363,14 +3366,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     * (tauIC*(ps0_x*(r0_x*T+r0*T_x) + ps0_y*(r0_y*T+r0*T_y))                       &
                                     + aki_neo_prof(ms,mt,ife) *tauIC * r0 *(ps0_x*T_x + ps0_y*T_y)) * BigR * xjac * theta * tstep
     
-                          if ( with_vpar ) &
+# if with_vpar
                           amat(var_u,var_vpar) = amat(var_u,var_vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
-                                    * BigR * xjac * tstep * theta
+                                   * BigR * xjac * tstep * theta
+# endif
                         endif
+
+#endif 
     
-                      end if ! (with_TiTe) *************************************************************
-    
-                      if (with_vpar) then
+#if with_vpar
                         ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	     	    	     	  
                         amat(var_u,var_vpar) =   amat(var_u,var_vpar)   &
@@ -3383,13 +3387,14 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                         ! New term coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                         ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):	 
                         amat_n(var_u,var_vpar) = - BigR * r0 * F0 * vpar_p * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep * fact_conservative_u
-                      endif ! /with_vpar
+#endif 
     
-                      if (with_neutrals) then
+#if with_neutrals
                         amat(var_u,var_rhon) = -(1.d0 - delta_n_convection) * BigR**3 * ((r0+alpha_e*rimp0) * rhon * Sion_T) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep 
-                      endif
-                      if (with_impurities) then
-                        if (with_TiTe) then
+#endif
+
+#if with_impurities
+# if with_TiTe
                           amat(var_u,var_Ti) = amat(var_u,var_Ti) &
                                               - BigR**2 * (v_s * rimp0_t * alpha_i * Ti - v_t * rimp0_s * alpha_i * Ti) * theta * tstep  & 
                                               - BigR**2 * (v_s * rimp0 * alpha_i * Ti_t - v_t * rimp0 * alpha_i * Ti_s) * theta * tstep 
@@ -3397,12 +3402,12 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                               - BigR**2 * (v_s * rimp0_t * alpha_e_bis * Te - v_t * rimp0_s * alpha_e_bis * Te) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_e_bis * Te_t - v_t * rimp0 * alpha_e_bis * Te_s) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_e_tri * Te * Te0_t - v_t * rimp0 * alpha_e_tri * Te * Te0_s) * theta * tstep
-                        else
+ # else
                           amat(var_u,var_T)  = amat(var_u,var_T) &
                                               - BigR**2 * (v_s * rimp0_t * alpha_imp_bis * T - v_t * rimp0_s * alpha_imp_bis * T) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_imp_bis * T_t - v_t * rimp0 * alpha_imp_bis * T_s) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_imp_tri * T * T0_t - v_t * rimp0 * alpha_imp_tri * T * T0_s) * theta * tstep
-                        endif
+# endif
                         amat(var_u,var_rhoimp) = -(1.d0 - delta_n_convection) * BigR**3 * (&
                                   +(alpha_e * rn0 * rhoimp * Sion_T)                          * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep  &
                                   -((-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * rhoimp * Srec_T) * (v_x * u0_x + v_y * u0_y) * xjac * theta * tstep) &
@@ -3410,7 +3415,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                   - BigR**2 * (v_s * rhoimp * alpha_i * Ti0_t - v_t * rhoimp * alpha_i * Ti0_s)                  * theta * tstep  &
                                   - BigR**2 * (v_s * rhoimp_t * alpha_e * Te0     - v_t * rhoimp_s * alpha_e * Te0)              * theta * tstep  &
                                   - BigR**2 * (v_s * rhoimp * alpha_e_bis * Te0_t - v_t * rhoimp * alpha_e_bis * Te0_s)          * theta * tstep
-                      endif
+#endif
     
                       !###################################################################################################
                       !#  Current Definition Equation                                                                    #
@@ -3507,17 +3512,17 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                         * ( + F0 / BigR * rho_p)                                                          &
                                         * ( + F0 / BigR * v_p) * xjac * theta * tstep * tstep
     
-                      if ( with_TiTe ) then
+#if with_TiTe 
                         amat(var_rho,var_Ti) = - v * 2.d0 * tauIC*2. * (Ti_y * r0 + Ti*r0_y) * BigR         * xjac * theta * tstep
                         amat(var_rho,var_Te) = - v * BigR * (r0+alpha_e*rimp0) * rn0 * dSion_dT * Te        * xjac * theta * tstep &
                                               + v * BigR * (r0+alpha_e*rimp0) * (r0-rimp0) * dSrec_dT * Te * xjac * theta * tstep
-                      else ! (with_TiTe)
+#else
                         amat(var_rho,var_T)  = - v * 2.d0 * tauIC * (T_y  * r0 + T *r0_y) * BigR            * xjac * theta * tstep &
                                               - v * BigR * (r0+alpha_e*rimp0) * rn0 * dSion_dT * T         * xjac * theta * tstep &
                                               + v * BigR * (r0+alpha_e*rimp0) * (r0-rimp0) * dSrec_dT * T  * xjac * theta * tstep 
-                      end if ! (with_TiTe)
+#endif 
     
-                      if ( with_vpar ) then
+#if with_vpar 
                         amat(var_rho,var_vpar) = + v * F0 / BigR * Vpar * r0_p                * xjac * theta * tstep &
                                                 + v * Vpar * (r0_s * ps0_t - r0_t * ps0_s)          * theta * tstep &
                                                 + v * r0 * (vpar_s * ps0_t - vpar_t * ps0_s)        * theta * tstep &
@@ -3531,13 +3536,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                         * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
       
                         amat_n(var_rho,var_vpar) = + v * r0 * F0 / BigR * vpar_p                 * xjac * theta * tstep
-                      end if ! (with_vpar)
+#endif
     
-                      if (with_neutrals) then
+#if with_neutrals
                         amat(var_rho,var_rhon) = - BigR * v * (r0+alpha_e*rimp0) * Sion_T * rhon * xjac * theta * tstep
-                      endif
+#endif
     
-                      if (with_impurities) then
+#if with_impurities
                         amat(var_rho,var_rhoimp) = &
                               - ((D_par_local+D_par_sc_num*tau_sc)-D_prof) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp             * xjac * theta * tstep &
                               + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_star * Bgrad_rhoimp_rhoimp * xjac * theta * tstep &
@@ -3559,14 +3564,14 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               + ((D_par_local_imp+D_par_imp_sc_num*tau_sc)-D_prof_imp) * BigR / BB2 * Bgrad_rho_k_star * Bgrad_rhoimp_rhoimp_n * xjac * theta * tstep &
                               - D_prof * BigR  * ( v_p * rhoimp_p / BigR**2 )                   * xjac * theta * tstep &
                               + D_prof_imp * BigR  * ( v_p * rhoimp_p / BigR**2 )               * xjac * theta * tstep
-                      endif
+#endif
     
     
                       !###################################################################################################
                       !#  Parallel Velocity Equation                                                                     #
                       !###################################################################################################
                       
-                      if ( with_vpar ) then
+#if with_vpar
       
                         amat(var_vpar,var_psi) = &
                               - visco_par_par * F0**2 / (BigR * BB2**2) * BB2_psi * Bgrad_vpar * Bgrad_rho_star * xjac * theta * tstep &
@@ -3738,7 +3743,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                         !===============================End of new TG_num terms============================
     
-                        if ( with_TiTe ) then ! (with_TiTe) ********************************************
+#if with_TiTe
                           amat(var_vpar,var_Ti)   = + v * (Ti_s * r0   * ps0_t - Ti_t * r0   * ps0_s)        * theta * tstep &
                                                     + v * (Ti   * r0_s * ps0_t - Ti   * r0_t * ps0_s)        * theta * tstep &
                                                     + v * F0 / BigR * Ti * r0_p                       * xjac * theta * tstep
@@ -3758,7 +3763,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
         
     
                           amat_n(var_vpar,var_Te) = + v * F0 / BigR * Te_p * r0                       * xjac * theta * tstep
-                        else ! (with_TiTe = .f.), i.e. with single temperature *******************************
+#else
                           amat(var_vpar,var_T)    = + v * (T_s  * r0   * ps0_t - T_t  * r0   * ps0_s)        * theta * tstep  &
                                                     + v * (T    * r0_s * ps0_t - T    * r0_t * ps0_s)        * theta * tstep  &
                                                     + v * F0 / BigR * T  * r0_p                       * xjac * theta * tstep  &
@@ -3771,7 +3776,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                                       )  
     
                           amat_n(var_vpar,var_T)  = + v * F0 / BigR * T_p  * r0                       * xjac * theta * tstep
-                        end if ! (with_TiTe) ***********************************************************
+#endif 
     
     
                         amat(var_vpar,var_vpar) = v * Vpar * r0_corr * F0**2 / BigR * xjac * (1.d0 + zeta) &
@@ -3878,24 +3883,25 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                 * (rho * (ps0_x*u0_x + ps0_y*u0_y) + tauIC*2.*(ps0_x * (rho_x*Ti0 + rho*Ti0_x) + ps0_y*(rho_y*Ti0 + rho*Ti0_y)) &
                                 + aki_neo_prof(ms,mt,ife) * tauIC*2. * rho*(ps0_x*Ti0_x + ps0_y*Ti0_y) - rho * Vpar0 * Btheta2) * BigR * xjac * tstep * theta
                           
-                          if ( with_TiTe ) then ! (with_TiTe) ******************************************
+#if with_TiTe
                             amat(var_vpar,var_Ti) = amat(var_vpar,var_Ti) -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
                                       * (tauIC*2. * (ps0_x * (r0_x*Ti + r0*Ti_x) + ps0_y*(r0_y*Ti + r0*Ti_y)) &
                                       + aki_neo_prof(ms,mt,ife) * tauIC*2. * r0 * (ps0_x*Ti_x + ps0_y*Ti_y)) * BigR * xjac * tstep * theta
-                          else ! (with_TiTe = .f.), i.e. with single temperature *****************************
+#else
                             amat(var_vpar,var_T)  = amat(var_vpar,var_T)  -v*amu_neo_prof(ms,mt,ife)*BB2/(Btheta2+epsil)           &
                                       * (tauIC * (ps0_x * (r0_x*T  + r0*T_x ) + ps0_y*(r0_y*T  + r0*T_y )) &
                                       + aki_neo_prof(ms,mt,ife) * tauIC * r0 * (ps0_x*T_x  + ps0_y*T_y )) * BigR * xjac * tstep * theta
-                          end if ! (with_TiTe) *********************************************************
+#endif
                         
                           amat(var_vpar,var_vpar) = amat(var_vpar,var_vpar) + v * amu_neo_prof(ms,mt,ife) * BB2 * Btheta2/(Btheta2+epsil) * r0 * vpar * BigR * xjac * tstep * theta 
                         endif
     
-                        if (with_neutrals) then
+#if with_neutrals
                           amat(var_vpar,var_rhon) = (1.d0 - delta_n_convection) * v *((r0+alpha_e*rimp0) * rhon * Sion_T) * vpar0 * BB2 * BigR * xjac * theta * tstep
-                        endif
-                        if (with_impurities) then
-                          if (with_TiTe) then
+#endif
+
+#if with_impurities
+# if with_TiTe
                             amat(var_vpar,var_Ti)   = amat(var_vpar,var_Ti) &
                                                       + v * (Ti_s * rimp0 * alpha_i * ps0_t - Ti_t * rimp0 * alpha_i * ps0_s)    * theta * tstep &
                                                       + v * (Ti * rimp0_s * alpha_i * ps0_t - Ti * rimp0_t * alpha_i * ps0_s)    * theta * tstep &
@@ -3910,7 +3916,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                                       + v * F0 / BigR * Te0_p * rimp0 * Te                       * alpha_e_tri   * xjac * theta * tstep
                             amat_n(var_vpar,var_Te) = amat_n(var_vpar,var_Te) &
                                                       + v * F0 / BigR * (Te_p * rimp0 * alpha_e_bis                           )  * xjac * theta * tstep
-                          else
+# else
                             amat(var_vpar,var_T)    = amat(var_vpar,var_T) &
                                                       + v * (T_s * rimp0 * alpha_imp_bis * ps0_t - T_t * rimp0 * alpha_imp_bis * ps0_s) * theta * tstep &
                                                       + v * (T0_s* rimp0 * alpha_imp_tri*T*ps0_t - T0_t* rimp0 * alpha_imp_tri*T*ps0_s) * theta * tstep &
@@ -3919,7 +3925,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                                       + v * F0 / BigR * T0_p * rimp0 * T                       * alpha_imp_tri   * xjac * theta * tstep
                             amat_n(var_vpar,var_T)  = amat_n(var_vpar,var_T) &
                                                       + v * F0 / BigR * T_p * rimp0 * alpha_imp_bis                              * xjac * theta * tstep
-                          endif
+# endif
                           amat(var_vpar,var_rhoimp) = (1.d0 - delta_n_convection) * (&
                                       + v *(alpha_e * rn0 * rhoimp  * Sion_T) * vpar0 * BB2 * BigR                         * xjac * theta * tstep   &
                                       - v *(rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * Srec_T) * vpar0 * BB2 * BigR * xjac * theta * tstep ) &
@@ -3932,11 +3938,11 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                           amat_n(var_vpar,var_rhoimp) = &
                                       + v * F0 / BigR * (rhoimp_p * alpha_i * Ti0                           )              * xjac * theta * tstep &
                                       + v * F0 / BigR * (rhoimp_p * alpha_e * Te0                           )              * xjac * theta * tstep
-                        endif
+#endif
     
-                      end if ! (with_vpar)
+#endif
     
-                      if ( with_TiTe ) then ! (with_TiTe) **********************************************
+#if with_TiTe
       
                         !###################################################################################################
                         !#  Ion Energy Equation                                                                            #
@@ -4131,7 +4137,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     + tgnum_Ti* 0.25d0 / BigR * vpar0**2 &
                                       * (r0+alpha_i*rimp0) * ( + F0 / BigR * Ti_p) * ( + F0 / BigR * v_p)          * xjac * theta * tstep * tstep
       
-                        if ( with_vpar ) then
+# if with_vpar
                           amat(var_Ti,var_vpar) = + v * (r0 + rimp0*alpha_i) * F0 / BigR * Vpar * Ti0_p     * xjac * theta * tstep &
                                     + v * Ti0 * F0 / BigR * Vpar * (r0_p + alpha_i * rimp0_p)               * xjac * theta * tstep &
         
@@ -4170,7 +4176,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                           * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
         
                           amat_n(var_Ti,var_vpar) = + v * (r0+rimp0*alpha_i) * GAMMA * Ti0 * F0 / BigR * vpar_p * xjac * theta * tstep
-                        end if ! (with_vpar)
+# endif
       
                         amat(var_Ti,var_Te) = - v * BigR * ddTi_e_dTe * Te                           * xjac * theta * tstep &
     
@@ -4189,14 +4195,14 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                                   * (rimp0*dalpha_e_dT*rn0*Sion_T)    * Te * xjac * theta * tstep 
                         !==============================End of friction terms=================
     
-                        if (with_neutrals) then
+#if with_neutrals
                           !===================== Additional terms from friction terms============
                           amat(var_Ti,var_rhon) = - v * BigR * ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * ((r0+rimp0*alpha_e)*rhon*Sion_T) * xjac * theta * tstep &
                                                   - v * BigR * ((GAMMA - 1.)/2.) * vv2            * ((r0+rimp0*alpha_e)*rhon*Sion_T) * xjac * theta * tstep 
                           !==============================End of friction terms=================
     
-                        endif
-                        if (with_impurities) then
+#endif
+#if with_impurities
                           amat(var_Ti,var_rhoimp) = v * rhoimp * alpha_i * Ti0 * BigR * xjac * (1.d0 + zeta)     &
                           - v * rhoimp * BigR**2 * alpha_i * (Ti0_s * u0_t - Ti0_t * u0_s)       * theta * tstep &
                           - v * alpha_i * Ti0 * BigR**2 * (rhoimp_s * u0_t - rhoimp_t * u0_s)    * theta * tstep &
@@ -4247,7 +4253,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                           + tgnum_Ti * 0.25d0 / BigR * vpar0**2 &
                               * Ti0 * alpha_i * (                                + F0 / BigR * rhoimp_p)           &
                               * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep
-                        endif
+#endif
       
                         !###################################################################################################
                         !#  Electron Energy Equation                                                                       #
@@ -4540,7 +4546,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                     + tgnum_Te * 0.25d0 / BigR * vpar0**2 &
                                       * (r0 + alpha_e_bis * rimp0) * ( + F0 / BigR * Te_p) * ( + F0 / BigR * v_p)           * xjac * theta * tstep * tstep
       
-                        if ( with_vpar ) then
+# if with_vpar 
                           amat(var_Te,var_vpar) = + v * (r0 + rimp0 * alpha_e_bis) * F0 / BigR * Vpar * Te0_p * xjac * theta * tstep &
                                       + v * Te0 * F0 / BigR * Vpar * (r0_p + rimp0_p * alpha_e)               * xjac * theta * tstep &
         
@@ -4580,12 +4586,12 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                           amat_n(var_Te,var_vpar) = + v * (r0 + rimp0 * alpha_e) * GAMMA * Te0 * F0 / BigR * vpar_p * xjac * theta * tstep &
                                 + (GAMMA-1.) * v * E_ion * rimp0 * F0 / BigR * vpar_p                      * xjac * theta * tstep &
                                 + (GAMMA-1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar_p              * xjac * theta * tstep
-                        end if ! (with_vpar)
-                        if (with_neutrals) then
+# endif
+# if with_neutrals 
                           amat(var_Te,var_rhon) = + v * BigR * (r0 + rimp0 * alpha_e) * rhon * ksi_ion_norm * Sion_T * xjac * theta * tstep &
                                                   + v * BigR * rhon * (r0 + rimp0 * alpha_e) * LradDrays_T     * xjac * theta * tstep 
-                        endif
-                        if (with_impurities) then
+# endif
+# if with_impurities
                           amat(var_Te,var_rhoimp) = v * rhoimp * alpha_e * Te0 * BigR * xjac * (1.d0 + zeta)          &
                           !=============== The ionization potential energy term=========================
                                 + (GAMMA-1.) * v * rhoimp * (E_ion - E_ion_bg) * BigR * xjac * (1.d0 + zeta)                &
@@ -4682,9 +4688,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                           + tgnum_Te * 0.25d0 / BigR * vpar0**2 &
                               * Te0 * alpha_e * (                                + F0 / BigR * rhoimp_p)           &
                               * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep
-                        endif
+# endif
                         
-                      else ! (with_TiTe = .f.), i.e. with single temperature *********************************
+#else 
       
                         !###################################################################################################
                         !#  Electron + Ion Energy Equation                                                                 #
@@ -4997,7 +5003,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               + tgnum_T * 0.25d0 / BigR * vpar0**2                                                        &
                                         * (r0+alpha_imp_bis*rimp0) * ( + F0 / BigR * T_p) * ( + F0 / BigR * v_p) * xjac * theta * tstep * tstep
       
-                        if ( with_vpar ) then
+# if with_vpar 
                           amat(var_T,var_vpar) = + v * (r0 + rimp0 * alpha_imp_bis) * F0 / BigR * Vpar * T0_p   * xjac * theta * tstep &
                                                 + v * T0 * F0 / BigR * Vpar * (r0_p + rimp0_p * alpha_imp)     * xjac * theta * tstep &
                                                 
@@ -5058,9 +5064,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               + (GAMMA - 1.) * v * E_ion_bg * (r0-rimp0) * F0 / BigR * vpar_p       * xjac * theta * tstep
                           !================= End ionization potential energy ===========================
 
-                        end if ! (with_vpar)
+# endif
                         
-                        if (with_neutrals) then
+# if with_neutrals
                           amat(var_T,var_rhon) = + v * BigR * (r0+alpha_e*rimp0) * rhon * ksi_ion_norm * Sion_T * xjac * theta * tstep &
                                                 + v * BigR * rhon * (r0_corr+alpha_e*rimp0_corr) * LradDrays_T * xjac * theta * tstep &
                           !===================== Additional terms from friction terms============
@@ -5068,9 +5074,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                                 - v * BigR * ((GAMMA - 1.)/2.) * vv2            * ((r0+alpha_e*rimp0)*rhon*Sion_T)     * xjac * theta * tstep 
                           !==============================End of friction terms=================
     
-                        endif
+# endif
                           
-                        if (with_impurities) then
+# if with_impurities
                           amat(var_T,var_rhoimp) = v * rhoimp * alpha_imp * T0 * BigR * xjac * (1.d0 + zeta)&
                           !=============== The ionization potential energy term=========================
                         + (GAMMA - 1.) * v * rhoimp * (E_ion - E_ion_bg) * BigR * xjac * (1.d0 + zeta)                &
@@ -5167,15 +5173,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                           !=====================End of new TG_num terms=================================
     
-                        endif ! (with_impurities)
+# endif 
                         
-                      end if ! (with_TiTe) *************************************************************
+#endif
     
                       !###################################################################################################
                       !#  Neutral density equation                                                                       #
                       !###################################################################################################
     
-                      if (with_neutrals) then              
+#if with_neutrals            
     
                         amat(var_rhon,var_psi) = + delta_n_convection*(                                                                                   &
                                                 + v * rn0   * (vpar0_s * psi_t - vpar0_t * psi_s)         * theta * tstep &
@@ -5191,15 +5197,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                     ! We do not include the term coming from div(rhon * v_star_i) because they are prop. to rho_n/rho, because they may cause problems
                     ! in areas where rho is small.   
                   
-                        if (with_TiTe) then
+# if with_TiTe
                           amat(var_rhon,var_Te) = + BigR * v * (r0+alpha_e*rimp0) * rn0 * dSion_dT * Te        * xjac * theta * tstep &
                                                   - BigR * v * (r0+alpha_e*rimp0) * (r0-rimp0) * dSrec_dT * Te * xjac * theta * tstep       
-                        else
+# else
                           amat(var_rhon,var_T) = + BigR * v * r0 * rn0 * dSion_dT * T     * xjac * theta * tstep &
                                                 - BigR * v * r0 * r0  * dSrec_dT * T     * xjac * theta * tstep       
-                        endif  ! with_TiTe
+# endif  
     
-                        if (with_vpar) then 
+#if with_vpar  
     
                           amat(var_rhon,var_vpar) = + delta_n_convection * ( v * F0 / BigR * Vpar * rn0_p     * xjac * theta * tstep &
                                                     + v * Vpar * (rn0_s * ps0_t - rn0_t * ps0_s)                     * theta * tstep &
@@ -5207,7 +5213,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                           amat_n(var_rhon,var_vpar) = + delta_n_convection * v * rn0 * F0 / BigR * vpar_p     * xjac * theta * tstep  
     
-                        endif ! with_vpar
+#endif
     
                         amat(var_rhon,var_rhon) = + v * rhon * BigR * xjac * (1.d0 + zeta)   &
     
@@ -5227,13 +5233,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
 
                         amat_kn(var_rhon,var_rhon) = + BigR * ( + Dn0p * rhon_p * v_p/BigR**2)                   * xjac * theta * tstep    
 
-                        if (with_impurities) then
+# if with_impurities
                           amat(var_rhon,var_rhoimp) = &
                                                       + BigR * v * alpha_e * rn0 * rhoimp * Sion_T                          * xjac * theta * tstep & 
                                                       - v * rhoimp * (-2.d0*alpha_e*rimp0 +(alpha_e-1.)*r0) * BigR * Srec_T * xjac * theta * tstep
-                        endif 
+# endif 
     
-                      endif ! with_neutrals 
+#endif 
                       
                       
                       
@@ -5243,7 +5249,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
     
     
-                      if (with_impurities) then
+#if with_impurities
                         
                         amat(var_rhoimp,var_psi) = &
                                     !New diffusion scheme for impurities
@@ -5278,13 +5284,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               * ( v_x * u_y  - v_y  * u_x)  * xjac * theta * tstep * tstep 
     
                         amat(var_rhoimp,var_rho) = 0      ! amat_85 = 0 ! Place holder    
-                        if (with_TiTe) then
+# if with_TiTe
                             amat(var_rhoimp,var_Ti) = 0    ! amat_86 = 0 ! Place holder
                             amat(var_rhoimp,var_Te) = 0    ! amat_89 = 0 ! Place holder
-                        else
+#else
                             amat(var_rhoimp,var_T) = 0
-                        endif
-                      if (with_vpar) then
+#endif
+# if with_vpar 
                         amat(var_rhoimp,var_vpar) = + v * F0 / BigR * Vpar * rimp0_p                    *  xjac * theta * tstep &
                               + v * Vpar * (rimp0_s * ps0_t - rimp0_t * ps0_s)                                   * theta * tstep &
                               + v * rimp0 * (vpar_s * ps0_t - vpar_t * ps0_s)                                    * theta * tstep &
@@ -5298,7 +5304,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               * (                            + F0 / BigR * v_p) * xjac * theta * tstep * tstep 
     
                         amat_n(var_rhoimp,var_vpar) = + v * rimp0 * F0 / BigR * vpar_p                   * xjac * theta * tstep 
-                      end if
+# endif
                         amat(var_rhoimp,var_rhoimp)  = + v * rhoimp * BigR * xjac * (1.d0 + zeta)                                                          &
                               - v * BigR**2 * ( rhoimp_s * u0_t - rhoimp_t * u0_s)                                  * theta * tstep &
                               - v * 2.d0 * BigR * rhoimp * u0_y                                            * xjac * theta * tstep &
@@ -5341,7 +5347,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                               * ( + F0 / BigR * rhoimp_p)                                                              &
                               * ( + F0 / BigR * v_p) * xjac * theta * tstep * tstep
     
-                      endif
+#endif
                       
                       !###################################################################################################
                       !# end equations                                                                                   #
@@ -5450,32 +5456,32 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
         - BigR  * (r0_x * u0_y  - r0_y * u0_x)         &
         + F0    * Vpar0 * r0_p / BigR**2
   
-  if(with_neutrals)then
+#if with_neutrals
     ! approximate residual in the neutrals density equation: \nabla \cdot (\rho_n  \boldsymbol{v})
     R_rhon =  delta_n_convection * ( rn0 * divU &
            + Vpar0 * (rn0_x * ps0_y - rn0_y * ps0_x) / BigR &
            - BigR  * (rn0_x * u0_y  - rn0_y * u0_x)         &
            + F0    * Vpar0 * rn0_p / BigR**2 )
   
-  endif
+#endif
   
-  if( with_impurities ) then
+#if with_impurities
     ! approximate residual in the impurities density equation: \nabla \cdot (\rho_imp \boldsymbol{v})
     R_rhoimp =  rimp0 * divU &
              + Vpar0 * (rimp0_x * ps0_y - rimp0_y * ps0_x) / BigR &
              - BigR  * (rimp0_x * u0_y  - rimp0_y * u0_x)         &
              + F0    * Vpar0 * rimp0_p / BigR**2
-  endif
+#endif
   
   ! approximate residual in the pressure equations: \boldsymbol{v} \cdot \nabla p + \gamma p \nabla \boldsymbol{v}
-  if ( with_TiTe ) then ! (with_TiTe)
+#if with_TiTe 
   
     Ptot_corr = r0_corr * Ti0_corr + r0_corr * Te0_corr
   
     rhoi_eff = r0_corr
     rhoe_eff = r0_corr
   
-    if( with_neutrals ) then
+#if with_neutrals 
       ! Define total pressure as (assuming neutrals are at same temperature as ions)
       Ptot     = Ptot      + rn0 * Ti0
       Ptot_corr= Ptot_corr + rn0_corr * Ti0_corr
@@ -5496,9 +5502,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
            + F0    * Vpar0 * Te0_p / BigR**2
   
       d_p = (Ti0+Te0)*R_rho + (r0+rn0)*R_Ti + r0*R_Te + Ti0*R_rhon
-    endif
+#endif
   
-    if( with_impurities ) then
+# if with_impurities
       ! Define 'total' pressure by including impurities and Ionization potential
       ! P_tot = P0 + (GAMMA-1.d0) * rimp0 * E_ion
       Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
@@ -5525,13 +5531,13 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   
       d_p = (Ti0+Te0)*R_rho + rhoi_eff*R_Ti + rhoe_eff*R_Te + Ti0*R_rhon &
           + (alpha_i*Ti0 + alpha_e*Te0 + (GAMMA-1.d0)*E_ion)*R_rhoimp
-    endif
-  else
+# endif
+#else
   
     Ptot_corr = r0_corr * T0_corr
     rho_eff   = r0_corr
   
-    if (with_neutrals)then
+# if with_neutrals
       Ptot     = Ptot      + 0.5d0 * rn0 * T0
       Ptot_corr= Ptot_corr + 0.5d0 * rn0_corr * T0_corr
       Ptot_p   = Ptot_p    + 0.5d0 * (rn0 * T0_p + rn0_p * T0)
@@ -5545,9 +5551,9 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
            + F0    * Vpar0 * T0_p / BigR**2
   
       d_p = T0*R_rho + (r0+0.5d0*rn0)*R_T + 0.5d0*T0*R_rhon 
-    endif
+# endif
   
-    if (with_impurities)then
+# if with_impurities
       Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
       Ptot_corr= Ptot_corr + rimp0_corr * alpha_e * T0_corr + (GAMMA-1.d0) * rimp0_corr * E_ion
       Ptot_p   = Ptot_p    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * T0_p + rimp0_p * E_ion)
@@ -5563,8 +5569,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
            + F0    * Vpar0 * T0_p / BigR**2
   
       d_p = T0*R_rho +  rho_eff*R_T + T0*R_rhon + (alpha_imp*T0+(GAMMA-1.d0)*E_ion)*R_rhoimp
-    endif
-  endif
+# endif
+#endif
   
   ! step 2.1: update modulation term by including sources (s_p)
   s_p        = 0.d0
@@ -5573,10 +5579,10 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   src_p      = 0.d0
   
   if(add_sources_in_sc)then
-    if ( with_TiTe ) then ! (with_TiTe)
+#if with_TiTe
       src_pi = heat_source_i(ms,mt,ife)
       src_pe = heat_source_e(ms,mt,ife)
-      if(with_neutrals)then
+# if with_neutrals
         src_pi = src_pi                                                    &
                + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (r0_corr*rn0*Sion_T) &
                + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))
@@ -5584,35 +5590,35 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
                - r0_corr * rn0_corr * LradDrays_T              &
                - r0_corr * r0_corr  * LradDcont_T
-      endif
-      if(with_impurities)then
+# endif
+# if with_impurities
         src_pi = src_pi                                                        &
                + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
                + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)
         src_pe = src_pe                                                 &
                - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg             &
                - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad  
-      endif
+# endif
       s_p = src_pi + src_pe
-    else ! (with_TiTe)
+#else 
       src_p = heat_source(ms,mt,ife)
-      if(with_neutrals)then
+# if with_neutrals
         src_p = src_p                                                      &
               + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
               - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
               - r0_corr * rn0_corr * LradDrays_T                           &
               - r0_corr * r0_corr  * LradDcont_T                           &
               - r0_corr * frad_bg
-      endif
-      if(with_impurities)then
+# endif
+# if with_impurities
         src_p = src_p                                                         &
               + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
               + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)            & 
               - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg                    &
               - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad
-      endif
+# endif
       s_p = src_p
-    endif
+#endif
   
   endif
   
@@ -5622,15 +5628,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   
   visco_T     = visco_T     + visco_sc_num   * tau_sc
   D_prof      = D_prof      + D_perp_sc_num  * tau_sc
-  if ( with_TiTe ) then
+#if with_TiTe
     ZKi_prof  = ZKi_prof  + ZK_i_perp_sc_num * tau_sc
     ZKi_par_T = ZKi_par_T + ZK_i_par_sc_num  * tau_sc
     ZKe_prof  = ZKe_prof  + ZK_e_perp_sc_num * tau_sc
     ZKe_par_T = ZKe_par_T + ZK_e_par_sc_num  * tau_sc
-  else
+#else
     ZK_prof   = ZK_prof   + ZK_perp_sc_num   * tau_sc
     ZK_par_T  = ZK_par_T  + ZK_par_sc_num    * tau_sc
-  endif
+#endif
   Dn0x        = Dn0x        + Dn_pol_sc_num     * tau_sc
   Dn0y        = Dn0y        + Dn_pol_sc_num     * tau_sc
   Dn0p        = Dn0p        + Dn_p_sc_num       * tau_sc
@@ -5667,15 +5673,15 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     m_i_over_m_imp = central_mass/2.
     m_imp          = 2.
   
-    if (with_TiTe) then
+#if with_TiTe
       Te_corr_eV     = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
       dTe_corr_eV_dT = dTe0_corr_dT/(EL_CHG*MU_ZERO*central_density*1.d20)
       Te_eV          = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)
-    else
+#else
       Te_corr_eV     = T0_corr/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
       dTe_corr_eV_dT = dT0_corr_dT/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
       Te_eV          = T0/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
-    endif
+#endif
   
     ! We estimate coefficients assuming a density of 10^20/m^3.
     ! Later maybe we should implement an iterative method.

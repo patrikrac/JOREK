@@ -50,13 +50,13 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
     call density(  xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zn,dn_dpsi,dn_dz,dn_dpsi2,dn_dz2,          &
                                                                dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dpsi2_dz)
 
-    if ( with_TiTe ) then
+#if with_TiTe
       call temperature_i(xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zTi,dTi_dpsi,dTi_dz,dTi_dpsi2,dTi_dz2, &
                                                                  dTi_dpsi_dz,dTi_dpsi3,dTi_dpsi_dz2, dTi_dpsi2_dz)
 
       call temperature_e(xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zTe,dTe_dpsi,dTe_dz,dTe_dpsi2,dTe_dz2, &
                                                                  dTe_dpsi_dz,dTe_dpsi3,dTe_dpsi_dz2, dTe_dpsi2_dz)
-    else
+#else
       call temperature(xpoint2,  xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zT, dT_dpsi, dT_dz, dT_dpsi2, dT_dz2, &
                                                                  dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2,  dT_dpsi2_dz)
       zTi          = zT          / 2.d0
@@ -78,7 +78,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
       dTe_dpsi3    = dTi_dpsi3
       dTe_dpsi_dz2 = dTi_dpsi_dz2
       dTe_dpsi2_dz = dTi_dpsi2_dz
-    end if
+#endif
 
     call FFprime(   xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zFFprime,dFFprime_dpsi,dFFprime_dz, &
                                                                dFFprime_dpsi2,dFFprime_dz2, dFFprime_dpsi_dz)
@@ -108,7 +108,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
                                     + dn_dpsi_dz * node_list%node(i)%values(1,3,var_psi) * node_list%node(i)%x(1,2,2)         &
                                     + dn_dpsi_dz * node_list%node(i)%values(1,2,var_psi) * node_list%node(i)%x(1,3,2)
 
-    if (with_neutrals) then
+#if with_neutrals
 
       call neutral_density(xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zrn,drn_dpsi,drn_dz,drn_dpsi2,drn_dz2,             &
                                                                  drn_dpsi_dz,drn_dpsi3,drn_dpsi_dz2, drn_dpsi2_dz)
@@ -122,10 +122,10 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
                                       + drn_dpsi_dz * node_list%node(i)%values(1,3,var_psi) * node_list%node(i)%x(1,2,2)                 &
                                       + drn_dpsi_dz * node_list%node(i)%values(1,2,var_psi) * node_list%node(i)%x(1,3,2)
 
-    endif ! with_neutrals
+#endif 
 
 
-    if ( with_TiTe ) then
+#if with_TiTe
       node_list%node(i)%values(1,1,var_Ti) = zTi
       node_list%node(i)%values(1,2,var_Ti) = dTi_dpsi    * node_list%node(i)%values(1,2,var_psi) + dTi_dz * node_list%node(i)%x(1,2,2)
       node_list%node(i)%values(1,3,var_Ti) = dTi_dpsi    * node_list%node(i)%values(1,3,var_psi) + dTi_dz * node_list%node(i)%x(1,3,2)
@@ -143,7 +143,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
                                       + dTe_dz2     * node_list%node(i)%x(1,2,2)              * node_list%node(i)%x(1,3,2)         &
                                       + dTe_dpsi_dz * node_list%node(i)%values(1,3,var_psi) * node_list%node(i)%x(1,2,2)         &
                                       + dTe_dpsi_dz * node_list%node(i)%values(1,2,var_psi) * node_list%node(i)%x(1,3,2)
-    else
+#else
       node_list%node(i)%values(1,1,var_T) = zT
       node_list%node(i)%values(1,2,var_T) = dT_dpsi    * node_list%node(i)%values(1,2,var_psi) + dT_dz * node_list%node(i)%x(1,2,2)
       node_list%node(i)%values(1,3,var_T) = dT_dpsi    * node_list%node(i)%values(1,3,var_psi) + dT_dz * node_list%node(i)%x(1,3,2)
@@ -153,7 +153,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
                                       + dT_dpsi_dz * node_list%node(i)%values(1,3,var_psi) * node_list%node(i)%x(1,2,2)         &
                                       + dT_dpsi_dz * node_list%node(i)%values(1,2,var_psi) * node_list%node(i)%x(1,3,2)
 
-    end if
+#endif
 
     node_list%node(i)%values(1,1,var_u) = - tauIC * zp 
     node_list%node(i)%values(1,2,var_u) = - tauIC * (dp_dpsi  * node_list%node(i)%values(1,2,var_psi) + dp_dz * node_list%node(i)%x(1,2,2))
@@ -166,7 +166,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
  
     node_list%node(i)%values(1,:,var_w) = 0.d0        ! vorticity (will be filled just below with inverse Poisson)
 
-    if ( with_vpar ) then
+#if with_vpar
       node_list%node(i)%values(1,:,var_Vpar) = 0.d0        ! parallel velocity
       if ( (abs(V_0) .ge. 1.d-19) .or. (num_rot) ) then
         ! set Vpar,0 (JOREK normalized, ie without unit)= parallel velocity given as input profile 
@@ -211,7 +211,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
           node_list%node(i)%values(1,4,var_Vpar) = 2.d0 * PI / F0 * node_list%node(i)%values(1,4,var_Vpar)
         endif
       endif
-    end if 
+#endif 
     
     node_list%node(i)%deltas = 0.d0
 

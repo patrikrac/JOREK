@@ -399,6 +399,7 @@ do i=1, group_size(ib) !=== do elements
         if ((node_list%node(inode)%boundary .eq.  3) .and. (node_list%node(inode2)%boundary .eq.  2)) cycle
 
         ! --- Mach1 Boundary Conditions
+#ifdef with_vpar
         if ( apply_cs ) then
 
           call basisfunctions1(0.d0, H1, H1_s, H1_ss)
@@ -765,6 +766,7 @@ do i=1, group_size(ib) !=== do elements
           enddo
 
         endif   !=== apply_cs
+#endif
         
       enddo     !=== enddo loop n_tor
     
