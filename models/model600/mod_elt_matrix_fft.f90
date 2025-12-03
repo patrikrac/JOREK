@@ -362,19 +362,20 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   endif
 
 #ifdef USE_GPU
-  !$omp target data map(to: wgauss_copy(:n_gauss), rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
-  !$omp                     eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,  &
-  !$omp                     current_source, particle_source, heat_source, &
-  !$omp                     heat_source_i,  heat_source_e,  V_source,  &
-  !$omp                     dV_dpsi_source, dV_dz_source, &
-  !$omp                     eq_zne, eq_zTi, eq_zTe, eq_zT, &
-  !$omp                     HHZ, HHZ_p, HHZ_pp, amu_neo_prof, aki_neo_prof, &
+  !$omp target data map(to: wgauss_copy(:n_gauss), rhs_ij(:), rhs_ij_k(:), amat(:,:), amat_k(:,:), amat_n(:,:), amat_kn(:,:), amat_nn(:,:), &
+  !$omp                     eq_spp(:,:,:,:,:), eq_tpp(:,:,:,:,:), eq_aux_g(:,:,:,:,:), eq_aux_s(:,:,:,:,:), eq_aux_t(:,:,:,:,:), eq_aux_p(:,:,:,:,:),  &
+  !$omp                     current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:), &
+  !$omp                     heat_source_i(:,:,:),  heat_source_e(:,:,:),  V_source(:,:,:),  &
+  !$omp                     dV_dpsi_source(:,:,:), dV_dz_source(:,:,:), &
+  !$omp                     eq_zne(:,:,:), eq_zTi(:,:,:), eq_zTe(:,:,:), eq_zT(:,:,:), &
+  !$omp                     HHZ(:,:), HHZ_p(:,:), HHZ_pp(:,:), amu_neo_prof(:,:,:), aki_neo_prof(:,:,:), &
   !$omp                     aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
   !$omp                     max_terms_loop, epsil, fact_conservative_u, gamma, theta, zeta, tstep, tstep_prev, use_fft, n_tor_start, n_tor_end, n_tor_local) &
   !$omp             map(alloc: nodes, aux_nodes, nodes_father,  &
   !$omp                     midp_edge1, midp_edge2, midp_edge3, midp_edge4, &
   !$omp                     x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-  !$omp                     y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
+  !$omp                     y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:), &
+  !$omp                     dn_dpsi(:,:,:), dT_dpsi(:,:,:), dTi_dpsi(:,:,:), dTe_dpsi(:,:,:))
 #endif
 
 #ifdef USE_GPU
