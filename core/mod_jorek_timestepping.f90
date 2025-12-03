@@ -251,7 +251,7 @@ subroutine setup_solvers(this, sim)
   write(*,*) 'Initialising GPU data for JOREK timestepper'
   
   call gpu_update_phys_module()
-  call gpu_init_batches(this%mhd_sim,this%a_mat)
+  call gpu_init_batches(this%mhd_sim, this%a_mat)
   call gpu_init_fft(this%mhd_sim)
 
 end subroutine setup_solvers
