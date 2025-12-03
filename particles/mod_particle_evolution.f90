@@ -432,22 +432,35 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
 #ifdef USE_GPU
       !> TODO: Move it in the setup phase
-      !$omp target enter data                                                                         &
-      !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
-      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
-      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas, &
-      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
-      !$omp         fields%element_list_SoA%size,                                                     &
-      !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
-      !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
-      !$omp         feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                    &
-      !$omp         particles_SoA%st, particles_SoA%i_elm,                                            &
-      !$omp         particles_SoA%weight, particles_SoA%q)                                            
+      ! !$omp target enter data                                                                         &
+      ! !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
+      ! !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
+      ! !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas, &
+      ! !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
+      ! !$omp         fields%element_list_SoA%size,                                                     &
+      ! !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
+      ! !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
+      ! !$omp         feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                    &
+      ! !$omp         particles_SoA%st, particles_SoA%i_elm,                                            &
+      ! !$omp         particles_SoA%weight, particles_SoA%q)                                            
 
-      !$omp target update to(feedback_rhs, particles_SoA%x, particles_SoA%p, &
-      !$omp         particles_SoA%p, particles_SoA%st, particles_SoA%i_elm,  &
-      !$omp         particles_SoA%weight, particles_SoA%q)                   &        
-      !$omp nowait depend(out:gpu_token)
+      ! !$omp target update to(feedback_rhs, particles_SoA%x, particles_SoA%p, &
+      ! !$omp         particles_SoA%p, particles_SoA%st, particles_SoA%i_elm,  &
+      ! !$omp         particles_SoA%weight, particles_SoA%q)                   &        
+      ! !$omp nowait depend(out:gpu_token)
+
+
+      !$omp target data map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,   &
+      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
+      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas,  &
+      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
+      !$omp         fields%element_list_SoA%size,                                                    &
+      !$omp         group_mass, tstep_part_adj, nstep_particles,                                    &  
+      !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                    &
+      !$omp         particles_SoA, particles_SoA%weight, particles_SoA%q)                           &
+      !$omp       map(tofrom: feedback_rhs(:,:,:,:,:), particles_SoA%x, particles_SoA%p,            &
+      !$omp         particles_SoA%st, particles_SoA%i_elm)                                          &
+      !$omp       map(alloc:  HZ(1:n_tor), HH(1:4,1:4), HH_s(1:4,1:4), HH_t(1:4,1:4), E(1:3), B(1:3), B_norm2(1:3),cylindrical_velocity(1:3), cylindrical_momentum(1:3))
 
       !$omp target teams distribute parallel do default(none)                  &
       !$omp shared(particles_SoA,                                              &
@@ -459,9 +472,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !$omp private(E, B, psi, U, HH, HH_s, HH_t, HZ,                          &
       !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,              &
       !$omp         cylindrical_velocity, gamma_m, proj_factor,                &
-      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                      &
-      !$omp device(sim%my_gpu_id)                                                 &
-      !$omp nowait depend(inout:gpu_token)
+      !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                      
+      !!$omp device(sim%my_gpu_id)                                                
+      !!$omp nowait depend(out:gpu_token)
 #endif
       do j=start_idx, end_idx
         do k=1, nstep_particles/n_sort
@@ -519,11 +532,13 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 #ifdef USE_GPU
       !$omp end target teams distribute parallel do
 
-      !$omp target update                                         &
-      !$omp from(feedback_rhs, particles_SoA%x, particles_SoA%p,  &
-      !$omp             particles_SoA%st, particles_SoA%i_elm)    &
-      !$omp device(sim%my_gpu_id)                                 &                                           
-      !$omp nowait depend(in:gpu_token)
+      !!$omp target update                                         &
+      !!$omp from(feedback_rhs, particles_SoA%x, particles_SoA%p,  &
+      !!$omp             particles_SoA%st, particles_SoA%i_elm)    &
+      !!$omp device(sim%my_gpu_id)                                 &                                           
+      !!$omp nowait depend(in:gpu_token)
+
+      !$omp end target data
 #endif
     
     !> End timing the sorting section
