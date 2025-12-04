@@ -233,7 +233,7 @@ contains
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
-    integer, optional, intent(in)                             :: end_idx, start_idx
+    integer, optional                                         :: end_idx, start_idx
 
     character(len=3) :: cs
 
@@ -358,7 +358,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
-    integer, optional, intent(in)                             :: end_idx, start_idx
+    integer, optional                                         :: end_idx, start_idx
     
     character(len=3) :: cs !> TODO: not used
     integer :: particle_lost  
