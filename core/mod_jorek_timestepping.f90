@@ -309,6 +309,10 @@ subroutine do_jorek_timestep(this, sim, ev)
 
   real*8,dimension(n_var) :: varmin,varmax
 
+  ! timing
+  real*8 :: start_time_construct, end_time_construct, total_time_construct(3)
+  real*8 :: start_time_solve, end_time_solve, total_time_solve(3)
+
   call init_expr()
   allocate(res(exprs_all_int%n_expr+1))
   res = 0.d0  
@@ -388,9 +392,15 @@ subroutine do_jorek_timestep(this, sim, ev)
                                                                     kin_par_tot, kin_par_in, kin_par_out, mom_par_tot,mom_par_in, mom_par_out,varmin,varmax)
   endif
 
+  start_time_construct = MPI_WTIME()
   this%mhd_sim%es => es ! assign pointer to the equilibrium state
   call construct_matrix(this%mhd_sim, this%mhd_sim%local_elms, this%mhd_sim%n_local_elms, this%mhd_sim%local_elms_grouped, this%mhd_sim%group_start_idx, &
                                   this%mhd_sim%group_size, this%mhd_sim%n_batch, this%mhd_sim%max_batch_size, this%a_mat, this%rhs_vec, harmonic_matrix=.false.)
+  end_time_construct = MPI_WTIME()
+  total_time_construct = mpi_minmeanmax(end_time_construct - start_time_construct)
+  if (sim%my_id .eq. 0) then
+     write(*,"(A,3f10.3,A)") , "Time taken for constructing matrix (min/mean/max): ", total_time_construct, " seconds"
+  end if
 
   call clck_time_barrier(t1)
   if (sim%my_id .eq. 0) then
@@ -407,7 +417,13 @@ subroutine do_jorek_timestep(this, sim, ev)
   this%solver%gpu = .true.
 #endif
 
+  start_time_solve = MPI_WTIME()
   call solve_sparse_system(this%a_mat, this%rhs_vec, this%deltas, this%solver)
+  end_time_solve = MPI_WTIME()
+  total_time_solve = mpi_minmeanmax(end_time_solve - start_time_solve)
+  if (sim%my_id .eq. 0) then
+     write(*,"(A,3f10.3,A)") , "Time taken for solving system (min/mean/max): ", total_time_solve, " seconds"
+  end if
 
   call clck_time(t0)
   if (this%solver%step_success) then  

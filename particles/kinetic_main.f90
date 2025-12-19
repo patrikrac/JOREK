@@ -93,6 +93,12 @@ class(type_rng), dimension(:), allocatable :: wall_rng
 
 integer :: n_particles_local
 
+!> Timing
+real*8 :: start_time_sim, end_time_sim, tot_time_sim(3)
+
+!> Start timing the whole simulation
+start_time_sim = MPI_WTIME()
+
 !***********************************************************************
 !*                            initialisation                            *
 !***********************************************************************
@@ -353,6 +359,12 @@ call write_simulation_hdf5(sim, 'part_restart.h5')
 deallocate(recomb_groups)
 
 #endif
+
+end_time_sim = MPI_WTIME()
+tot_time_sim = mpi_minmeanmax(end_time_sim-start_time_sim)
+if (sim%my_id .eq. 0) then
+    write(*,"(A,3f10.3,A)") , "Time taken for the simulation (min/mean/max) : ", tot_time_sim, " seconds"
+endif
 
 call sim%finalize()
 

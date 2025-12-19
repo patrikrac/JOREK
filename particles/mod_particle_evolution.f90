@@ -431,25 +431,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     start_time = MPI_WTIME()
 
 #ifdef USE_GPU
-      !> TODO: Move it in the setup phase
-      ! !$omp target enter data                                                                         &
-      ! !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
-      ! !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
-      ! !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas, &
-      ! !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
-      ! !$omp         fields%element_list_SoA%size,                                                     &
-      ! !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
-      ! !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
-      ! !$omp         feedback_rhs, particles_SoA, particles_SoA%x, particles_SoA%p,                    &
-      ! !$omp         particles_SoA%st, particles_SoA%i_elm,                                            &
-      ! !$omp         particles_SoA%weight, particles_SoA%q)                                            
-
-      ! !$omp target update to(feedback_rhs, particles_SoA%x, particles_SoA%p, &
-      ! !$omp         particles_SoA%p, particles_SoA%st, particles_SoA%i_elm,  &
-      ! !$omp         particles_SoA%weight, particles_SoA%q)                   &        
-      ! !$omp nowait depend(out:gpu_token)
-
-
+      !> TODO: Move it to setup phase
       !$omp target data map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,   &
       !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
       !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas,  &
@@ -531,12 +513,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       end do !< particles
 #ifdef USE_GPU
       !$omp end target teams distribute parallel do
-
-      !!$omp target update                                         &
-      !!$omp from(feedback_rhs, particles_SoA%x, particles_SoA%p,  &
-      !!$omp             particles_SoA%st, particles_SoA%i_elm)    &
-      !!$omp device(sim%my_gpu_id)                                 &                                           
-      !!$omp nowait depend(in:gpu_token)
 
       !$omp end target data
 #endif
