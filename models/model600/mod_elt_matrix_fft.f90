@@ -1827,7 +1827,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
 #else   
               if (use_ncs .and. use_kin_recomb_global) then !< using kinetic neutrals (current not compatible with fluid neutrals)
             
-                call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr,gamma)  
+                call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr)  
                 
                 !> following terms are handled on the kinetic side (mod_particle_evolution.f90)
                 LradDrays_T   = 0.d0

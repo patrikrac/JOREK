@@ -29,7 +29,7 @@ contains
 ! ---   * NOTE THAT THE DERIVATIVES ARE WITH RESPECT TO THE ELECTRON TEMPERATURE (not T=Te+Ti)
 ! ---   * The coeffiencts are calculated for ne = 1.e20  m^-3 for the fits
 subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, & 
-                                  LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, gamma_value, ne0, rn0, correct_neg) 
+                                  LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, ne0, rn0, correct_neg) 
   implicit none
 
   ! --- Routine parameters
@@ -41,7 +41,6 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
                                                                ! this corrected version should be used when calculating energy loss from the 
                                                                ! plasma as the dielectronic cascade energy should remain in the electron fluid
   real*8, intent(inout) :: LradDrays_T, dLradDrays_dT          ! Normalized line radiation coefficient and its temperature derivative
-  real*8, intent(in)            :: gamma_value
   real*8, optional,  intent(in) :: ne0                         ! Electron density in JOREK units (used only for ADAS data)
   real*8, optional,  intent(in) :: rn0                         ! Neutral density, required for corrections                
   logical, optional, intent(in) :: correct_neg                 ! Correct coefficients for small or negative densities?       
@@ -70,7 +69,7 @@ subroutine atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradD
   ! --- Normalization constants
   rho_norm     = central_density*1.d20 * central_mass * ATOMIC_MASS_UNIT
   t_norm       = sqrt(MU_zero*rho_norm)
-  gamma_factor = gamma_value-1.d0  ! Normalization factor to include terms in the pressure equation
+  gamma_factor = GAMMA-1.d0  ! Normalization factor to include terms in the pressure equation
                              ! internal_energy = pressure / (gamma - 1)
 
   Te_eV        = Te0 / (EL_CHG*MU_ZERO*central_density*1.d20)
@@ -338,7 +337,7 @@ subroutine plot_atomic_coefficients()
 end subroutine
 
 
-subroutine rec_rate_to_kinetic(ne0, Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr, gamma_value) 
+subroutine rec_rate_to_kinetic(ne0, Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr) 
   implicit none
 
   ! --- Routine parameters
@@ -347,7 +346,6 @@ subroutine rec_rate_to_kinetic(ne0, Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, Lra
   real*8, intent(inout) :: Srec_T , dSrec_dT               ! Normalized recombination coefficient and its temperature derivative
   real*8,intent(inout)  :: LradDcont_T, dLradDcont_dT
   real*8,intent(inout)  :: LradDcont_corr, dLradDcont_dT_corr 
-  real*8, intent(in)  :: gamma_value
   
   ! --- Local
   real*8 :: rho_norm, t_norm
@@ -367,7 +365,7 @@ subroutine rec_rate_to_kinetic(ne0, Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, Lra
   ! --- Normalization constants
   rho_norm     = central_density*1.d20 * central_mass * ATOMIC_MASS_UNIT
   t_norm       = sqrt(MU_zero*rho_norm)
-  gamma_factor = gamma_value-1.d0  ! Normalization factor to include terms in the pressure equation
+  gamma_factor = GAMMA-1.d0  ! Normalization factor to include terms in the pressure equation
                              ! internal_energy = pressure / (gamma - 1)
 
   Te_eV        = Te0 / (EL_CHG*MU_ZERO*central_density*1.d20)

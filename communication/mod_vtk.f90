@@ -32,8 +32,9 @@ contains
   !> Create a new 2D VTK grid from node_list and element_list, splitting elements nsub times
   !> This creates a grid with quadrilateral elements, uniformly spaced inside the finite elements
   subroutine prepare_vtk_grid(node_list,element_list,nsub,xyz,ien)
+#include "mod_parameters.h"
     use data_structure
-    use mod_parameters,    only: n_plane
+    !use mod_parameters,    only: n_plane
     use constants,         only: PI
     use mod_interp,        only: interp_RZP
     implicit none

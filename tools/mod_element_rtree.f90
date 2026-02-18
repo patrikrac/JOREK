@@ -1,5 +1,6 @@
 !> Module for creating an RTree of elements and searching in this tree
 module mod_element_rtree
+#include "mod_parameters.h"
 use iso_c_binding
 use data_structure
 implicit none
@@ -224,8 +225,9 @@ end function get_vertex_pos_in_rtree_plane
 
 !> calculates the basis functions at the Gaussian points
 pure function get_arbitrary_HZ_coord(tree_slices_requested) result(arbitrary_HZ_coord)
+#include "mod_parameters.h"
   use constants, only: PI
-  use phys_module, only: n_coord_tor, n_coord_period, mode_coord
+  use phys_module, only: mode_coord
 
   implicit none
 

@@ -1,8 +1,9 @@
 subroutine find_RZ(node_list,element_list,R_find,Z_find,R_out,Z_out,ielm_out,s_out,t_out,ifail)
+#include "mod_parameters.h"
   use data_structure, only: type_node_list, type_element_list
   use phys_module, only: i_plane_rtree
   use constants, only: PI
-  use mod_parameters, only: n_period, n_plane
+  !use mod_parameters, only: n_period, n_plane
 
   implicit none 
 
@@ -23,9 +24,10 @@ end subroutine find_RZ
 
 
 subroutine find_RZP(node_list,element_list,R_find,Z_find,phi_find,R_out,Z_out,ielm_out,s_out,t_out,ifail,checked_elms)
+#include "mod_parameters.h"
   use data_structure, only: type_node_list, type_element_list
   use constants, only: PI
-  use mod_parameters, only: n_coord_period
+  !use mod_parameters, only: n_coord_period
   
   implicit none
 

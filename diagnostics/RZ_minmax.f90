@@ -1,6 +1,6 @@
 subroutine RZ_minmax(node_list,element_list,i_elm,Rmin,Rmax,Zmin,Zmax)
 #include "mod_parameters.h"
-!  use phys_module, only: i_plane_rtree
+  use phys_module, only: i_plane_rtree
   use basis_at_gaussian, only: HZ_coord
   use data_structure
 
@@ -16,9 +16,10 @@ subroutine RZ_minmax(node_list,element_list,i_elm,Rmin,Rmax,Zmin,Zmax)
 end subroutine RZ_minmax
 
 subroutine RZP_minmax(node_list,element_list,i_elm,Rmin,Rmax,Zmin,Zmax,HZ_coord_used,i_slice_query)
+#include "mod_parameters.h"
   use data_structure
   use mod_element_rtree, only: tree_slices
-  use mod_parameters, only: n_coord_tor
+  !use mod_parameters, only: n_coord_tor
 
   implicit none
 

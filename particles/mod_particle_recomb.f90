@@ -1,5 +1,6 @@
 !> Module containing the particle side of recombination (fluid density --> neutral particle weight)
 module mod_particle_recomb
+#include "mod_parameters.h"
   use mpi
   use mod_random_seed 
   use mod_atomic_elements

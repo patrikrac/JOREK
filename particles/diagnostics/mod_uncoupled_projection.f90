@@ -67,12 +67,12 @@ contains
   !> Gather all of the rhs-es into a single matrix and feed it to mumps, and then
   !> broadcast the result
   subroutine project_only(this, sim)
-
+#include "mod_parameters.h"
     use mod_projection_type, only: t_projection
 
     use mod_solve_sparse_projection, only: solve_sparse_projection_system
     use mod_particle_sim, only: particle_sim
-    use mod_parameters, only: n_tor, n_vertex_max, n_degrees
+    !use mod_parameters, only: n_tor, n_vertex_max, n_degrees
     use phys_module, only: n_aux_var
     use data_structure, only: init_node
 

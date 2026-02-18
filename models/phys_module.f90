@@ -20,7 +20,7 @@ module phys_module
   !$omp declare target (eta, eta_ohmic, eta_T_dependent, T_max_eta, T_max_eta_ohm, visco, visco_t_dependent)
   !$omp declare target (F0, mode, mode_coord, keep_current_prof, D_par, ZK_par, D_prof_neg, D_prof_neg_thresh, ZK_prof_neg, ZK_prof_neg_thresh)
   !$omp declare target (t_max_visco, eta_coul_log_dep, central_density, central_mass, lna_center, minrad, old_deuterium_atomic,deuterium_adas)
-  !$omp declare target (deuterium_adas_1e20) 
+  !$omp declare target (deuterium_adas_1e20, bootstrap_psin_cutoff) 
 
   
   ! Dependence in diffusivities
@@ -127,6 +127,8 @@ module phys_module
   logical :: use_coloring        !< Use coloring for the matrix construction 
   integer :: n_color              !< Number of colors to color the grid
   logical :: export_polar_boundary !< Option to export boundary.txt even in the case of a polar boundary.
+
+  !$omp declare target (gamma)
 
   ! --- RESISTIVITY SWITCHES FOR AR AND AZ EQUATIONS
   ! --- 1.

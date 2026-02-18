@@ -603,8 +603,9 @@ end subroutine write_particle_distribution_to_h5
 !> to `filename`. `nsub` is the number of subdivisions to make per element.
 !> Should be called only by process 1
 subroutine write_particle_distribution_to_vtk(node_list,element_list,filename,nsub,n_fields,xyz,ien)
+#include "mod_parameters.h"
   use data_structure
-  use phys_module, only: mode, n_tor, n_plane, n_period
+  use phys_module, only: mode
   use mod_vtk
   use mod_interp
   use basis_at_gaussian, only: HZ

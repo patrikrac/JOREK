@@ -344,7 +344,7 @@ subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_ba
     endif
 
     if ( (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node)) then
-      call transform_basis_for_axis_element(nodes, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
+      call transform_basis_for_axis_element(nodes, ielm, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
     endif
   enddo ! loop over ife
 #ifdef USE_GPU
