@@ -297,9 +297,9 @@ contains
     if (allocated(node_list%node)) call dealloc_node_list(node_list)
     allocate(node_list%node(n_nodes))
 
-    !do i=1, n_nodes
-    !  call init_node(node_list%node(i), n_values)
-    !enddo
+    do i=1, n_nodes
+      call init_node(node_list%node(i), n_values)
+    enddo
 
   end subroutine init_node_list
 
