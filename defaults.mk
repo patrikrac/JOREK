@@ -267,6 +267,14 @@ ifeq (1, $(USE_GPU_TEST))
   DEFINES  := $(DEFINES) -DUSE_GPU_TEST
 endif
 
+ifeq (1, $(USE_ORDERING))
+  DEFINES  := $(DEFINES) -DUSE_ORDERING 
+endif 
+
+ifeq (1, $(USE_CALC_EBPSIU_ENHANCED))
+  DEFINES  := $(DEFINES) -DCALC_EBPSIU_ENHANCED
+endif 
+
 # polynomial order > 3 requires more Gauss points
 #N_ORDER_PARAMETER = $(shell cat models/mod_settings.f90 |grep n_order |grep -v n_degrees | grep -v SETTINGS | awk '{print $$6}' | bc)
 N_ORDER_PARAMETER = $(shell cat models/mod_settings.h | grep n_order | grep -v n_degrees | grep -v SETTINGS | grep "\#define" | awk '{print $$3}' | bc)
@@ -394,11 +402,12 @@ endif
 ifeq (1, $(USE_TASKLOOP))
   DEFINES  := $(DEFINES) -DUSE_TASKLOOP
 endif
-# Some custom stuff to make things work
-# =============================
-#INCLUDES := $(INCLUDES) -I$(MKLINC)
-#LIBS     := $(LIBS) $(MKLIB)
-# =============================
+
+ifeq (1, $(USE_STDLIB))
+  LIBS     := $(LIBS) $(LIB_STDLIB)
+  INCLUDES := $(INCLUDES) $(INC_STDLIB)
+  DEFINES  := $(DEFINES) -DUSE_STDLIB
+endif
 
 # Do not check to make these files to speed up and clean -d output
 Makefile: ;

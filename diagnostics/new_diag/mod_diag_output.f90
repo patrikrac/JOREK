@@ -345,9 +345,11 @@ module mod_diag_output
         write(*,*) ierr
         return
       end if
-      if ( present(append) .and. (append) .and. present(blanks) .and. (blanks) ) then
-        write(i_file,*)
-        write(i_file,*)
+      if ( present(append) .and. present(blanks) ) then
+        if ( append .and. blanks ) then
+          write(i_file,*)
+          write(i_file,*)
+        end if
       end if
     else
       i_file = STDOUT
@@ -583,7 +585,7 @@ module mod_diag_output
     
     if ( present(include_time) ) then
       if ( include_time ) then
-        rho_norm = central_density *1.d20 * central_mass * mass_proton
+        rho_norm = central_density *1.d20 * central_mass * atomic_mass_unit
         t_norm   = sqrt(MU_zero*rho_norm)
         call HDF5_real_saving(i_file,t_now*t_norm,'time'//char(0))
         call HDF5_integer_saving(i_file,index_now,'index_now'//char(0))
@@ -662,7 +664,7 @@ module mod_diag_output
     
     if ( present(include_time) ) then
       if ( include_time ) then
-        rho_norm = central_density *1.d20 * central_mass * mass_proton
+        rho_norm = central_density *1.d20 * central_mass * atomic_mass_unit
         t_norm   = sqrt(MU_zero*rho_norm)
         call HDF5_real_saving(i_file,t_now*t_norm,'time'//char(0))
         call HDF5_integer_saving(i_file,index_now,'index_now'//char(0))
