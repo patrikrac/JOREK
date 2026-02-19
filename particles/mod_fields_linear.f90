@@ -851,11 +851,11 @@ subroutine do_read(this, sim, ev)
     if (my_id .eq. 0) write(*,*) "ERROR, do_read called with wrong sim%fields"
   end select
 
-#ifdef USE_GPU
   ! if using GPU, also need to init the SoA versions
-  call init_node_list_SoA(sim%fields%node_list_SoA, sim%fields%node_list)
-  call init_element_list_SoA(sim%fields%element_list_SoA, sim%fields%element_list)
-#endif
+  call init_node_list_SoA(node_list_SoA, sim%fields%node_list, n_var)
+  call init_element_list_SoA(element_list_SoA, sim%fields%element_list)
+  if (.not. associated(sim%fields%node_list_soa))    sim%fields%node_list_soa    => node_list_soa
+  if (.not. associated(sim%fields%element_list_soa)) sim%fields%element_list_soa => element_list_soa
 end subroutine do_read
 
 

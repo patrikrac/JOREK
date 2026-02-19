@@ -63,7 +63,10 @@ subroutine gpu_enter_nodes_elements()
     use nodes_elements
 
 #ifdef USE_GPU
-    !$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
+    !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
+    !$omp target enter data map(to: node_list_soa)
+    !$omp target enter data map(to: element_list_soa)
+    !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
 end subroutine gpu_enter_nodes_elements
@@ -72,7 +75,8 @@ subroutine gpu_update_nodes_elements()
     use nodes_elements
       
 #ifdef USE_GPU
-    !$omp target update to(node_list%node(1:node_list%n_nodes), element_list%element(1:element_list%n_elements))
+    !!$omp target update to(node_list%node(1:node_list%n_nodes), element_list%element(1:element_list%n_elements))
+    !$omp target update to(node_list_soa%values, node_list_soa%deltas)
 #endif
 
 end subroutine gpu_update_nodes_elements
@@ -81,7 +85,8 @@ subroutine gpu_enter_aux_nodes()
     use nodes_elements
 
 #ifdef USE_GPU
-    !$omp target enter data map(to: aux_node_list)
+    !!$omp target enter data map(to: aux_node_list)
+    !$omp target enter data map(to: aux_node_list_soa, aux_node_list_soa%x, aux_node_list_soa%values, aux_node_list_soa%deltas)
 #endif
 
 end subroutine gpu_enter_aux_nodes
@@ -90,7 +95,8 @@ subroutine gpu_update_aux_nodes()
     use nodes_elements
 
 #ifdef USE_GPU
-    !$omp target update to(aux_node_list%node(1:aux_node_list%n_nodes))
+    !!$omp target update to(aux_node_list%node(1:aux_node_list%n_nodes))
+    !$omp target update to(aux_node_list_soa%values, aux_node_list_soa%deltas)
 #endif
 
 end subroutine gpu_update_aux_nodes

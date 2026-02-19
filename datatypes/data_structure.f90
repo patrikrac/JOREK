@@ -331,11 +331,11 @@ contains
     type(type_node), intent(in)      :: node_to_copy
     type(type_node), intent(inout)   :: node_copied_to
 
-    !call init_node(node_copied_to, size(node_to_copy%values, 3))
+    call init_node(node_copied_to, size(node_to_copy%values, 3))
 
     node_copied_to = node_to_copy
-    !node_copied_to%values = node_to_copy%values
-    !node_copied_to%deltas = node_to_copy%deltas
+    node_copied_to%values = node_to_copy%values
+    node_copied_to%deltas = node_to_copy%deltas
 
   end subroutine make_deep_copy_node
 
@@ -351,11 +351,11 @@ contains
 
   end subroutine make_deep_copy_node_list
 
-  subroutine init_node_list_SoA(node_list_SoA, node_list)
+  subroutine init_node_list_SoA(node_list_SoA, node_list,n_var_size)
     implicit none
     type(type_node_list_SoA), intent(inout) :: node_list_SoA
-    type(type_node_list), intent(in)        :: node_list
-
+    type(type_node_list), intent(in)        :: node_list 
+    integer, intent(in) :: n_var_size
     integer :: j
 
     node_list_SoA%n_nodes = node_list%n_nodes
@@ -367,8 +367,8 @@ contains
 
     ! ATTENTION: this layout follow the GPU implementation
     allocate(node_list_SoA%x(n_coord_tor, n_degrees, n_dim, node_list%n_nodes))
-    allocate(node_list_SoA%values(n_tor, n_degrees, n_var, node_list%n_nodes))
-    allocate(node_list_SoA%deltas(n_tor, n_degrees, n_var, node_list%n_nodes))
+    allocate(node_list_SoA%values(n_tor, n_degrees, n_var_size, node_list%n_nodes))
+    allocate(node_list_SoA%deltas(n_tor, n_degrees, n_var_size, node_list%n_nodes))
 
     node_list_SoA%n_nodes = node_list%n_nodes
 

@@ -586,6 +586,10 @@ write(*,*) "n elements:", element_list%n_elements
   mhd_sim%bnd_node_list => bnd_node_list
   mhd_sim%bnd_elm_list  => bnd_elm_list
 
+  call init_node_list_SoA(node_list_SoA, mhd_sim%node_list, n_var)
+  call init_element_list_SoA(element_list_SoA, mhd_sim%element_list)
+  mhd_sim%node_list_SoA => node_list_SoA
+  mhd_sim%element_list_SoA => element_list_SoA
   call gpu_enter_nodes_elements()
 
   ! --- Load deuterium ADAS data if required
@@ -712,6 +716,8 @@ write(*,*) "n elements:", element_list%n_elements
   if (.not. associated(aux_node_list)) then
     allocate(aux_node_list)
     call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
+    allocate(aux_node_list_SoA)
+    call init_node_list_SoA(aux_node_list_soa, aux_node_list, n_aux_var)
     call gpu_enter_aux_nodes()
   endif
 

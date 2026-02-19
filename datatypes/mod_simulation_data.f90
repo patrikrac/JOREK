@@ -16,7 +16,9 @@ module mod_simulation_data
   type :: type_MHD_SIM
     real(kind=8)                                  :: time = 0.d0 !< time of the simulation
     type(type_node_list), pointer                 :: node_list => null() !< Current node list
+    type(type_node_list_SoA),pointer              :: node_list_soa => null()
     type(type_element_list), pointer              :: element_list => null() !< Current element list
+    type(type_element_list_SoA), pointer          :: element_list_soa => null()
     type(type_bnd_node_list), pointer             :: bnd_node_list => null()
     type(type_bnd_element_list), pointer          :: bnd_elm_list => null()
     type(t_equil_state), pointer                  :: es => null() !< Pointer to the equilibrium state
