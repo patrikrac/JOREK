@@ -1,6 +1,9 @@
 module mod_startup_teardown
 use data_structure, only: nbthreads
 use mpi
+use, intrinsic :: iso_fortran_env, only : stdin=>input_unit, &
+                                          stdout=>output_unit, &
+                                          stderr=>error_unit
 implicit none
 contains
 
@@ -171,6 +174,7 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
 #if (!defined(USE_PASTIX))&&(!defined(USE_PASTIX6))
   if (use_pastix.or.use_pastix_eq.or.use_pastix_prj) then
     write(*,*) ' FATAL : use_pastix/use_pastix_eq/use_pastix_prj requires defined USE_PASTIX or USE_PASTIX6'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -179,6 +183,7 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
 #ifndef USE_MUMPS
   if (use_mumps.or.use_mumps_eq.or.use_mumps_prj) then
     write(*,*) ' FATAL : use_mumps/use_mumps_eq/use_mumps_prj requires defined USE_MUMPS'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -187,6 +192,7 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
 #ifndef USE_WSMP
   if (use_wsmp) then
     write(*,*) ' FATAL : use_wsmp requires defined USE_WSMP'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -195,6 +201,7 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
 #ifndef USE_STRUMPACK
   if (use_strumpack.or.use_strumpack_eq.or.use_strumpack_prj) then
     write(*,*) ' FATAL : use_strumpack/use_strumpack_eq/use_strumpack_prj requires defined USE_STRUMPACK'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -208,10 +215,12 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
   enddo
   if (nsolvers.eq.0) then
     write(*,*) ' FATAL : specify a valid solver'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   elseif (nsolvers.gt.1) then
     write(*,*) ' FATAL : specify only one solver'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
@@ -223,10 +232,12 @@ subroutine sanity_checks(my_id, n_mpi, mpi_required, mpi_provided)
   enddo
   if (nsolvers.eq.0) then
     write(*,*) ' FATAL : specify a valid equilibrium solver'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   elseif (nsolvers.gt.1) then
     write(*,*) ' FATAL : specify only one equilibrium solver'
+    flush stdout
     call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     stop
   endif
