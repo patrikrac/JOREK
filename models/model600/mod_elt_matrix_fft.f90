@@ -65,7 +65,7 @@ module mod_elt_matrix_fft
   type (type_node)          :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
   type (type_element)               :: element_father
   type (type_node)                  :: nodes_father(n_vertex_max)
-  integer    :: ielm, i_father, inode, inode_father
+  integer    :: ielm, i_father, inode, inode_father, inode1, inode2, inode3, inode4
   
   integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
   integer    :: n_tor_start, n_tor_end, n_tor_local, n_tor_loop
@@ -439,7 +439,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
 #endif
 !element_list_soa%vertex, element_list_soa%size, node_list_soa%x, node_list_soa%values, node_list_soa%deltas, aux_node_list_soa%values
 #ifdef USE_GPU
-  !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in) &
+  !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, i, j, ms, mt, mp, k, in) &
   !$omp                         map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
@@ -600,12 +600,11 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   
 #ifdef USE_GPU 
   !$omp target teams distribute parallel do collapse(4) &
-  !$omp                         map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
-  !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:), &
+  !$omp                         map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:), &
   !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
   !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
   !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
-  !$omp                         private(ife, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+  !$omp                         private(ife, ielm, element, i_father, element_father, inode, inode1, inode2, inode3, inode4, iv, &
   !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
   !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_vpar, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
   !$omp                               aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
@@ -685,51 +684,20 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
         do j=1,n_degrees
 
 #ifdef USE_GPU
+    ! --- Get element
     ielm = local_elms(batch_start + ife)
-    element = element_list%element(ielm)
-    
-    ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-    if (refinement .and. .not. harmonic_matrix) then
-
-      i_father = element_list%element(ielm)%father
-
-      if (i_father .ne. 0) then
-      element_father = element_list%element(i_father)
-      do iv = 1, n_vertex_max
-        inode_father=element_father%vertex(iv)
-        !nodes_father(iv) = node_list%node(inode_father)
-        !call make_deep_copy_node(node_list%node(inode_father), nodes_father(iv))
-        nodes_father(iv) = node_list%node(inode_father)
-        nodes_father(iv)%values = node_list%node(inode_father)%values
-        nodes_father(iv)%deltas = node_list%node(inode_father)%deltas
-      enddo
-     endif
-
-    else
-       
-      do iv = 1, n_vertex_max
-       inode   = element%vertex(iv)
-       !nodes(iv) = node_list%node(inode)
-       !aux_nodes(iv) = aux_node_list%node(inode)
-       !call make_deep_copy_node(node_list%node(inode), nodes(iv))
-       nodes(iv) = node_list%node(inode)
-       nodes(iv)%values = node_list%node(inode)%values
-       nodes(iv)%deltas = node_list%node(inode)%deltas
-       !call make_deep_copy_node(aux_node_list%node(inode), aux_nodes(iv))
-       aux_nodes(iv) = aux_node_list%node(inode)
-       aux_nodes(iv)%values = aux_node_list%node(inode)%values
-       aux_nodes(iv)%deltas = aux_node_list%node(inode)%deltas
-      enddo
-
-    endif
 #endif
-
+    inode  = element_list_SoA%vertex(ielm, i)
+    inode1 = element_list_SoA%vertex(ielm, 1)
+    inode2 = element_list_SoA%vertex(ielm, 2)
+    inode3 = element_list_SoA%vertex(ielm, 3)
+    inode4 = element_list_SoA%vertex(ielm, 4)
     ! approximate estimate of the element length h_e
     ! needed for shock capturing stabilization
-    midp_edge1(:) =  0.5d0 * ( nodes(1)%x(1,1,:) + nodes(2)%x(1,1,:) )
-    midp_edge2(:) =  0.5d0 * ( nodes(2)%x(1,1,:) + nodes(3)%x(1,1,:) )
-    midp_edge3(:) =  0.5d0 * ( nodes(3)%x(1,1,:) + nodes(4)%x(1,1,:) )
-    midp_edge4(:) =  0.5d0 * ( nodes(4)%x(1,1,:) + nodes(1)%x(1,1,:) )
+    midp_edge1(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode1) + node_list_SoA%x(1,1,:,inode2))
+    midp_edge2(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode2) + node_list_SoA%x(1,1,:,inode3) )
+    midp_edge3(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode3) + node_list_SoA%x(1,1,:,inode4) )
+    midp_edge4(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode4) + node_list_SoA%x(1,1,:,inode1) )
     
     len1 = sqrt( (midp_edge1(1)-midp_edge3(1))**2 + (midp_edge1(2)-midp_edge3(2))**2 )
     len2 = sqrt( (midp_edge2(1)-midp_edge4(1))**2 + (midp_edge2(2)-midp_edge4(2))**2 )
@@ -2195,17 +2163,17 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
               do im=n_tor_start, n_tor_end
     
-                v   =  H(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
-                v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac * HHZ(im,mp)
-                v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac * HHZ(im,mp)
+                v   =  H(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+                v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac * HHZ(im,mp)
+                v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac * HHZ(im,mp)
     
-                v_s = h_s(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
-                v_t = h_t(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
-                v_p = H(i,j,ms,mt)   * element%size(i,j) * HHZ_p(im,mp)
+                v_s = h_s(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+                v_t = h_t(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+                v_p = H(i,j,ms,mt)   * element_list_SoA%size(ielm,i,j) * HHZ_p(im,mp)
     
-                v_ss = h_ss(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
-                v_tt = h_tt(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
-                v_st = h_st(i,j,ms,mt) * element%size(i,j) * HHZ(im,mp)
+                v_ss = h_ss(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+                v_tt = h_tt(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+                v_st = h_st(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
     
                 v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2    &
                       + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
@@ -2946,17 +2914,17 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
     
                     do in = n_tor_start, n_tor_end
     
-                      psi   = H(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
+                      psi   = H(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
     
-                      psi_x = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l) * HHZ(in,mp)
-                      psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l) * HHZ(in,mp)
+                      psi_x = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
     
-                      psi_p  = H(k,l,ms,mt)   * element%size(k,l) * HHZ_p(in,mp)
-                      psi_s  = h_s(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
-                      psi_t  = h_t(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
-                      psi_ss = h_ss(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
-                      psi_tt = h_tt(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
-                      psi_st = h_st(k,l,ms,mt) * element%size(k,l) * HHZ(in,mp)
+                      psi_p  = H(k,l,ms,mt)   * element_list_SoA%size(ielm,k,l) * HHZ_p(in,mp)
+                      psi_s  = h_s(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi_t  = h_t(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi_ss = h_ss(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi_tt = h_tt(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi_st = h_st(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
     
                       psi_xx = (psi_ss * y_t(ms,mt,ife)**2 - 2.d0*psi_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + psi_tt * y_s(ms,mt,ife)**2  &
                             + psi_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                              &
@@ -2974,8 +2942,8 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
                             - psi_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) )  )  / xjac**2               & 
                             - xjac_x * (- psi_s * x_t(ms,mt,ife) + psi_t * x_s(ms,mt,ife) )   / xjac**2
     
-                      psi_xpp = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l) * HHZ_pp(in,mp)
-                      psi_ypp = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l) * HHZ_pp(in,mp)
+                      psi_xpp = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ_pp(in,mp)
+                      psi_ypp = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ_pp(in,mp)
     
                       u    = psi    ;  zj    = psi    ;  w    = psi    ; rho    = psi    ;  Ti    = psi    ; vpar    = psi   ; Te   = psi    ; T   = psi    ;  rhoimp    = psi    ;
                       u_x  = psi_x  ;  zj_x  = psi_x  ;  w_x  = psi_x  ; rho_x  = psi_x  ;  Ti_x  = psi_x  ; vpar_x  = psi_x ; Te_x = psi_x  ; T_x = psi_x  ;  rhoimp_x  = psi_x  ;
