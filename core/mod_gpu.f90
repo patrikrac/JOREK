@@ -64,8 +64,8 @@ subroutine gpu_enter_nodes_elements()
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
-    !$omp target enter data map(to: node_list_soa)
-    !$omp target enter data map(to: element_list_soa)
+    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas)
+    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
