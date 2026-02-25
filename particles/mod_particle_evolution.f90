@@ -445,8 +445,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !$omp target                                                            &
       !$omp update to(feedback_rhs, particles_SoA%x, particles_SoA%p,         &
       !$omp         particles_SoA%p, particles_SoA%st, particles_SoA%i_elm,   &
-      !$omp         fields%node_list_SoA%values, fields%node_list_SoA%deltas) &
-      !$omp nowait depend(out:gpu_token)
+      !$omp         fields%node_list_SoA%values, fields%node_list_SoA%deltas) 
+      !!$omp nowait depend(out:gpu_token)
 
       !$omp target teams distribute parallel do default(none)                  &
       !$omp shared(particles_SoA,                                              &
@@ -459,8 +459,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !$omp         cylindrical_momentum, B_norm2, v_par, v_perp,              &
       !$omp         cylindrical_velocity, gamma_m, proj_factor,                &
       !$omp         v_Ppar, v_Pperp, v_jPhi, m, n, i_tor)                      &
-      !$omp device(sim%my_gpu_id)                                                 &
-      !$omp nowait depend(inout:gpu_token)
+      !$omp device(sim%my_gpu_id)                                              
+      !!$omp nowait depend(inout:gpu_token)
 
 #endif
       do j=start_idx, end_idx
@@ -522,8 +522,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !$omp target update                                         &
       !$omp from(feedback_rhs, particles_SoA%x, particles_SoA%p,  &
       !$omp             particles_SoA%st, particles_SoA%i_elm)    &
-      !$omp device(sim%my_gpu_id)                                 &
-      !$omp nowait depend(in:gpu_token)    
+      !$omp device(sim%my_gpu_id)                                 
+      !!$omp nowait depend(in:gpu_token)    
 
       !$omp target exit data                                      &
       !$omp map(from: feedback_rhs)

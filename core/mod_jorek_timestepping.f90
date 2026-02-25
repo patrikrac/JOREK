@@ -243,6 +243,9 @@ subroutine setup_solvers(this, sim)
   if (.not. associated(aux_node_list)) then 
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
     call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
+  endif
+
+  if (.not. associated(aux_node_list_SoA)) then
     allocate(aux_node_list_SoA)
     call init_node_list_SoA(aux_node_list_soa, aux_node_list, n_aux_var)
     call gpu_enter_aux_nodes()

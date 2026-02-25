@@ -3,7 +3,7 @@
 module mod_simulation_data
 
   use equil_info,       only: t_equil_state
-  use data_structure,   only: type_node_list, type_element_list, type_bnd_node_list, type_bnd_element_list, type_index_colors
+  use data_structure,   only: type_node_list, type_node_list_SoA, type_element_list, type_element_list_SoA, type_bnd_node_list, type_bnd_element_list, type_index_colors
   use equil_info,       only: t_equil_state
   use mod_integer_types
   

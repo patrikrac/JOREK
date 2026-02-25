@@ -228,7 +228,10 @@ jorek_feedback = new_projection(sim%fields%node_list, sim%fields%element_list, &
                                 filter = filter_perp, filter_hyper = filter_hyper, filter_parallel=filter_par, fractional_digits = 9,       &
                                 do_zonal = .false., calc_integrals=.false., to_vtk=.false., to_h5 = .false., basename='projections', nsub=2, &
                                 do_dirichlet=apply_dirichlet_proj)
-aux_node_list => jorek_feedback%node_list
+!> TODO: here aux_node_list has dimension n_var and not n_aux_var 
+!aux_node_list => jorek_feedback%node_list
+allocate(aux_node_list)
+call init_node_list(aux_node_list, n_nodes_max, jorek_feedback%node_list%n_dof, n_aux_var)
 if (.not. associated(aux_node_list_SoA)) then 
   allocate(aux_node_list_SoA) ! information of particle moments is stored in aux_list
   call init_node_list_SoA(aux_node_list_soa, aux_node_list, n_aux_var)
