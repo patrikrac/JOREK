@@ -56,6 +56,8 @@ use phys_module, only: use_manual_random_seed, manual_seed
 
 use mod_particle_group_id, only: matching_part_config_indices
 
+use mod_gpu, only: gpu_enter_aux_nodes
+
 use mod_pcg32_rng, only: pcg32_rng
 use mod_rng, only: type_rng, setup_shared_rngs
 !$ use omp_lib
@@ -227,6 +229,11 @@ jorek_feedback = new_projection(sim%fields%node_list, sim%fields%element_list, &
                                 do_zonal = .false., calc_integrals=.false., to_vtk=.false., to_h5 = .false., basename='projections', nsub=2, &
                                 do_dirichlet=apply_dirichlet_proj)
 aux_node_list => jorek_feedback%node_list
+if (.not. associated(aux_node_list_SoA)) then 
+  allocate(aux_node_list_SoA) ! information of particle moments is stored in aux_list
+  call init_node_list_SoA(aux_node_list_soa, aux_node_list, n_aux_var)
+  call gpu_enter_aux_nodes()
+end if
 
 !> define feedback size dependent on the number of variables required for coupling
 allocate(jorek_feedback%rhs(n_order+1, n_vertex_max, sim%fields%element_list%n_elements, n_tor, n_aux_var))

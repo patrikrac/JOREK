@@ -694,6 +694,8 @@ subroutine do_read(this, sim, ev)
   use mpi
   use mod_neighbours
   use nodes_elements
+  use mod_gpu, only: gpu_enter_nodes_elements
+  
   class(read_jorek_fields_interp_linear), intent(inout) :: this
   type(particle_sim), intent(inout) :: sim
   type(event), intent(inout), optional :: ev
@@ -856,6 +858,8 @@ subroutine do_read(this, sim, ev)
   call init_element_list_SoA(element_list_SoA, sim%fields%element_list)
   if (.not. associated(sim%fields%node_list_soa))    sim%fields%node_list_soa    => node_list_soa
   if (.not. associated(sim%fields%element_list_soa)) sim%fields%element_list_soa => element_list_soa
+
+  call gpu_enter_nodes_elements()
 end subroutine do_read
 
 

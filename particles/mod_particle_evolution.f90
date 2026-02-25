@@ -291,7 +291,6 @@ contains
   
       do j=start_idx, end_idx
         do k=1,nstep_particles
-          if (j .eq. 0) write(*,*) "k = ", k
           if (particles(j)%i_elm .le. 0) exit
   
           call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
@@ -432,12 +431,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !> crashes because of out-of-date pointers on the device.
 
       !> TODO: Move it to the setup phase
-      !$omp target enter data                                                                         &
-      !$omp map(to: fields, fields%element_list, fields%node_list, fields%node_list%node,             &
-      !$omp         fields%element_list_SoA, fields%node_list_SoA,                                    &
-      !$omp         fields%node_list_SoA%x, fields%node_list_SoA%values, fields%node_list_SoA%deltas,  &
-      !$omp         fields%element_list_SoA%vertex, fields%element_list_SoA%neighbours,               &
-      !$omp         fields%element_list_SoA%size,                                                     &
+
+      !$omp target data                                                                               &
+      !$omp map(to: fields, fields%element_list_SoA, fields%node_list_SoA,                            &
       !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
       !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
       !$omp         particles_SoA, particles_SoA%x, particles_SoA%p,                                  &
@@ -531,6 +527,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
       !$omp target exit data                                      &
       !$omp map(from: feedback_rhs)
+
+      !$omp end target data
+      
 #endif
 
     end select ! select type (fields)

@@ -234,7 +234,6 @@ subroutine setup_solvers(this, sim)
   call global_matrix_structure(this%mhd_sim%node_list, this%mhd_sim%element_list, this%mhd_sim%bnd_elm_list, this%mhd_sim%freeboundary,&
                                  this%mhd_sim%local_elms, this%mhd_sim%n_local_elms, this%a_mat, i_tor_min=1, i_tor_max=n_tor)                                   
 
-  call gpu_enter_nodes_elements()
 
   call MPI_Barrier(MPI_COMM_WORLD,ierr)
   
@@ -244,6 +243,8 @@ subroutine setup_solvers(this, sim)
   if (.not. associated(aux_node_list)) then 
     allocate(aux_node_list) ! information of particle moments is stored in aux_list
     call init_node_list(aux_node_list, n_nodes_max, aux_node_list%n_dof, n_aux_var)
+    allocate(aux_node_list_SoA)
+    call init_node_list_SoA(aux_node_list_soa, aux_node_list, n_aux_var)
     call gpu_enter_aux_nodes()
   endif
 
@@ -372,6 +373,8 @@ subroutine do_jorek_timestep(this, sim, ev)
     call bootstrap_get_q_and_ft_splines(sim%my_id, sim%fields%node_list, sim%fields%element_list, this%es%psi_axis, this%es%psi_xpoint, this%es%R_xpoint, this%es%Z_xpoint)
   endif
 
+  call update_SoA_values_and_deltas(aux_node_list_SoA, aux_node_list) 
+  
   ! Update GPU data
 #ifdef USE_GPU
     !$omp target update to(minRad)
