@@ -217,6 +217,7 @@ subroutine determine_coupling_variables()
 
   n_aux_var = final_var_idx
   n_aux_var = n_aux_var + 5 ! temporary as diag projections not yet created
+  n_aux_var = n_var ! temporary fix to the temporary fix above
 
   if (n_aux_var > n_var_max) then 
     write(*,*) "ERROR: The number of coupleing variables is greater than n_var_max. Consider to increase n_var_max. Aborting..."
