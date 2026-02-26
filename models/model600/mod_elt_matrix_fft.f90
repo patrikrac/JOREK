@@ -9,7 +9,7 @@ module mod_elt_matrix_fft
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
                                     ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
                                     eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                    i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, element_opt, nodes_opt, aux_nodes_opt)
+                                    i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
   !---------------------------------------------------------------
   ! calculates the matrix contribution of one element
   !---------------------------------------------------------------
@@ -46,8 +46,7 @@ module mod_elt_matrix_fft
   implicit none
 
   ! Input parameters 
-  type (type_element), optional       :: element_opt
-  type (type_node), optional          :: nodes_opt(n_vertex_max), aux_nodes_opt(n_vertex_max)
+  integer, optional, intent(in)       :: ielm_opt
 
   integer, dimension(:), pointer      :: local_elms
   integer                             :: max_batch_size, n_batch_elms
@@ -259,9 +258,7 @@ real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
   integer :: device_num
   integer :: i_device_num
   
-  if (present(element_opt)) element = element_opt
-  if (present(nodes_opt)) nodes = nodes_opt
-  if (present(aux_nodes_opt)) aux_nodes = aux_nodes_opt
+  if (present(ielm_opt)) ielm = ielm_opt
 
   wgauss_copy = Wgauss
 

@@ -75,7 +75,7 @@ contains
       thread_struct(omp_tid)%eq_p, thread_struct(omp_tid)%eq_ss, thread_struct(omp_tid)%eq_st,   &
       thread_struct(omp_tid)%eq_tt, thread_struct(omp_tid)%delta_g,                              &
       thread_struct(omp_tid)%delta_s, thread_struct(omp_tid)%delta_t, i_tor_min, i_tor_max,      &
-      harmonic_matrix, thread_struct(omp_tid)%ELM_pnn, element, nodes, aux_nodes)
+      harmonic_matrix, thread_struct(omp_tid)%ELM_pnn, ielm)
     !else
     ! (use the element matrix by toroidal integration in case of very few harmonics or in case
     ! of direct construction of the harmonic matrices used in preconditioning)
