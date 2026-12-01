@@ -218,5 +218,32 @@ contains
       "MB ", mb, ", factor entries ", ent
   end subroutine physics_pc_mumps_mem
 
+  !> A failed MUMPS factorisation is silent (PETSc marks the factor and every
+  !! solve returns Inf, the outer KSP then stops with reason -9 at iteration
+  !! 0): stop with MUMPS's error code instead. For INFOG(1) = -8 / -9 (the
+  !! workspace) -mat_mumps_icntl_14 <percent> raises ICNTL(14) of the blocks'
+  !! LUs (PETSc reads it from the options at the symbolic factorisation).
+  subroutine physics_pc_mumps_check(ksp, label)
+    KSP, intent(in)              :: ksp
+    character(len=*), intent(in) :: label
+    PC             :: pc
+    Mat            :: F
+    MatSolverType  :: stype
+    PetscInt       :: ig1, ig2
+    PetscErrorCode :: ierr
+    integer        :: mpierr
+    call KSPGetPC(ksp, pc, ierr)
+    call PCFactorGetMatSolverType(pc, stype, ierr)
+    if (ierr /= 0 .or. trim(stype) /= "mumps") return
+    call PCFactorGetMatrix(pc, F, ierr)
+    call MatMumpsGetInfog(F, int(1, kind(ig1)), ig1, ierr)
+    call MatMumpsGetInfog(F, int(2, kind(ig1)), ig2, ierr)
+    if (ig1 < 0) then
+      write(*,'(A,I0,A,I0,A)') "[Physics PC]   FATAL: MUMPS LU of "//trim(label)//" failed, INFOG(1) = ", &
+        ig1, ", INFOG(2) = ", ig2, " (for -8 / -9 raise the workspace: -mat_mumps_icntl_14 200)"
+      call MPI_Abort(MPI_COMM_WORLD, 1, mpierr)
+    endif
+  end subroutine physics_pc_mumps_check
+
 #endif
 end module mod_petsc_pc_physics_ctx

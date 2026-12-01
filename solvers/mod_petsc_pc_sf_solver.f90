@@ -12,7 +12,7 @@ module mod_petsc_pc_sf_solver
   use mpi_mod
 #include "petsc/finclude/petsc.h"
   use petsc
-  use mod_petsc_pc_physics_ctx, only: physics_pc_mumps_mem
+  use mod_petsc_pc_physics_ctx, only: physics_pc_mumps_mem, physics_pc_mumps_check
   use mod_petsc_pc_blocks,      only: pc_print_block_setup, make_field_block_scale, decouple_penalty_rows
   use mod_petsc_pc_sf_ops,      only: sf_op_t, sfo_n1
   use mod_petsc_pc_gmg,         only: GMG_SM_RINGS, GMG_SM_LINES, GMG_SM_ZEBRA_RINGS
@@ -186,6 +186,7 @@ contains
       call PCSetType(pc, PCLU, ierr)
       call PCFactorSetMatSolverType(pc, MATSOLVERMUMPS, ierr)
       call KSPSetUp(slv%ksp, ierr)
+      call physics_pc_mumps_check(slv%ksp, label)
       call pc_print_block_setup(comm, label, "PREONLY + LU (MUMPS)")
       if (fresh) call physics_pc_mumps_mem(slv%ksp, label, my_id)
 

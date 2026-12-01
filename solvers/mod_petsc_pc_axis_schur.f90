@@ -310,6 +310,8 @@ contains
     PC :: pcl
     Mat :: fm
     PetscInt :: iv
+    PetscInt :: ig1, ig2
+    PetscBool :: has14
     PetscReal :: rv
     integer :: ir, pass, mpierr, rfam
     PetscInt, parameter :: zero = 0, one = 1
@@ -392,12 +394,30 @@ contains
       call PCSetType(pcl, PCLU, ierr)
       call PCFactorSetMatSolverType(pcl, MATSOLVERMUMPS, ierr)
       call KSPSetOptionsPrefix(Q%ksp, "axis_"//trim(label)//"_", ierr)
+      ! the indefinite [[A, L], [R, -K]] with its dense root: delayed pivots
+      ! overrun MUMPS's default workspace margin (INFOG(1) = -9), 200 % unless set
+      call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, &
+                               "-axis_"//trim(label)//"_mat_mumps_icntl_14", has14, ierr)
+      if (.not. has14) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, &
+                               "-axis_"//trim(label)//"_mat_mumps_icntl_14", "200", ierr)
       call KSPSetFromOptions(Q%ksp, ierr)
       call MatCreateVecs(Q%aug, Q%ax, Q%ab, ierr)
       Q%made = .true.
     endif
     call KSPSetOperators(Q%ksp, Q%aug, Q%aug, ierr)
     call KSPSetUp(Q%ksp, ierr)
+    ! a failed MUMPS factorisation is silent (PETSc marks the factor, every
+    ! solve then returns Inf): stop with MUMPS's error code
+    call KSPGetPC(Q%ksp, pcl, ierr)
+    call PCFactorGetMatrix(pcl, fm, ierr)
+    call MatMumpsGetInfog(fm, 1_8, ig1, ierr)
+    call MatMumpsGetInfog(fm, 2_8, ig2, ierr)
+    if (ig1 < 0) then
+      write(*,'(A,I0,A,I0,A,I0,A)') "[Physics PC]   AS: MUMPS LU of the augmented matrix "//trim(label)// &
+        " failed, INFOG(1) = ", ig1, ", INFOG(2) = ", ig2, " (", Q%aoff(Q%np), " rows)"
+      call fail("the augmented matrix's LU failed; for INFOG(1) = -8 / -9 raise -axis_"//trim(label)// &
+                "_mat_mumps_icntl_14")
+    endif
     call PetscLogEventEnd(aev_aug, ierr)
     if (.not. Q%reported) then                            ! the first build: its size (MUMPS's flops are not logged)
       Q%reported = .true.
