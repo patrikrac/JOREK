@@ -205,7 +205,10 @@
 !!
 !! PETSc options of vs_lumped (read once, at the first assembly):
 !!   -vs_bending ideal | resistive | commuted
-!!                                     the line bending (default ideal)
+!!                                     the line bending (default commuted, with
+!!                                     -vs_commuted_x plain and
+!!                                     -vs_commuted_happly exact; ideal with
+!!                                     v_par)
 !!   -vs_commuted_sym <bool>           commuted: sym(V X_M E) in G, or the
 !!                                     product itself (default false)
 !!   -vs_commuted_e sym | jac          commuted: E = S_s - B_33 (default sym),
@@ -305,7 +308,16 @@
 !!                                     steps on the finest level before and
 !!                                     after the coarse correction, and per
 !!                                     side on the coarser levels (4, 4, 4)
-!!   -vs_p_solver default | spdmg | hypre | gmg
+!!   -vs_p_solver auto | backend | spdmg | hypre | gmg
+!!                                     auto (default): the ring cycle on the
+!!                                     matrix-free G with block-tridiagonal
+!!                                     rings (spdmg with -vs_pmg_cycle ring,
+!!                                     -vs_pmg_ring_btd, -vs_p_matfree) for the
+!!                                     commuted bending with the exact H on a
+!!                                     polar grid without v_par, when
+!!                                     physics_pc_sf_pair_w is "gmg"; otherwise
+!!                                     backend. backend: physics_pc_sf_pair_w's.
+!!                                     The others, whatever the bending:
 !!                                     P_lumped's solver: the backend of
 !!                                     physics_pc_sf_pair_w (default: the ring
 !!                                     GMG with FGMRES, or LU), or the ring-free
@@ -593,7 +605,8 @@ contains
   subroutine vs_init(my_id)
     use phys_module, only: physics_pc_sf_pair_psi, physics_pc_sf_pair_w, physics_pc_sf_rho, physics_pc_sf_T, &
                            physics_pc_sf_rtol, physics_pc_sf_harm_couple, physics_pc_sf_mode_split, &
-                           physics_pc_sf_vpar, physics_pc_sf_vpar_stage, n_tht
+                           physics_pc_sf_vpar, physics_pc_sf_vpar_stage, n_tht, n_flux
+    use nodes_elements, only: node_list, element_list
     use mod_parameters, only: n_tor, var_T
     use mod_pc_pressure_mass, only: pm_on, pm_gamma, pm_clip, pm_dir, PM_N, PM_T, PM_ISO
     integer, intent(in) :: my_id
@@ -603,6 +616,8 @@ contains
     PetscReal :: rv
     character(len=16) :: form
     character(len=48) :: pname
+    logical :: matfree_set, polar, ring_ok, with_vpar
+    PetscBool :: has_opt
     character(len=*), parameter :: P = "[Physics PC]   "
     character(len=*), parameter :: form_text(0:2) = [character(len=24) :: "Z", "(Z + Z') / 2", "Z + Z' - Z' S Z"]
     character(len=*), parameter :: dir_text(3) = [character(len=3) :: "n", "t", "iso"]
@@ -611,6 +626,7 @@ contains
 
     resistive = (physics_pc_method_id() == PC_METHOD_VS_RESISTIVE)
     lumped    = (physics_pc_method_id() == PC_METHOD_VS_LUMPED)
+    matfree_set = .false.
     if (lumped) then
       form = "avg"
       call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_dual_form", form, is_set, ierr)
@@ -621,7 +637,11 @@ contains
       case default
         call fatal("-vs_dual_form must be plain | avg | sym, got '"//trim(form)//"'")
       end select
-      form = "ideal"
+      ! the default: the commuted resistive bending with the exact H; with v_par
+      ! (model600, n_var 7), where it has not been run, the ideal bending as before
+      with_vpar = jorek_model == 600 .and. n_var == 7
+      form = "commuted"
+      if (with_vpar) form = "ideal"
       call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_bending", form, is_set, ierr)
       select case (trim(form))
       case ("ideal");     res_dual = .false.
@@ -641,7 +661,7 @@ contains
         case default
           call fatal("-vs_commuted_e must be sym | jac, got '"//trim(form)//"'")
         end select
-        comm_xform = dual_form
+        comm_xform = DUAL_PLAIN
         form = ""
         call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_commuted_x", form, is_set, ierr)
         if (is_set) then
@@ -653,7 +673,7 @@ contains
             call fatal("-vs_commuted_x must be plain | avg | sym, got '"//trim(form)//"'")
           end select
         endif
-        form = "lumped"
+        form = "exact"
         call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_commuted_happly", form, is_set, ierr)
         select case (trim(form))
         case ("lumped"); comm_happly = 0
@@ -724,6 +744,7 @@ contains
       if (.not. is_set) blk_view = ""
       call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_p_matfree", flag, is_set, ierr)
       if (is_set) p_matfree = flag
+      matfree_set = is_set
       form = "rings"
       call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_p_gmg_smoother", form, is_set, ierr)
       select case (trim(form))
@@ -803,15 +824,37 @@ contains
     bk_T    = sf_backend(physics_pc_sf_T,        "physics_pc_sf_T",        my_id)
     bk_pl   = bk_vort
     if (lumped) then
-      form = "default"
+      form = "auto"
       call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_p_solver", form, is_set, ierr)
       select case (trim(form))
-      case ("default");  bk_pl = bk_vort
+      case ("auto")
+        ! the ring cycle on the matrix-free G with block-tridiagonal rings where it
+        ! applies: the commuted bending with the exact H (not its symmetrised or
+        ! Jacobian variants, not the axis Schur form), a polar flux-surface grid,
+        ! no v_par, and an iterative backend chosen for the vorticity block
+        ! (physics_pc_sf_pair_w = "gmg"; "lu" keeps the exact solve of G).
+        ! Otherwise the backend of physics_pc_sf_pair_w, as before.
+        polar = node_list%n_nodes == n_flux * n_tht .and. n_flux >= 3 .and. &
+                element_list%n_elements == (n_flux - 1) * n_tht
+        ring_ok = res_comm .and. comm_happly == 1 .and. .not. comm_sym .and. .not. comm_ej .and. &
+                  .not. ax_on .and. .not. bend_ptap .and. polar .and. bk_vort == SF_GMG .and. &
+                  .not. (jorek_model == 600 .and. n_var == 7)
+        if (ring_ok) then
+          bk_pl = SF_SPDMG
+          if (.not. matfree_set) p_matfree = .true.
+          call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_pmg_cycle", has_opt, ierr)
+          if (.not. has_opt) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, "-vs_pmg_cycle", "ring", ierr)
+          call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_pmg_ring_btd", has_opt, ierr)
+          if (.not. has_opt) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, "-vs_pmg_ring_btd", "true", ierr)
+        else
+          bk_pl = bk_vort
+        endif
+      case ("backend", "default"); bk_pl = bk_vort
       case ("spdmg");    bk_pl = SF_SPDMG
       case ("hypre");    bk_pl = SF_HYPRE
       case ("gmg");      bk_pl = SF_GMG
       case default
-        call fatal("-vs_p_solver must be default | spdmg | hypre | gmg, got '"//trim(form)//"'")
+        call fatal("-vs_p_solver must be auto | backend | spdmg | hypre | gmg, got '"//trim(form)//"'")
       end select
       if (ax_on .and. (bk_pl == SF_GMG .or. bk_pl == SF_HYPRE)) call fatal("-vs_dual_axis schur: P = P_s + "// &
         "L K^-1 R is applied, not assembled, and the ring GMG and BoomerAMG cannot take it: use -vs_p_solver "// &
@@ -819,6 +862,7 @@ contains
     endif
     pname = physics_pc_sf_pair_w
     if (bk_pl == SF_SPDMG) pname = "spdmg (ring-free SPD multigrid)"
+    if (bk_pl == SF_SPDMG .and. p_matfree) pname = "spdmg, matrix-free (ring cycle expected)"
     if (bk_pl == SF_HYPRE) pname = "hypre (BoomerAMG, -sf_amg1_*)"
     if (bk_pl == SF_GMG .and. bk_vort /= SF_GMG) pname = "gmg (-vs_p_solver gmg)"
 
