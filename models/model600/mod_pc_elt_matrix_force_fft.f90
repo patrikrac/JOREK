@@ -339,7 +339,7 @@ end subroutine pc_elt_matrix_mass_rho
 !! Te; with_impurities: Z_eff and rho_imp), which mod_petsc_pc_vs requires
 !! (n_var 6). The Gauss-point quantities are formed as in mod_elt_matrix_fft,
 !! so that M_eta + K_1 is -B_13 to rounding.
-subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
+subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h, ELM_p)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
@@ -356,6 +356,15 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
   type(type_node),    intent(in) :: nodes(n_vertex_max)
   real*8, dimension(DFV, DFV), intent(out) :: ELM_m, ELM_k
   real*8, dimension(DFV, DFV), intent(out), optional :: ELM_h
+  !> the direct forms (-vs_kpar), each one element integral on the model's stencil:
+  !!   (:,:,1) K_par(v, w) = int beta(v) beta(w) R / xjac ds dt, the line bending
+  !!           B_12' B_33^-1 B_12 as one form: beta(u) = theta dt (-(psi0_s u_t - psi0_t u_s)
+  !!           + F0 / R xjac d_phi u), B_12's integrand without its test function
+  !!   (:,:,2) N_res(v, w) = theta dt int eta_T / R grad(mu v) . grad w xjac, mu = rho0 R^4:
+  !!           M_rho B_33^-1 K_eta as one form (M_rho = (rho0 R^3 v, w), B_33 = (v, w / R)),
+  !!           the resistive term V X E of the commuted bending without B_24, the
+  !!           hyper-resistive part and the factors 1 + zeta
+  real*8, dimension(DFV, DFV, 2), intent(out), optional :: ELM_p
 
   real*8, dimension(n_plane, NFV, NFV) :: Em_p, Ek_p, Eh_p
   real*8, dimension(n_gauss, n_gauss) :: x_g, x_s, x_t, y_g, y_s, y_t
@@ -366,10 +375,20 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
   integer :: i, j, k, ms, mt, mp, in, q
   real*8  :: wst, xjac, BigR, theta, sz, wm, wk, wh, gg
   real*8  :: T0, T0_corr, r0, r0_corr, lnA, eta_T, eta_num_T, psi_norm
-  logical :: do_h
+  logical :: do_h, do_p
+  real*8, allocatable :: Ep_p(:,:,:,:)                      !< K_par's four channels (1..4) and N_res (5)
+  real*8, dimension(n_plane, 2, n_gauss, n_gauss) :: eq_s, eq_t   !< s, t derivatives of psi0 (1) and rho0 (2)
+  real*8 :: f_s(NFV), f_t(NFV), bp(NFV), cphi, wpar, wres, r_x, r_y, mu, mu_x, mu_y
   real*8     :: in_fft(1:n_plane)
   complex*16 :: out_fft(1:n_plane)
 
+  do_p = present(ELM_p)
+  eq_s = 0.d0; eq_t = 0.d0
+  if (do_p) then
+    ELM_p = 0.d0
+    allocate(Ep_p(n_plane, NFV, NFV, 5))
+    Ep_p = 0.d0
+  endif
   do_h = present(ELM_h)
   ELM_m = 0.d0; ELM_k = 0.d0
   Em_p = 0.d0; Ek_p = 0.d0
@@ -394,6 +413,12 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
               do mp = 1, n_plane
                 eq_g(mp,k,ms,mt) = eq_g(mp,k,ms,mt) + nodes(i)%values(in,j,vst(k)) * element%size(i,j) &
                                    * H(i,j,ms,mt) * HZ(in,mp)
+                if (do_p .and. k <= 2) then
+                  eq_s(mp,k,ms,mt) = eq_s(mp,k,ms,mt) + nodes(i)%values(in,j,vst(k)) * element%size(i,j) &
+                                     * H_s(i,j,ms,mt) * HZ(in,mp)
+                  eq_t(mp,k,ms,mt) = eq_t(mp,k,ms,mt) + nodes(i)%values(in,j,vst(k)) * element%size(i,j) &
+                                     * H_t(i,j,ms,mt) * HZ(in,mp)
+                endif
               enddo
             enddo
           enddo
@@ -414,6 +439,8 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
         f_v(q) = H(i,j,ms,mt) * sz
         f_x(q) = (  y_t(ms,mt) * h_s(i,j,ms,mt) - y_s(ms,mt) * h_t(i,j,ms,mt) ) * sz / xjac
         f_y(q) = (- x_t(ms,mt) * h_s(i,j,ms,mt) + x_s(ms,mt) * h_t(i,j,ms,mt) ) * sz / xjac
+        f_s(q) = h_s(i,j,ms,mt) * sz
+        f_t(q) = h_t(i,j,ms,mt) * sz
       enddo
       do mp = 1, n_plane
         ! the model's T_or_Te, its corrected value and the Coulomb logarithm (no impurities)
@@ -425,6 +452,31 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
         call resistivity(eta, T0, T0_corr, T_max_eta, T_0, 1.d0, lnA, eta_T)
         psi_norm = get_psi_n(eq_g(mp,1,ms,mt), y_g(ms,mt))
         call hyper_resistivity(T0, T0_corr, T_0, psi_norm, eta_num_T)
+        if (do_p) then
+          ! K_par: beta(u) = theta dt (bp(u) + cphi d_phi u), as amat(var_psi,var_u) and amat_n; the weight R / xjac
+          cphi = F0 / BigR * xjac
+          wpar = wst * (theta * tstep)**2 * BigR / xjac
+          do q = 1, NFV
+            bp(q) = - (eq_s(mp,1,ms,mt) * f_t(q) - eq_t(mp,1,ms,mt) * f_s(q))
+          enddo
+          ! N_res: mu = rho0 R^4 and its gradient
+          r_x  = (  y_t(ms,mt) * eq_s(mp,2,ms,mt) - y_s(ms,mt) * eq_t(mp,2,ms,mt) ) / xjac
+          r_y  = (- x_t(ms,mt) * eq_s(mp,2,ms,mt) + x_s(ms,mt) * eq_t(mp,2,ms,mt) ) / xjac
+          mu   = r0_corr * BigR**4
+          mu_x = r_x * BigR**4 + 4.d0 * r0_corr * BigR**3
+          mu_y = r_y * BigR**4
+          wres = wst * eta_T / BigR * xjac * theta * tstep
+          do i = 1, NFV
+            do j = 1, NFV
+              Ep_p(mp,i,j,1) = Ep_p(mp,i,j,1) + wpar * bp(i) * bp(j)
+              Ep_p(mp,i,j,2) = Ep_p(mp,i,j,2) + wpar * bp(i) * cphi * f_v(j)
+              Ep_p(mp,i,j,3) = Ep_p(mp,i,j,3) + wpar * cphi * f_v(i) * bp(j)
+              Ep_p(mp,i,j,4) = Ep_p(mp,i,j,4) + wpar * cphi**2 * f_v(i) * f_v(j)
+              Ep_p(mp,i,j,5) = Ep_p(mp,i,j,5) + wres * ( (mu * f_x(i) + mu_x * f_v(i)) * f_x(j) &
+                                                       + (mu * f_y(i) + mu_y * f_v(i)) * f_y(j) )
+            enddo
+          enddo
+        endif
         do i = 1, NFV
           do j = 1, NFV
             gg = f_x(i) * f_x(j) + f_y(i) * f_y(j)
@@ -456,12 +508,33 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
         call fft_plane(in_fft, out_fft)
         call scatter_fft_to_elm(out_fft, i, j, ELM_h, DFV)
       endif
+      if (do_p) then
+        in_fft = Ep_p(1:n_plane,i,j,1)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,2)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_n(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,3)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_k(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,4)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_kn(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,5)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM_p(:,:,2), DFV)
+      endif
     enddo
   enddo
   ! the scatter accumulates each (row, col) pair twice (as mod_elt_matrix_fft)
   ELM_m = 0.5d0 * ELM_m
   ELM_k = 0.5d0 * ELM_k
   if (do_h) ELM_h = 0.5d0 * ELM_h
+  if (do_p) then
+    ELM_p = 0.5d0 * ELM_p
+    deallocate(Ep_p)
+  endif
 
 contains
 

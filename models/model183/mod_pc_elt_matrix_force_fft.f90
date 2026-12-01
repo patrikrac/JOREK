@@ -230,7 +230,7 @@ end subroutine pc_elt_matrix_mass_rho
 
 !> The resistive line bending of vs_lumped (model199 and model600 only; the
 !! vorticity-space Schur PC refuses model183): the common interface.
-subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
+subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h, ELM_p)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
@@ -241,9 +241,11 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
   type(type_node),    intent(in) :: nodes(n_vertex_max)
   real*8, dimension(n_tor*n_vertex_max*n_degrees, n_tor*n_vertex_max*n_degrees), intent(out) :: ELM_m, ELM_k
   real*8, dimension(n_tor*n_vertex_max*n_degrees, n_tor*n_vertex_max*n_degrees), intent(out), optional :: ELM_h
+  real*8, dimension(n_tor*n_vertex_max*n_degrees, n_tor*n_vertex_max*n_degrees, 2), intent(out), optional :: ELM_p
 
   ELM_m = 0.d0; ELM_k = 0.d0
   if (present(ELM_h)) ELM_h = 0.d0
+  if (present(ELM_p)) ELM_p = 0.d0
   write(*,'(A)') "[Physics PC] FATAL: model183 has no resistive line bending for the vorticity-space Schur PC"
   stop 1
 

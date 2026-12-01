@@ -12,7 +12,8 @@
 !! one toroidal channel.
 module mod_pc_elt_matrix_force_fft
 
-  use mod_pc_fft_scatter, only: scatter_fft_to_elm, pc_my_fft
+  use mod_pc_fft_scatter, only: scatter_fft_to_elm, scatter_fft_to_elm_n, scatter_fft_to_elm_k, &
+                                scatter_fft_to_elm_kn, pc_my_fft
 
   implicit none
   private
@@ -254,7 +255,12 @@ end subroutine pc_elt_matrix_mass_rho
 !!                                                                    preconditioner's self-check)
 !! The Gauss-point quantities are formed as in mod_elt_matrix_fft, so that
 !! M_eta + K_1 is -B_13 to rounding.
-subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
+!!   ELM_p = K_par(v, w) = int beta(v) beta(w) R / xjac ds dt        (optional) the line bending
+!!           as one form, the direct discretisation of B_12' B_33^-1 B_12: beta(u) the
+!!           integrand of B_12 without its test function,
+!!           beta(u) = theta dt (-(psi0_s u_t - psi0_t u_s) + F0 / R xjac d_phi u),
+!!           and xjac / R the weight of B_33. psi0 with all harmonics on the planes.
+subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h, ELM_p)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
@@ -269,18 +275,30 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
   type(type_node),    intent(in) :: nodes(n_vertex_max)
   real*8, dimension(DFV, DFV), intent(out) :: ELM_m, ELM_k
   real*8, dimension(DFV, DFV), intent(out), optional :: ELM_h
+  !> the direct forms: (:,:,1) K_par; (:,:,2) N_res, model600 only, zero here
+  real*8, dimension(DFV, DFV, 2), intent(out), optional :: ELM_p
 
   real*8, dimension(n_plane, NFV, NFV) :: Em_p, Ek_p, Eh_p
+  real*8, allocatable :: Ep_p(:,:,:,:)                      !< K_par's channels: none, d_phi on w, on v, on both
   real*8, dimension(n_gauss, n_gauss) :: x_g, x_s, x_t, y_s, y_t
   real*8, dimension(n_plane, n_gauss, n_gauss) :: T_g       !< T on the planes
+  real*8, dimension(n_plane, n_gauss, n_gauss) :: ps_s, ps_t  !< psi0's s, t derivatives on the planes
   real*8 :: f_v(NFV), f_x(NFV), f_y(NFV)                    !< basis values and gradients at the Gauss point
+  real*8 :: f_s(NFV), f_t(NFV), bp(NFV)                     !< basis s, t derivatives; beta's poloidal part
   integer :: i, j, ms, mt, mp, in, q
-  real*8  :: wst, xjac, BigR, theta, T0, eta_T, deta_dT, d2eta_d2T, sz, wm, wk, wh, gg
-  logical :: do_h
+  real*8  :: wst, xjac, BigR, theta, T0, eta_T, deta_dT, d2eta_d2T, sz, wm, wk, wh, gg, cphi, wpar
+  logical :: do_h, do_p
   real*8     :: in_fft(1:n_plane)
   complex*16 :: out_fft(1:n_plane)
 
   do_h = present(ELM_h)
+  do_p = present(ELM_p)
+  ps_s = 0.d0; ps_t = 0.d0
+  if (do_p) then
+    ELM_p = 0.d0
+    allocate(Ep_p(n_plane, NFV, NFV, 4))
+    Ep_p = 0.d0
+  endif
   ELM_m = 0.d0; ELM_k = 0.d0
   Em_p = 0.d0; Ek_p = 0.d0
   if (do_h) then
@@ -302,6 +320,12 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
             do in = 1, n_tor
               T_g(mp,ms,mt) = T_g(mp,ms,mt) + nodes(i)%values(in,j,var_T) * element%size(i,j) * H(i,j,ms,mt) &
                               * HZ(in,mp)
+              if (do_p) then
+                ps_s(mp,ms,mt) = ps_s(mp,ms,mt) + nodes(i)%values(in,j,var_psi) * element%size(i,j) &
+                                 * H_s(i,j,ms,mt) * HZ(in,mp)
+                ps_t(mp,ms,mt) = ps_t(mp,ms,mt) + nodes(i)%values(in,j,var_psi) * element%size(i,j) &
+                                 * H_t(i,j,ms,mt) * HZ(in,mp)
+              endif
             enddo
           enddo
         enddo
@@ -321,8 +345,26 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
         f_v(q) = H(i,j,ms,mt) * sz
         f_x(q) = (  y_t(ms,mt) * h_s(i,j,ms,mt) - y_s(ms,mt) * h_t(i,j,ms,mt) ) * sz / xjac
         f_y(q) = (- x_t(ms,mt) * h_s(i,j,ms,mt) + x_s(ms,mt) * h_t(i,j,ms,mt) ) * sz / xjac
+        f_s(q) = h_s(i,j,ms,mt) * sz
+        f_t(q) = h_t(i,j,ms,mt) * sz
       enddo
       do mp = 1, n_plane
+        if (do_p) then
+          ! beta(u) = theta dt (bp(u) + cphi d_phi u), as amat_12 and amat_12_n; the weight R / xjac
+          cphi = F0 / BigR * xjac
+          wpar = wst * (theta * tstep)**2 * BigR / xjac
+          do q = 1, NFV
+            bp(q) = - (ps_s(mp,ms,mt) * f_t(q) - ps_t(mp,ms,mt) * f_s(q))
+          enddo
+          do i = 1, NFV
+            do j = 1, NFV
+              Ep_p(mp,i,j,1) = Ep_p(mp,i,j,1) + wpar * bp(i) * bp(j)
+              Ep_p(mp,i,j,2) = Ep_p(mp,i,j,2) + wpar * bp(i) * cphi * f_v(j)
+              Ep_p(mp,i,j,3) = Ep_p(mp,i,j,3) + wpar * cphi * f_v(i) * bp(j)
+              Ep_p(mp,i,j,4) = Ep_p(mp,i,j,4) + wpar * cphi**2 * f_v(i) * f_v(j)
+            enddo
+          enddo
+        endif
         T0 = abs(T_g(mp,ms,mt))
         call model_eta_T(T0, eta_T, deta_dT, d2eta_d2T)
         do i = 1, NFV
@@ -356,12 +398,30 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h)
         call fft_plane(in_fft, out_fft)
         call scatter_fft_to_elm(out_fft, i, j, ELM_h, DFV)
       endif
+      if (do_p) then
+        in_fft = Ep_p(1:n_plane,i,j,1)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,2)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_n(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,3)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_k(out_fft, i, j, ELM_p(:,:,1), DFV)
+        in_fft = Ep_p(1:n_plane,i,j,4)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_kn(out_fft, i, j, ELM_p(:,:,1), DFV)
+      endif
     enddo
   enddo
   ! the scatter accumulates each (row, col) pair twice (as mod_elt_matrix_fft)
   ELM_m = 0.5d0 * ELM_m
   ELM_k = 0.5d0 * ELM_k
   if (do_h) ELM_h = 0.5d0 * ELM_h
+  if (do_p) then
+    ELM_p = 0.5d0 * ELM_p
+    deallocate(Ep_p)
+  endif
 
 contains
 

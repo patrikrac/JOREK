@@ -77,7 +77,7 @@ contains
     use mod_petsc_pc_physics_ctx, only: physics_pc_method_id, PC_METHOD_SF, PC_METHOD_VS_IDEAL, &
                                         PC_METHOD_VS_RESISTIVE, PC_METHOD_VS_LUMPED, PC_METHOD_VS_ALFVEN, &
                                         PC_METHOD_VS_MONO, physics_pc_elements_t, physics_pc_elements
-    use mod_petsc_pc_vs, only: vs_init, vs_wants_eta
+    use mod_petsc_pc_vs, only: vs_init, vs_wants_eta, vs_wants_kpar
     use mod_petsc_pc_vs_alfven, only: vsa_init
     use mod_petsc_pc_vs_mono, only: vsm_init
 
@@ -102,7 +102,8 @@ contains
     end select
     need = physics_pc_elements()
     if (need%w)     call assemble_w(my_id, local_elms, n_local_elms, a_mat, mhd_sim, need%w_vpar)
-    if (need%m_rho) call assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, vs_wants_eta())
+    if (need%m_rho) call assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, vs_wants_eta(), &
+                                              vs_wants_kpar())
   end subroutine petsc_assemble_pc_matrices
 
 
@@ -176,7 +177,7 @@ contains
   !! With eta (vs_lumped's resistive line bending) also M_eta and K_eta on
   !! every call, and K_1 on the first (the self-check of the first build), in
   !! the same element pass.
-  subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta)
+  subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta, kpar)
     use construct_pc_matrix_mod, only: construct_pc_element_matrices, construct_bc_diagonal
     use data_structure,  only: type_SP_MATRIX
     use mod_simulation_data, only: type_MHD_SIM
@@ -191,6 +192,7 @@ contains
     type(type_SP_MATRIX), intent(in) :: a_mat
     type(type_MHD_SIM),   intent(in) :: mhd_sim
     logical,              intent(in) :: eta
+    logical,              intent(in) :: kpar     !< with eta: K_par too (-vs_kpar)
     PetscErrorCode :: ierr
     real*8 :: d
     logical :: want_k1
@@ -215,19 +217,39 @@ contains
         call petsc_create_pc_matrix(g_ctx%M_eta, a_mat, 1)
         call petsc_create_pc_matrix(g_ctx%K_eta, a_mat, 1)
       endif
+      if (kpar) then
+        if (g_ctx%kpar_ready) then
+          PetscCallA(MatZeroEntries(g_ctx%K_par, ierr))
+          PetscCallA(MatZeroEntries(g_ctx%N_res, ierr))
+        else
+          call petsc_create_pc_matrix(g_ctx%K_par, a_mat, 1)
+          call petsc_create_pc_matrix(g_ctx%N_res, a_mat, 1)
+        endif
+      endif
       want_k1 = .not. (g_ctx%k1_ready .or. g_ctx%k1_done)
-      if (want_k1) then
+      if (want_k1 .and. kpar) then
+        call petsc_create_pc_matrix(g_ctx%K_1, a_mat, 1)
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
+                                           K_eta=g_ctx%K_eta, K_1=g_ctx%K_1, K_par=g_ctx%K_par, N_res=g_ctx%N_res)
+        g_ctx%k1_ready = .true.
+      else if (want_k1) then
         call petsc_create_pc_matrix(g_ctx%K_1, a_mat, 1)
         call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
                                            M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
                                            K_eta=g_ctx%K_eta, K_1=g_ctx%K_1)
         g_ctx%k1_ready = .true.
+      else if (kpar) then
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
+                                           K_eta=g_ctx%K_eta, K_par=g_ctx%K_par, N_res=g_ctx%N_res)
       else
         call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
                                            M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
                                            K_eta=g_ctx%K_eta)
       endif
       g_ctx%eta_ready = .true.
+      if (kpar) g_ctx%kpar_ready = .true.
     else
       call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
                                          M_rho=g_ctx%M_rho, d_bc=d)

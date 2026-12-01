@@ -127,7 +127,7 @@ end subroutine zero_bc_rows_pc_matrix
 !! with them for the preconditioner's self-check. M_eta, K_eta and K_1 keep
 !! their boundary rows: the preconditioner masks them in its own layout.
 subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, W_force, &
-                                         W_vv, W_vu, W_uv, M_rho, d_bc, M_eta, K_eta, K_1)
+                                         W_vv, W_vu, W_uv, M_rho, d_bc, M_eta, K_eta, K_1, K_par, N_res)
 
   use mod_pc_elt_matrix_force_fft, only: pc_elt_matrix_force_fft, pc_elt_matrix_mass_rho, pc_elt_matrix_eta
   use mod_parameters,  only: n_tor, n_degrees, n_vertex_max, var_u, var_Vpar
@@ -149,6 +149,10 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   Mat, intent(inout), optional :: W_vv, W_vu, W_uv
   Mat, intent(inout), optional :: M_rho
   Mat, intent(inout), optional :: M_eta, K_eta, K_1
+  !> the line bending as one form (pc_elt_matrix_eta's ELM_p), with M_eta and K_eta
+  Mat, intent(inout), optional :: K_par
+  !> the commuted bending's resistive term as one form (ELM_p's second slab), with K_par
+  Mat, intent(inout), optional :: N_res
 #endif
   real*8, intent(in), optional :: d_bc
 
@@ -161,18 +165,18 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   type(type_node),    allocatable :: nodes_thr(:,:)
   real*8, allocatable :: ELM(:,:), ELMv(:,:,:), ELMe(:,:,:), buf(:)
   integer :: idx(NBV), rsel(NBV), nr
-  logical :: do_w, do_v, do_m, do_e, do_h
+  logical :: do_w, do_v, do_m, do_e, do_h, do_p
   integer :: ife, ielm, iv, q, b, t, nthreads
 #ifdef USE_PETSC
   PetscErrorCode :: ierr
   PetscInt :: idxm(NBV), idxn(NBV)
-  Mat :: Wv(3), We(3)
+  Mat :: Wv(3), We(5)
 #endif
 
   my_ind_min = a_mat%index_min(my_id+1)
   my_ind_max = a_mat%index_max(my_id+1)
 
-  do_w = .false.; do_v = .false.; do_m = .false.; do_e = .false.; do_h = .false.
+  do_w = .false.; do_v = .false.; do_m = .false.; do_e = .false.; do_h = .false.; do_p = .false.
 #ifdef USE_PETSC
   do_w = present(W_force)
   do_v = do_w .and. present(W_vv) .and. present(W_vu) .and. present(W_uv)
@@ -186,6 +190,10 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
     We(1) = M_eta; We(2) = K_eta
   endif
   if (do_h) We(3) = K_1
+  do_p = do_e .and. present(K_par) .and. present(N_res)
+  if (do_p) then
+    We(4) = K_par; We(5) = N_res
+  endif
 #endif
 
   nthreads = 1
@@ -205,7 +213,7 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
     allocate(ELMv(1, 1, 1))
   endif
   if (do_e) then
-    allocate(ELMe(DFV_CM, DFV_CM, 3))
+    allocate(ELMe(DFV_CM, DFV_CM, 5))
   else
     allocate(ELMe(1, 1, 1))
   endif
@@ -267,8 +275,12 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
     endif
 
     if (do_e) then
-      if (do_h) then
+      if (do_h .and. do_p) then
+        call pc_elt_matrix_eta(element_thr(t), nodes_thr(:, t), ELMe(:,:,1), ELMe(:,:,2), ELMe(:,:,3), ELMe(:,:,4:5))
+      else if (do_h) then
         call pc_elt_matrix_eta(element_thr(t), nodes_thr(:, t), ELMe(:,:,1), ELMe(:,:,2), ELMe(:,:,3))
+      else if (do_p) then
+        call pc_elt_matrix_eta(element_thr(t), nodes_thr(:, t), ELMe(:,:,1), ELMe(:,:,2), ELM_p=ELMe(:,:,4:5))
       else
         call pc_elt_matrix_eta(element_thr(t), nodes_thr(:, t), ELMe(:,:,1), ELMe(:,:,2))
       endif
@@ -279,6 +291,12 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
           call pack_rows(ELMe(:,:,b), rsel, nr, buf)
           PetscCallA(MatSetValuesBlocked(We(b), nr, idxm, NBV, idxn, buf, ADD_VALUES, ierr))
         enddo
+        if (do_p) then
+          do b = 4, 5
+            call pack_rows(ELMe(:,:,b), rsel, nr, buf)
+            PetscCallA(MatSetValuesBlocked(We(b), nr, idxm, NBV, idxn, buf, ADD_VALUES, ierr))
+          enddo
+        endif
         !$omp end critical (pc_force_insert)
       endif
 #endif
@@ -326,6 +344,12 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
       PetscCallA(MatAssemblyBegin(We(b), MAT_FINAL_ASSEMBLY, ierr))
       PetscCallA(MatAssemblyEnd  (We(b), MAT_FINAL_ASSEMBLY, ierr))
     enddo
+    if (do_p) then
+      do b = 4, 5
+        PetscCallA(MatAssemblyBegin(We(b), MAT_FINAL_ASSEMBLY, ierr))
+        PetscCallA(MatAssemblyEnd  (We(b), MAT_FINAL_ASSEMBLY, ierr))
+      enddo
+    endif
   endif
 #endif
 
