@@ -82,7 +82,31 @@
 !!
 !! PETSc options (shown for vs_pmg_, likewise for vs_pvmg_; defaults = the
 !! study's cycle):
-!!   -vs_pmg_blocks node | line | linewedge | point   block layout        (node)
+!!   -vs_pmg_cycle mg | ring               mg: the multigrid cycle below. ring:
+!!                                         no levels; FGMRES preconditioned by
+!!                                         the additive Schwarz of the axis
+!!                                         block and one block per flux-surface
+!!                                         ring (all DOF kinds and slots of the
+!!                                         ring; blocks ring by default). The
+!!                                         line bending couples along the rings
+!!                                         only, so the exact ring solves leave
+!!                                         a count independent of the time step
+!!                                         (offline study d7/offline: 2 its to
+!!                                         1e-1 on m1 at dt 3 and 30, factors
+!!                                         1/20 of the LU's)               (mg)
+!!   -vs_pmg_ring_btd                      ring blocks (blocks ring, the finest
+!!                                         level) by the ring GMG's periodic
+!!                                         block-tridiagonal solver
+!!                                         (mod_gmg_ring_btd, Thomas form, pivot
+!!                                         blocks inverted, solves in its kind):
+!!                                         a node block of the chain is
+!!                                         -vs_pmg_btd_width (3) consecutive
+!!                                         ring positions with all DOF kinds and
+!!                                         slots, the block scaled to a unit
+!!                                         diagonal; couplings over more than
+!!                                         two node blocks are left out of the
+!!                                         factor (reported)             (off)
+!!   -vs_pmg_blocks node | line | linewedge | point | ring   block layout (node)
 !!   -vs_pmg_axis_rings <k>                axis block = rings 0..k        (2)
 !!   -vs_pmg_line_from <i>                 first ring of a radial line    (k + 1)
 !!   -vs_pmg_wedge_lines <w>               linewedge: lines in a wedge    (4)
@@ -201,6 +225,7 @@ module mod_petsc_pc_spdmg
   use mpi_mod
 #include "petsc/finclude/petsc.h"
   use petsc
+  use mod_gmg_ring_btd, only: btd_ring, btd_plan, btd_index, btd_factor, btd_invert, btd_solve_sp, rk_ring, RS_THOMAS
   implicit none
   private
 
@@ -211,13 +236,16 @@ module mod_petsc_pc_spdmg
   integer, parameter :: NINST = 2
 
   integer, parameter :: MAXL = 12
-  integer, parameter :: BL_NODE = 1, BL_LINE = 2, BL_POINT = 3, BL_LINEWEDGE = 4
+  integer, parameter :: BL_NODE = 1, BL_LINE = 2, BL_POINT = 3, BL_LINEWEDGE = 4, BL_RING = 5
   integer, parameter :: TR_LINEAR = 1, TR_CONST = 2, TR_RINGHARM = 3, TR_MIXED = 4
   integer, parameter :: OWN_FIRST = 1, OWN_BALANCED = 2
 
   !> the configuration (PETSc options, module header)
   type :: spdmg_opts_t
     integer :: blocks     = BL_NODE
+    logical :: ring_cycle = .false.    !< -vs_pmg_cycle ring: one level, FGMRES on the ring blocks (no multigrid)
+    logical :: ring_btd   = .false.    !< -vs_pmg_ring_btd: the ring blocks by the periodic block-tridiagonal solver
+    integer :: btd_width  = 3          !< -vs_pmg_btd_width: ring positions in one of its node blocks
     integer :: axis_rings = 2
     integer :: line_from  = -1         !< the first ring of a radial line (-1: axis_rings + 1)
     integer :: wedge_lines  = 4        !< linewedge: lines in a wedge
@@ -271,6 +299,17 @@ module mod_petsc_pc_spdmg
     PetscInt :: nloc = 0                           !< this rank's rows
   end type lev_t
 
+  !> A ring block's periodic block-tridiagonal factor (-vs_pmg_ring_btd): the
+  !! block's rows in the solver's order (node blocks of btd_width ring
+  !! positions), scaled by sc on both sides, factored in double and kept in
+  !! the solver's kind (mod_gmg_ring_btd: single by default).
+  type :: btdfac_t
+    real(rk_ring), allocatable :: a(:)
+    real*8, allocatable  :: sc(:)                  !< block row -> 1 / sqrt|diagonal|
+    integer, allocatable :: perm(:), nd(:), ir(:)  !< block row -> position, node block, row in it
+    integer, allocatable :: piv(:)
+  end type btdfac_t
+
   !> The additive Schwarz preconditioner of one level (the Chebyshev
   !! smoother's PC): this rank's blocks, their rows gathered into w.
   type :: asm_t
@@ -299,6 +338,10 @@ module mod_petsc_pc_spdmg
     IS,  allocatable :: ib(:)                      !< its rows in the union
     Vec, allocatable :: vb(:), vx(:)               !< its right-hand side and solution
     integer :: nsparse = 0
+    logical, allocatable :: btd(:)                 !< block -> a periodic block-tridiagonal factor (rg, bf)
+    type(btd_ring), allocatable :: rg(:)
+    type(btdfac_t), allocatable :: bf(:)
+    real*8 :: btd_drop = 0.d0                      !< largest scaled entry outside the tridiagonal form / largest
   end type asm_t
 
   !> One hierarchy (an instance) with its configuration and state.
@@ -421,7 +464,17 @@ contains
       call KSPSetTolerances(ksp, rtol, 1.d-50, 1.d6, maxits, ierr)
       call KSPSetOptionsPrefix(ksp, trim(H%prefix), ierr)
       call KSPGetPC(ksp, pc, ierr)
-      call configure_pcmg(pc, A)
+      if (H%o%ring_cycle) then
+        ! -vs_pmg_cycle ring: the additive Schwarz of the ring blocks and the
+        ! axis block is the preconditioner itself (no levels, no Chebyshev)
+        call PCSetType(pc, PCSHELL, ierr)
+        call PCShellSetApply(pc, as_apply, ierr)
+        call PCShellSetSetUp(pc, as_setup, ierr)
+        call PCShellSetName(pc, trim(H%tag)//" ring blocks", ierr)
+        H%as_pc(0) = pc
+      else
+        call configure_pcmg(pc, A)
+      endif
       call set_operators()
       call KSPSetFromOptions(ksp, ierr)
     else
@@ -432,7 +485,14 @@ contains
     call KSPSetUp(ksp, ierr)
     call PetscLogEventEnd(sev_kspsetup, ierr)
     if (H%o%esteig_reuse .and. .not. H%cheb_frozen) call cheb_save(ksp)
-    if (fresh) then
+    if (fresh .and. H%o%ring_cycle) then
+      call report_ring(tagged())
+      if (H%o%test) then
+        call PetscLogEventBegin(sev_test, ierr)
+        call run_test(ksp, A, tagged(), my_id)
+        call PetscLogEventEnd(sev_test, ierr)
+      endif
+    else if (fresh) then
       call report(ksp, tagged(), my_id)
       call zero_report(A)
       if (len_trim(H%o%view_p) > 0) call view_transfers()
@@ -697,6 +757,13 @@ contains
     character(len=16) :: s
     character(len=24) :: pf
     pf = "-"//trim(H%prefix)
+    s = "mg"
+    call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"cycle", s, is_set, ierr)
+    select case (trim(s))
+    case ("mg");   H%o%ring_cycle = .false.
+    case ("ring"); H%o%ring_cycle = .true.; H%o%blocks = BL_RING
+    case default;  call fatal(trim(pf)//"cycle must be mg | ring, got '"//trim(s)//"'")
+    end select
     s = blocks_name(H%o%blocks)
     call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"blocks", s, is_set, ierr)
     select case (trim(s))
@@ -704,7 +771,8 @@ contains
     case ("line");      H%o%blocks = BL_LINE
     case ("point");     H%o%blocks = BL_POINT
     case ("linewedge"); H%o%blocks = BL_LINEWEDGE
-    case default;   call fatal(trim(pf)//"blocks must be node | line | point | linewedge, got '"//trim(s)//"'")
+    case ("ring");      H%o%blocks = BL_RING
+    case default;   call fatal(trim(pf)//"blocks must be node | line | point | linewedge | ring, got '"//trim(s)//"'")
     end select
     call get_int("line_from", H%o%line_from)
     call get_int("wedge_lines", H%o%wedge_lines)
@@ -771,6 +839,10 @@ contains
     if (is_set) H%o%esteig_reuse = flag
     call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"band", flag, is_set, ierr)
     if (is_set) H%o%band = flag
+    call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"ring_btd", flag, is_set, ierr)
+    if (is_set) H%o%ring_btd = flag
+    call get_int("btd_width", H%o%btd_width)
+    if (H%o%btd_width < 1) call fatal(trim(pf)//"btd_width must be >= 1")
     call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"blockmv", flag, is_set, ierr)
     if (is_set) H%o%blockmv = flag
     call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"rh_family", flag, is_set, ierr)
@@ -778,6 +850,7 @@ contains
     call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, trim(pf)//"view_p", H%o%view_p, is_set, ierr)
     if (.not. is_set) H%o%view_p = ""
     H%o%max_levels = min(max(H%o%max_levels, 1), MAXL)
+    if (H%o%ring_cycle) H%o%max_levels = 1
     if (H%o%axis_rings < 0) call fatal(trim(pf)//"axis_rings must be >= 0")
     if (H%o%degree < 1 .or. H%o%esteig_its < 1 .or. H%o%ratio <= 1.d0 .or. H%o%safety <= 0.d0) &
       call fatal(trim(pf)//"degree, "//trim(pf)//"esteig_its >= 1, "//trim(pf)//"cheb_ratio > 1, "// &
@@ -797,6 +870,7 @@ contains
     character(len=16) :: s
     select case (b)
     case (BL_LINE);      s = "line"
+    case (BL_RING);      s = "ring"
     case (BL_POINT);     s = "point"
     case (BL_LINEWEDGE); s = "linewedge"
     case default;        s = "node"
@@ -999,7 +1073,8 @@ contains
       end associate
       H%nlev = H%nlev + 1
     enddo
-    if (H%nlev < 2) call fatal("the grid has no coarse level along the ring (n_tht must be even, n_tht/2 >= min_nj)")
+    if (H%nlev < 2 .and. .not. H%o%ring_cycle) &
+      call fatal("the grid has no coarse level along the ring (n_tht must be even, n_tht/2 >= min_nj)")
     if (H%me == 0) then                                   ! the first rank of the operator's communicator
       write(*,'(A,A,I0,A,I0,A,I0,A)', advance="no") "[Physics PC]   "//trim(H%tag)//": ", "", H%nlev, &
         " levels along the ring, ", nfree, " of ", n_idx, " indices free; lattice "
@@ -1501,7 +1576,7 @@ contains
     integer :: g, k
     level_of = -1
     do k = 1, NINST
-      do g = 0, inst(k)%nlev - 2
+      do g = 0, max(inst(k)%nlev - 2, 0)
         if (inst(k)%as_pc(g)%v == pc%v) then
           H => inst(k)
           level_of = g; return
@@ -1558,6 +1633,14 @@ contains
         do f = 0, L%n - 1
           if (L%dI(f) <= ax) cycle
           nsel = 0; call put(f); call push(1.d0)
+        enddo
+      case (BL_RING)                                        ! every DOF of one ring outside the axis block
+        do k = ax + 1, maxval(L%dI)
+          nsel = 0
+          do f = 0, L%n - 1
+            if (L%dI(f) == k) call put(f)
+          enddo
+          call push(1.d0)
         enddo
       case (BL_LINE, BL_LINEWEDGE)                          ! the rings lf.. at one position J
         call buckets(.false.)
@@ -1841,8 +1924,20 @@ contains
                S%loff(0:S%nb - 1), S%piv(max(S%nw, 1)))
       S%band = .false.; S%kl = 0; S%ku = 0
       if (H%o%band) call band_widths()
+      ! -vs_pmg_ring_btd: the ring blocks (not the axis block) as periodic block-tridiagonal chains
+      allocate(S%btd(0:max(S%nb - 1, 0))); S%btd = .false.
+      if (H%o%ring_btd .and. H%o%blocks == BL_RING .and. g == 0) then
+        allocate(S%rg(0:max(S%nb - 1, 0)), S%bf(0:max(S%nb - 1, 0)))
+        do b = 0, S%nb - 1
+          if (b /= iax .and. S%nax(b) == 0) call btd_layout(b)
+        enddo
+      endif
       tot = 0; nsp = 0
       do b = 0, S%nb - 1
+        if (S%btd(b)) then
+          S%dense(b) = .false.; S%band(b) = .false.; S%loff(b) = tot
+          cycle
+        endif
         if (H%o%band) S%band(b) = 2 * S%kl(b) + S%ku(b) + 1 <= S%sz(b) / 2
         if (S%nax(b) > 0) S%band(b) = .false.               ! the augmented axis block: a sparse LU
         S%dense(b) = S%sz(b) <= H%o%dense_max .and. .not. S%band(b) .and. S%nax(b) == 0
@@ -1874,6 +1969,8 @@ contains
       enddo
       if (S%nax(b) > 0) then
         call aug_block(b)
+      else if (S%btd(b)) then
+        call btd_block(b)
       else if (S%dense(b)) then
         allocate(m(n, n)); m = 0.d0
         do a = 1, n
@@ -2134,6 +2231,86 @@ contains
 
     !> kl, ku of every block in its ascending row order, from the pattern of
     !! sub (first build)
+    !> -vs_pmg_ring_btd: ring block bb as a periodic chain of node blocks, each
+    !! btd_width consecutive ring positions with all their DOF kinds and
+    !! slots (the last takes the remainder). Couplings reach the next node
+    !! block only if they span at most btd_width positions; anything further
+    !! is left out of the factor (btd_block reports it). Not set for a ring
+    !! of fewer than 4 node blocks.
+    subroutine btd_layout(bb)
+      integer, intent(in) :: bb
+      integer :: nn_, a_, q_, f_, nloc
+      integer, allocatable :: bs_(:)
+      associate (L => H%lv(g))
+        nn_ = L%nj / H%o%btd_width
+        nloc = S%sz(bb)
+        if (nn_ < 4 .or. nloc < 1) return
+        allocate(bs_(0:nn_ - 1)); bs_ = 0
+        do a_ = 1, nloc
+          f_ = int(S%gidx(S%off(bb) + a_) / H%ns)             ! level 0: row = DOF * slots + slot
+          q_ = min(L%dJ(f_) / H%o%btd_width, nn_ - 1)
+          bs_(q_) = bs_(q_) + 1
+        enddo
+        if (any(bs_ == 0)) return
+        call btd_plan(S%rg(bb), RS_THOMAS, nn_, bs_)
+        allocate(S%bf(bb)%perm(nloc), S%bf(bb)%nd(nloc), S%bf(bb)%ir(nloc), S%bf(bb)%sc(nloc), &
+                 S%bf(bb)%piv(nloc), S%bf(bb)%a(S%rg(bb)%tot))
+        bs_ = 0
+        do a_ = 1, nloc
+          f_ = int(S%gidx(S%off(bb) + a_) / H%ns)
+          q_ = min(L%dJ(f_) / H%o%btd_width, nn_ - 1)
+          bs_(q_) = bs_(q_) + 1
+          S%bf(bb)%nd(a_) = q_
+          S%bf(bb)%ir(a_) = bs_(q_)
+          S%bf(bb)%perm(a_) = S%rg(bb)%rp(q_) + bs_(q_)
+        enddo
+        S%btd(bb) = .true.
+      end associate
+    end subroutine btd_layout
+
+    !> The block-tridiagonal factor of ring block bb from A's rows (bpos: the
+    !! union position -> block row), scaled to a unit diagonal.
+    subroutine btd_block(bb)
+      integer, intent(in) :: bb
+      real*8, allocatable :: wk(:)
+      real*8 :: dmax, drop, v
+      integer :: a_, c_, j_, info_, nloc
+      integer(8) :: ix
+      nloc = S%sz(bb)
+      allocate(wk(S%rg(bb)%tot)); wk = 0.d0
+      S%bf(bb)%sc = 1.d0
+      do a_ = 1, nloc
+        call MatGetRow(S%sub(1), int(S%upos(S%off(bb) + a_), kind(one)), ncols, cols, vals, ierr)
+        do c_ = 1, int(ncols)
+          if (bpos(int(cols(c_))) == a_ .and. vals(c_) /= 0.d0) S%bf(bb)%sc(a_) = 1.d0 / sqrt(abs(vals(c_)))
+        enddo
+        call MatRestoreRow(S%sub(1), int(S%upos(S%off(bb) + a_), kind(one)), ncols, cols, vals, ierr)
+      enddo
+      dmax = 0.d0; drop = 0.d0
+      do a_ = 1, nloc
+        call MatGetRow(S%sub(1), int(S%upos(S%off(bb) + a_), kind(one)), ncols, cols, vals, ierr)
+        do c_ = 1, int(ncols)
+          j_ = bpos(int(cols(c_)))
+          if (j_ <= 0) cycle
+          v = S%bf(bb)%sc(a_) * vals(c_) * S%bf(bb)%sc(j_)
+          ix = btd_index(S%rg(bb), S%bf(bb)%nd(a_), S%bf(bb)%ir(a_), S%bf(bb)%nd(j_), S%bf(bb)%ir(j_))
+          if (ix == 0) then
+            drop = max(drop, abs(v))
+          else
+            wk(ix) = v
+            dmax = max(dmax, abs(v))
+          endif
+        enddo
+        call MatRestoreRow(S%sub(1), int(S%upos(S%off(bb) + a_), kind(one)), ncols, cols, vals, ierr)
+      enddo
+      call btd_factor(S%rg(bb), wk, S%bf(bb)%piv, info_)
+      if (info_ /= 0) call fatal("a singular ring block (block-tridiagonal factor, -"//trim(H%prefix)//"ring_btd)")
+      call btd_invert(S%rg(bb), wk, S%bf(bb)%piv)
+      S%bf(bb)%a = real(wk, rk_ring)
+      S%btd_drop = max(S%btd_drop, drop / max(dmax, tiny(1.d0)))
+      deallocate(wk)
+    end subroutine btd_block
+
     subroutine band_widths()
       integer, allocatable :: bp(:)
       integer :: bb, nn, aa, cc, j_
@@ -2188,6 +2365,8 @@ contains
         call dgbtrs("N", n, S%kl(b), S%ku(b), 1, S%lu(S%loff(b) + 1), 2 * S%kl(b) + S%ku(b) + 1, &
                     S%piv(S%off(b) + 1), wa(S%off(b) + 1), n, info)
         fl = fl + 2.d0 * dble(n) * dble(2 * S%kl(b) + S%ku(b) + 1)
+      else if (S%btd(b)) then
+        call btd_apply(S%rg(b), S%bf(b), n, wa(S%off(b) + 1 : S%off(b) + n))
       else
         cycle
       endif
@@ -2195,7 +2374,7 @@ contains
     enddo
     !$omp end parallel do
     do b = 0, S%nb - 1
-      if (S%dense(b) .or. S%band(b)) cycle
+      if (S%dense(b) .or. S%band(b) .or. S%btd(b)) cycle
       n = S%sz(b)
       call VecGetArray(S%vb(b), va, ierr)
       va(1:n) = wa(S%off(b) + 1 : S%off(b) + n)
@@ -2281,6 +2460,48 @@ contains
     if (nsp_g > 0) write(*,'(A,I0,A,I0,A)') trim(tg)//" level 0: ", nsp_g, &
       " block(s) above ", H%o%dense_max, " rows on sparse LU"
   end subroutine report
+
+  !> x = (ring block)^-1 x by its block-tridiagonal factor (in the solver's kind; the scaling around it).
+  subroutine btd_apply(rg, F, n, x)
+    type(btd_ring), intent(in) :: rg
+    type(btdfac_t), intent(in) :: F
+    integer, intent(in) :: n
+    real*8, intent(inout) :: x(n)
+    real(rk_ring) :: t(n)
+    integer :: a
+    do a = 1, n
+      t(F%perm(a)) = real(F%sc(a) * x(a), rk_ring)
+    enddo
+    call btd_solve_sp(rg, F%a, F%piv, t)
+    do a = 1, n
+      x(a) = F%sc(a) * dble(t(F%perm(a)))
+    enddo
+  end subroutine btd_apply
+
+  !> The ring cycle's report: blocks, their sizes and solvers.
+  subroutine report_ring(label)
+    character(len=*), intent(in) :: label
+    integer :: v(3), vs(3), mx, mxs, nbd, nbt, nbts
+    real*8 :: dr
+    PetscErrorCode :: ierr
+    v = [H%as(0)%nb, H%as(0)%nsparse, count(H%as(0)%band)]
+    nbt = count(H%as(0)%btd)
+    call MPI_Allreduce(nbt, nbts, 1, MPI_INTEGER, MPI_SUM, H%comm, ierr)
+    call MPI_Allreduce(H%as(0)%btd_drop, dr, 1, MPI_DOUBLE_PRECISION, MPI_MAX, H%comm, ierr)
+    if (H%me == 0 .and. nbts > 0) write(*,'(A,I0,A,I0,A,ES9.2)') "[Physics PC]   "//trim(H%tag)//": ", nbts, &
+      " ring blocks on the periodic block-tridiagonal solver, node blocks of ", H%o%btd_width, &
+      " ring positions; largest entry left out / largest ", dr
+    mx = 0
+    if (H%as(0)%nb > 0) mx = maxval(H%as(0)%sz)
+    call MPI_Allreduce(v, vs, 3, MPI_INTEGER, MPI_SUM, H%comm, ierr)
+    call MPI_Allreduce(mx, mxs, 1, MPI_INTEGER, MPI_MAX, H%comm, ierr)
+    nbd = vs(3)
+    if (H%me /= 0) return
+    write(*,'(A,A,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A)') "[Physics PC]   "//trim(H%tag)//" (", trim(label), &
+      "): ring cycle, FGMRES on additive Schwarz of ", vs(1), " blocks (axis block rings 0..", H%o%axis_rings, &
+      ", then "//trim(blocks_name(H%o%blocks))//" blocks), ", H%lv(0)%n * H%ns, " rows, largest block ", mxs, &
+      " rows; ", vs(2), " on sparse LU, ", nbd, " on band LU, the rest dense"
+  end subroutine report_ring
 
   !> -vs_pmg_test: CG with one V-cycle as preconditioner, the true residual
   !! norm, a random right-hand side in [-1, 1] and a zero start, to 1e-10;
