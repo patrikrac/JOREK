@@ -32,6 +32,13 @@ module mod_petsc_pc_physics_ctx
     !! check.
     Mat :: M_eta, K_eta, K_1
     logical :: eta_ready = .false., k1_ready = .false., k1_done = .false.
+    !> -vs_kpar: the line bending as one form, K_par = int beta(v) beta(w) R /
+    !! xjac (pc_elt_matrix_eta's ELM_p; model199), with M_eta and K_eta
+    Mat :: K_par
+    !> and the commuted bending's resistive term as one form, N_res = theta dt
+    !! (eta_T / R grad(rho0 R^4 v), grad w) (model600; zero from model199)
+    Mat :: N_res
+    logical :: kpar_ready = .false.
   end type type_physics_pc_ctx
 
   type(type_physics_pc_ctx), save :: g_ctx
