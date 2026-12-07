@@ -178,14 +178,15 @@ contains
   !! every call, and K_1 on the first (the self-check of the first build), in
   !! the same element pass. With moments (vs_lumped's -vs_bending moments)
   !! the moment form K_mom and the axis block's G_in and M_in on every call,
-  !! in the same pass.
+  !! in the same pass; with -vs_moment_damp also the resistive axis block's
+  !! K_in and E_in, and K_mom damped with -vs_moment_damp lin.
   subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta, kpar, moments)
     use construct_pc_matrix_mod, only: construct_pc_element_matrices, construct_bc_diagonal
     use data_structure,  only: type_SP_MATRIX
     use mod_simulation_data, only: type_MHD_SIM
     use phys_module, only: eliminate_boundary_dofs
     use mod_pc_pressure_mass, only: pm_on, pm_n_pts, pm_n_clip
-    use mod_petsc_pc_vs, only: vs_mom_inner, vs_mom_weight
+    use mod_petsc_pc_vs, only: vs_mom_inner, vs_mom_weight, vs_mom_damp
     !> the penalty of the Jacobian's boundary rows (mod_boundary_conditions)
     real*8, parameter :: D_PENALTY = 1.d12
 
@@ -265,9 +266,25 @@ contains
         call petsc_create_pc_matrix(g_ctx%G_in, a_mat, 1)
         call petsc_create_pc_matrix(g_ctx%M_in, a_mat, 1)
       endif
-      call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
-                                         M_rho=g_ctx%M_rho, d_bc=d, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
-                                         M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight)
+      if (vs_mom_damp /= 0) then
+        ! -vs_moment_damp: the resistive axis block's K_in and E_in too
+        if (g_ctx%mdamp_ready) then
+          PetscCallA(MatZeroEntries(g_ctx%K_in, ierr))
+          PetscCallA(MatZeroEntries(g_ctx%E_in, ierr))
+        else
+          call petsc_create_pc_matrix(g_ctx%K_in, a_mat, 1)
+          call petsc_create_pc_matrix(g_ctx%E_in, a_mat, 1)
+        endif
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
+                                           M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight, &
+                                           K_in=g_ctx%K_in, E_in=g_ctx%E_in, mom_damp=vs_mom_damp)
+        g_ctx%mdamp_ready = .true.
+      else
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
+                                           M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight)
+      endif
       g_ctx%mom_ready = .true.
     else
       call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
@@ -283,6 +300,9 @@ contains
     if (my_id == 0) then
       if (eta) then
         write(*,'(A)') "[Physics PC]   M_rho (inertia), M_eta and K_eta (resistive line bending) assembled"
+      else if (moments .and. vs_mom_damp /= 0) then
+        write(*,'(A)') "[Physics PC]   M_rho (inertia), K_mom, G_in, M_in, K_in and E_in (moment form of the line "// &
+                       "bending, -vs_moment_damp) assembled"
       else if (moments) then
         write(*,'(A)') "[Physics PC]   M_rho (inertia), K_mom, G_in and M_in (moment form of the line bending) assembled"
       else

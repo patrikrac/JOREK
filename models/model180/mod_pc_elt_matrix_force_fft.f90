@@ -69,7 +69,7 @@ subroutine pc_elt_matrix_eta(element, nodes, ELM_m, ELM_k, ELM_h, ELM_p)
 end subroutine pc_elt_matrix_eta
 
 !> The moment form of the line bending of vs_lumped (model199 only): the common interface.
-subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
+subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM, damp, ELM_r)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
@@ -81,8 +81,11 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
   logical,            intent(in) :: inner
   real*8,             intent(in) :: weight
   real*8, dimension(n_tor*n_vertex_max*n_degrees, n_tor*n_vertex_max*n_degrees, 3), intent(out) :: ELM
+  integer,            intent(in), optional :: damp
+  real*8, dimension(n_tor*n_vertex_max*n_degrees, n_tor*n_vertex_max*n_degrees, 2), intent(out), optional :: ELM_r
 
   ELM = 0.d0
+  if (present(ELM_r)) ELM_r = 0.d0
   write(*,'(A)') "[Physics PC] FATAL: model180 has no moment form of the line bending for the vorticity-space Schur PC"
   stop 1
 

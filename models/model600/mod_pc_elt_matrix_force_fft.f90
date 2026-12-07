@@ -568,13 +568,23 @@ end subroutine pc_elt_matrix_eta
 !!     ELM(:,:,2) = G(v, w) = int v beta(w) ds dt          (B_12's integrand)
 !!     ELM(:,:,3) = M(v, w) = int v w xjac / R ds dt       (B_33's weight)
 !! The toroidal channels through the FFT scatter, as K_par's.
-subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
+!! With damp (-vs_moment_damp, mod_pc_moment_damp's MD_*; absent: MD_NONE,
+!! the form above), as model199's routine, with model600's coefficients of
+!! -B_13 (md_coefs below, those of pc_elt_matrix_eta):
+!!   inner and damp /= MD_NONE: also ELM_r(:,:,1) = K(v, w) = int grad v . grad w
+!!     xjac / R ds dt (B_31's weight) and ELM_r(:,:,2) = E(v, w) = -B_13 = theta dt
+!!     int (eta_T v w / R + eta_num_T grad v . grad w) xjac ds dt, for the resistive
+!!     axis block G' (M + K M^-1 E / opz)^-1 G
+!!   not inner and damp == MD_LIN: ELM(:,:,1) = the damped moments F' W F of
+!!     mod_pc_moment_damp (W per toroidal plane) in the place of K_mom
+subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM, damp, ELM_r)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
   use gauss
   use basis_at_gaussian
   use phys_module
+  use mod_pc_moment_damp, only: MD_NONE, MD_LIN, MD_NY, md_elem_t, md_setup, md_weight
 
   implicit none
 
@@ -583,9 +593,11 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
   logical,            intent(in) :: inner
   real*8,             intent(in) :: weight
   real*8, dimension(DFV, DFV, 3), intent(out) :: ELM
+  integer,            intent(in), optional :: damp
+  real*8, dimension(DFV, DFV, 2), intent(out), optional :: ELM_r
 
   !> the channels on the planes: moments: none, d_phi on w, on v, on both;
-  !! inner: G without and with d_phi on w, M
+  !! inner: G without and with d_phi on w, M (and with damp K, E)
   real*8, allocatable :: Ep(:,:,:,:)
   real*8, dimension(n_gauss, n_gauss) :: x_g, x_s, x_t, y_s, y_t, xj, cph
   real*8, dimension(n_plane, n_gauss, n_gauss) :: ps_s, ps_t   !< psi0's s, t derivatives on the planes
@@ -597,12 +609,27 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
   real*8  :: wst, thdt, sz, hk, wfac, xi
   real*8     :: in_fft(1:n_plane)
   complex*16 :: out_fft(1:n_plane)
+  !> damp: theta dt eta_T and theta dt eta_num_T on the planes; the moments F of
+  !! beta's two parts against Y (rows) and W F; the element's pieces of S
+  integer :: dmp, info
+  real*8, allocatable :: ceta(:,:,:), cnum(:,:,:)
+  real*8 :: fa(MD_NY, NFV), fc(MD_NY, NFV), wa(MD_NY, NFV), wc(MD_NY, NFV), wd(MD_NY, MD_NY)
+  real*8 :: f_x(NFV), f_y(NFV), opz, wk, we
+  type(md_elem_t) :: md
 
   ELM  = 0.d0
+  dmp  = MD_NONE
+  if (present(damp)) dmp = damp
+  if (present(ELM_r)) ELM_r = 0.d0
   thdt = time_evol_theta * tstep
   nch  = merge(3, 4, inner)
+  if (inner .and. dmp /= MD_NONE) nch = 5
   allocate(Ep(n_plane, NFV, NFV, nch))
   Ep = 0.d0
+  if (dmp /= MD_NONE .and. (inner .or. dmp == MD_LIN)) then
+    allocate(ceta(n_plane, n_gauss, n_gauss), cnum(n_plane, n_gauss, n_gauss))
+    call md_coefs(element, nodes, ceta, cnum)
+  endif
 
   x_g = 0.d0; x_s = 0.d0; x_t = 0.d0; y_s = 0.d0; y_t = 0.d0; ps_s = 0.d0; ps_t = 0.d0
   do i = 1, n_vertex_max
@@ -663,6 +690,70 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
         enddo
       enddo
     enddo
+    if (dmp /= MD_NONE) then
+      ! the resistive axis block: K (B_31's form) and E = -B_13 (pc_elt_matrix_eta's M_eta + K_1)
+      do ms = 1, n_gauss
+        do mt = 1, n_gauss
+          wst = wgauss(ms) * wgauss(mt)
+          do q = 1, NFV
+            f_x(q) = (  y_t(ms,mt) * f_s(q,ms,mt) - y_s(ms,mt) * f_t(q,ms,mt) ) / xj(ms,mt)
+            f_y(q) = (- x_t(ms,mt) * f_s(q,ms,mt) + x_s(ms,mt) * f_t(q,ms,mt) ) / xj(ms,mt)
+          enddo
+          do mp = 1, n_plane
+            do j = 1, NFV
+              do i = 1, NFV
+                wk = (f_x(i) * f_x(j) + f_y(i) * f_y(j)) * xj(ms,mt)
+                we = ceta(mp,ms,mt) * f_v(i,ms,mt) * f_v(j,ms,mt) / x_g(ms,mt) * xj(ms,mt) + cnum(mp,ms,mt) * wk
+                Ep(mp,i,j,4) = Ep(mp,i,j,4) + wst * wk / x_g(ms,mt)
+                Ep(mp,i,j,5) = Ep(mp,i,j,5) + wst * we
+              enddo
+            enddo
+          enddo
+        enddo
+      enddo
+    endif
+  else if (dmp == MD_LIN) then
+    ! the damped moments: per plane W = T S^-1 T (mod_pc_moment_damp) and F' W F
+    opz = 1.d0 + time_evol_zeta * 2.d0 * tstep / (tstep + tstep_prev)
+    call md_setup(md, x_g, x_s, x_t, y_s, y_t, f_v, f_s, f_t, any(cnum /= 0.d0), info)
+    if (info /= 0) then
+      write(*,'(A,I0)') "[Physics PC] FATAL: -vs_moment_damp: the mass matrix of an element outside the axis "// &
+        "block is not positive definite (an element at the axis: -vs_moment_axis >= 1), info ", info
+      stop 1
+    endif
+    ! the moments of beta's toroidal part (the same on every plane)
+    fc = 0.d0
+    do ms = 1, n_gauss
+      do mt = 1, n_gauss
+        do q = 1, NFV
+          fc(2*ms-1,q) = fc(2*ms-1,q) + wgauss(ms) * thdt * wgauss(mt) * tf(mt,1) * cph(ms,mt) * f_v(q,ms,mt)
+          fc(2*ms,  q) = fc(2*ms,  q) + wgauss(ms) * thdt * wgauss(mt) * tf(mt,2) * cph(ms,mt) * f_v(q,ms,mt)
+        enddo
+      enddo
+    enddo
+    do mp = 1, n_plane
+      fa = 0.d0
+      do ms = 1, n_gauss
+        do mt = 1, n_gauss
+          do q = 1, NFV
+            bp(q) = - (ps_s(mp,ms,mt) * f_t(q,ms,mt) - ps_t(mp,ms,mt) * f_s(q,ms,mt))
+            fa(2*ms-1,q) = fa(2*ms-1,q) + wgauss(ms) * thdt * wgauss(mt) * tf(mt,1) * bp(q)
+            fa(2*ms,  q) = fa(2*ms,  q) + wgauss(ms) * thdt * wgauss(mt) * tf(mt,2) * bp(q)
+          enddo
+        enddo
+      enddo
+      call md_weight(md, ceta(mp,:,:), cnum(mp,:,:), opz, weight, wd, info)
+      if (info /= 0) then
+        write(*,'(A,I0)') "[Physics PC] FATAL: -vs_moment_damp: an element's S is singular, dgesv info ", info
+        stop 1
+      endif
+      wa = matmul(wd, fa)
+      wc = matmul(wd, fc)
+      Ep(mp,:,:,1) = matmul(transpose(fa), wa)
+      Ep(mp,:,:,2) = matmul(transpose(fa), wc)
+      Ep(mp,:,:,3) = matmul(transpose(fc), wa)
+      Ep(mp,:,:,4) = matmul(transpose(fc), wc)
+    enddo
   else
     ! at each Gauss point across: the two moments along t of beta's parts
     do ms = 1, n_gauss
@@ -711,6 +802,14 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
         in_fft = Ep(1:n_plane,i,j,3)
         call fft_plane(in_fft, out_fft)
         call scatter_fft_to_elm(out_fft, i, j, ELM(:,:,3), DFV)
+        if (nch == 5 .and. present(ELM_r)) then
+          in_fft = Ep(1:n_plane,i,j,4)
+          call fft_plane(in_fft, out_fft)
+          call scatter_fft_to_elm(out_fft, i, j, ELM_r(:,:,1), DFV)
+          in_fft = Ep(1:n_plane,i,j,5)
+          call fft_plane(in_fft, out_fft)
+          call scatter_fft_to_elm(out_fft, i, j, ELM_r(:,:,2), DFV)
+        endif
       else
         in_fft = Ep(1:n_plane,i,j,1)
         call fft_plane(in_fft, out_fft)
@@ -729,7 +828,9 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
   enddo
   ! the scatter accumulates each (row, col) pair twice (as mod_elt_matrix_fft)
   ELM = 0.5d0 * ELM
+  if (nch == 5 .and. present(ELM_r)) ELM_r = 0.5d0 * ELM_r
   deallocate(Ep)
+  if (allocated(ceta)) deallocate(ceta, cnum)
 
 contains
 
@@ -744,5 +845,73 @@ contains
   end subroutine fft_plane
 
 end subroutine pc_elt_matrix_moments
+
+!> The coefficients of -B_13 for the resistive damping of the moment form
+!! (pc_elt_matrix_moments with damp), at the Gauss points on the toroidal
+!! planes, as pc_elt_matrix_eta forms them (the model's resistivity and
+!! hyper_resistivity with T0, corr_neg_temp(T0), the Coulomb logarithm from
+!! rho0, Z_eff = 1, psi_N = get_psi_n(psi0, Z)): ceta = theta dt eta_T, cnum =
+!! theta dt eta_num_T.
+subroutine md_coefs(element, nodes, ceta, cnum)
+
+  use mod_parameters
+  use data_structure, only: type_element, type_node
+  use gauss
+  use basis_at_gaussian
+  use phys_module
+  use corr_neg, only: corr_neg_temp, corr_neg_dens
+  use equil_info, only: get_psi_n
+  use mod_plasma_functions, only: coulomb_log_ei, resistivity, hyper_resistivity
+
+  implicit none
+
+  type(type_element), intent(in) :: element
+  type(type_node),    intent(in) :: nodes(n_vertex_max)
+  real*8, dimension(n_plane, n_gauss, n_gauss), intent(out) :: ceta, cnum
+
+  real*8, dimension(n_gauss, n_gauss) :: y_g
+  !> psi0 (1), rho0 (2) and T0 (3) on the planes
+  real*8, dimension(n_plane, 3, n_gauss, n_gauss) :: eq_g
+  integer, parameter :: vst(3) = [var_psi, var_rho, var_T]
+  integer :: i, j, k, ms, mt, mp, in
+  real*8  :: thdt, T0, T0_corr, r0, r0_corr, lnA, eta_T, eta_num_T, psi_norm
+
+  thdt = time_evol_theta * tstep
+  y_g = 0.d0; eq_g = 0.d0
+  do i = 1, n_vertex_max
+    do j = 1, n_degrees
+      do ms = 1, n_gauss
+        do mt = 1, n_gauss
+          y_g(ms,mt) = y_g(ms,mt) + nodes(i)%x(1,j,2) * element%size(i,j) * H(i,j,ms,mt)
+          do k = 1, 3
+            do in = 1, n_tor
+              do mp = 1, n_plane
+                eq_g(mp,k,ms,mt) = eq_g(mp,k,ms,mt) + nodes(i)%values(in,j,vst(k)) * element%size(i,j) &
+                                   * H(i,j,ms,mt) * HZ(in,mp)
+              enddo
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+  enddo
+  do ms = 1, n_gauss
+    do mt = 1, n_gauss
+      do mp = 1, n_plane
+        T0      = eq_g(mp,3,ms,mt)
+        T0_corr = corr_neg_temp(T0)
+        r0      = eq_g(mp,2,ms,mt)
+        r0_corr = corr_neg_dens(r0)
+        call coulomb_log_ei(T0, T0_corr, r0, r0_corr, 0.d0, 0.d0, 0.d0, lnA)
+        call resistivity(eta, T0, T0_corr, T_max_eta, T_0, 1.d0, lnA, eta_T)
+        psi_norm = get_psi_n(eq_g(mp,1,ms,mt), y_g(ms,mt))
+        call hyper_resistivity(T0, T0_corr, T_0, psi_norm, eta_num_T)
+        ceta(mp,ms,mt) = thdt * eta_T
+        cnum(mp,ms,mt) = thdt * eta_num_T
+      enddo
+    enddo
+  enddo
+
+end subroutine md_coefs
 
 end module mod_pc_elt_matrix_force_fft

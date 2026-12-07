@@ -166,6 +166,50 @@
 !!              on a polar grid when physics_pc_sf_pair_w is gmg; with lu the
 !!              exact solve. With psi0's harmonics G_A couples the families:
 !!              those entries are left out (the first build reports them).
+!!              RESISTIVE DAMPING (-vs_moment_damp axis | lin, an opt-in;
+!!              studies/vs_moment/resistive, its rmo.py forms "rcomp k" and
+!!              "damp lin k", papers/moment_form/note.tex): the exact
+!!              resistive bending is -B_23 S^-1 B_12 / opz with S = B_33 -
+!!              B_31 B_11^-1 B_13 = M + K M^-1 E / opz (M = B_33 = (v, w /
+!!              R), K = B_31 = (grad v, grad w / R), E = -B_13 = theta dt
+!!              ((eta_T v, w / R) + (eta_num_T grad v, grad w)), B_11 = opz
+!!              B_33 at rest). Both levels keep P's pattern:
+!!                axis  L_ax = G_A' S_A^-1 G_A / opz, S_A = M_A + K_A M_A^-1
+!!                      E_A / opz with K and E integrated on the axis
+!!                      block's elements alone (K_in, E_in of the element
+!!                      routine; the exact S of the C1 space restricted to
+!!                      these elements, natural boundary at the cut), by LU
+!!                      per family; the other elements keep K_mom
+!!                lin   the axis block above, and on the other elements the
+!!                      damped moments (modelPC/mod_pc_moment_damp): per
+!!                      element and toroidal plane, with F the 8 moments of
+!!                      beta against Y = {l_k(s) q(t)}, l_k the Lagrange
+!!                      functions of the 4 Gauss points across, q = 1 and
+!!                      xi^3, F' W_e F with W_e = T S_e^-1 T, T = diag(1,
+!!                      (W / 7)^1/2) per k (W = -vs_moment_weight), S_e =
+!!                      Gamma_e + (K_e + Q_e) / opz: Gamma_e the Gram
+!!                      matrix of Y (weight J / R),
+!!                      K_e = theta dt (eta_T grad y~, grad y~ / R) and Q_e
+!!                      = (K M^-1 K_1)_e(y~, y~) with the element matrices
+!!                      (hyper-resistivity, K_1 = theta dt (eta_num_T grad
+!!                      v, grad w)) of the functions y~ = l_k(s) and c_k
+!!                      l_k(s) xi (xi in the place of xi^3, c_k the norm of
+!!                      the xi^3 function). Without resistivity S_e =
+!!                      Gamma_e: the moments with Y's exact Gram matrix, not
+!!                      K_mom's diagonal one (1 and 1/7 times int J / R dt).
+!!              eta_T and eta_num_T are the model's (model199 and model600, as
+!!              pc_elt_matrix_eta); per plane, so a T0 with harmonics enters
+!!              plane by plane (K_A's and E_A's entries between the families
+!!              are left out). Limits: the element-local damping fails where
+!!              tau eta / h^2 > 0.1 outside the axis block (the mean of D
+!!              omega in an element is not damped), i.e. with eta(T) at a
+!!              cold wall (a WARNING with eta_T_dependent; no wall block in
+!!              this version); polar grids; -vs_moment_axis >= 1; the
+!!              hyper-resistive terms (Q_e; K_A M_A^-1 E_A) and a varying eta
+!!              make P not symmetric (L_ax is not symmetrised then). -vs_dump
+!!              writes K_in, E_in, B_11, B_13, B_31 in addition. The element
+!!              matrices K_in and E_in are stored on the full pattern (zero
+!!              outside the axis block).
 !! P_lumped's boundary rows lose their columns in both boundary modes (M_rho
 !! keeps them), so that the stored matrix is the symmetric one; the first
 !! build reports its skew part.
@@ -257,6 +301,11 @@
 !!                                     with all nodes on the rings 0..k (default
 !!                                     3; 0: no axis block, the moments
 !!                                     everywhere)
+!!   -vs_moment_damp none | axis | lin moments: the resistive damping (above):
+!!                                     none (default, the ideal form), axis
+!!                                     (the resistive axis block alone), lin
+!!                                     (and the damped moments on the other
+!!                                     elements); needs -vs_moment_axis >= 1
 !!   -vs_commuted_sym <bool>           commuted: sym(V X_M E) in G, or the
 !!                                     product itself (default false)
 !!   -vs_commuted_e sym | jac          commuted: E = S_s - B_33 (default sym),
@@ -431,6 +480,7 @@ module mod_petsc_pc_vs
   use mod_petsc_pc_spdmg, only: SPDMG_PV, SPDMG_P, spdmg_set_axis
   use mod_petsc_pc_axis_schur, only: axk_set, axk_lu_nnz, axk_rank, axs_shell, axs_axis_mult, axa_new, axa_setup, &
        axa_set_pc, axa_factor_nnz
+  use mod_pc_moment_damp, only: MD_NONE, MD_AXIS, MD_LIN
   implicit none
   private
 
@@ -534,6 +584,13 @@ module mod_petsc_pc_vs
   real*8, save, public, protected :: vs_mom_weight = 14.d0
   logical, allocatable, save, public, protected :: vs_mom_inner(:)
   type(sf_op_t), save :: o_kmom, o_gin, o_min
+  !> -vs_moment_damp none | axis | lin (mod_pc_moment_damp's MD_NONE, MD_AXIS,
+  !! MD_LIN; read by the element assembly): the resistive axis block
+  !! G_A' S_A^-1 G_A / opz from K_in and E_in (o_kin, o_ein), and with lin the
+  !! damped moments in K_mom; mom_rb: B_11, B_13, B_31 extracted for -vs_dump
+  integer, save, public, protected :: vs_mom_damp = 0
+  type(sf_op_t), save :: o_kin, o_ein
+  logical, save :: mom_rb = .false.
   Mat, save :: k_mm, l_ax
   PetscInt, allocatable, save :: ax_rows(:)
   integer, allocatable, save :: ax_fam(:)
@@ -676,9 +733,11 @@ contains
   subroutine vs_init(my_id)
     use phys_module, only: physics_pc_sf_pair_psi, physics_pc_sf_pair_w, physics_pc_sf_rho, physics_pc_sf_T, &
                            physics_pc_sf_rtol, physics_pc_sf_harm_couple, physics_pc_sf_mode_split, &
-                           physics_pc_sf_vpar, physics_pc_sf_vpar_stage, n_tht, n_flux
+                           physics_pc_sf_vpar, physics_pc_sf_vpar_stage, n_tht, n_flux, eta_T_dependent, &
+                           eta_num
     use nodes_elements, only: node_list, element_list
     use mod_parameters, only: n_tor, var_T
+    use gauss, only: n_gauss
     use mod_pc_pressure_mass, only: pm_on, pm_gamma, pm_clip, pm_dir, PM_N, PM_T, PM_ISO
     integer, intent(in) :: my_id
     PetscErrorCode :: ierr
@@ -733,7 +792,25 @@ contains
         call PetscOptionsGetInt(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_moment_axis", iv, is_set, ierr)
         if (is_set) mom_k = int(iv)
         if (mom_k < 0) call fatal("-vs_moment_axis must be >= 0")
+        form = "none"
+        call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_moment_damp", form, is_set, ierr)
+        select case (trim(form))
+        case ("none"); vs_mom_damp = MD_NONE
+        case ("axis"); vs_mom_damp = MD_AXIS
+        case ("lin");  vs_mom_damp = MD_LIN
+        case default
+          call fatal("-vs_moment_damp must be none | axis | lin, got '"//trim(form)//"'")
+        end select
+        if (vs_mom_damp /= MD_NONE) then
+          if (mom_k < 1) call fatal("-vs_moment_damp needs the axis block (-vs_moment_axis >= 1): the damped "// &
+                                    "moments do not hold on the elements at the axis")
+          if (n_gauss /= 4) call fatal("-vs_moment_damp needs the 4-point Gauss rule (n_gauss 4): Y has the "// &
+                                       "Lagrange functions of 4 Gauss points")
+        endif
         call moment_rings()
+      else
+        call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_moment_damp", has_opt, ierr)
+        if (has_opt) call fatal("-vs_moment_damp needs -vs_bending moments")
       endif
       if (res_comm) then
         call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_commuted_sym", flag, is_set, ierr)
@@ -1060,8 +1137,25 @@ contains
       else if (lumped .and. bend_mom) then
         write(*,'(A,F6.2,A)') P//"line bending: ideal, moment form (-vs_bending moments): moments of beta along t "// &
                        "against 1 and xi^3, weight ", vs_mom_weight, " (-vs_moment_weight)"
-        write(*,'(A,I0,A,I0,A)') P//"  axis block: G' M^-1 G on the ", count(vs_mom_inner), &
-                       " elements of the rings 0..", mom_k, " (-vs_moment_axis), dense"
+        if (vs_mom_damp == MD_NONE) then
+          write(*,'(A,I0,A,I0,A)') P//"  axis block: G' M^-1 G on the ", count(vs_mom_inner), &
+                         " elements of the rings 0..", mom_k, " (-vs_moment_axis), dense"
+        else
+          write(*,'(A,I0,A,I0,A)') P//"  axis block: resistive, G' (M + K M^-1 E / opz)^-1 G, E = -B_13, on the ", &
+                         count(vs_mom_inner), " elements of the rings 0..", mom_k, " (-vs_moment_axis, "// &
+                         "-vs_moment_damp), dense"
+          if (vs_mom_damp == MD_LIN) then
+            write(*,'(A)') P//"  outer elements: damped moments (-vs_moment_damp lin): per element W = T S^-1 T, "// &
+                           "S = Gamma + (K_eta + K M^-1 K_1) / opz of the functions 1 and xi along t"
+          else
+            write(*,'(A)') P//"  outer elements: the ideal moments (-vs_moment_damp axis)"
+          endif
+          if (eta_T_dependent) write(*,'(A)') P//"WARNING: -vs_moment_damp with eta(T) (eta_T_dependent): the "// &
+            "element-local damping fails where tau eta / h^2 > 0.1 (a cold wall); the wall block that would "// &
+            "cover it is not in this version (studies/vs_moment/resistive, section 5.3)"
+          if (eta_num /= 0.d0 .and. vs_mom_damp == MD_AXIS) write(*,'(A)') P//"  hyper-resistivity: in the "// &
+            "axis block only (-vs_moment_damp axis)"
+        endif
         write(*,'(A,A)') P//"vorticity: ", trim(pname)//" (P_lumped = M_rho + B_24 + K_mom / opz + L_ax)"
       else if (lumped) then
         write(*,'(A)') P//"line bending: ideal, B_33^-1 by its local dual basis Z as X = "// &
@@ -1312,6 +1406,18 @@ contains
       call build_or_fill(o_kmom, [g_ctx%K_mom])
       call build_or_fill(o_gin, [g_ctx%G_in])
       call build_or_fill(o_min, [g_ctx%M_in])
+      if (vs_mom_damp /= MD_NONE) then
+        if (.not. g_ctx%mdamp_ready) call build_fatal("K_in / E_in were never assembled (petsc_assemble_pc_matrices)")
+        call build_or_fill(o_kin, [g_ctx%K_in])
+        call build_or_fill(o_ein, [g_ctx%E_in])
+        ! B_11, B_13, B_31 for the dump alone (the offline reference fits its factors to them)
+        if (first) mom_rb = len_trim(dump_pre) > 0
+        if (mom_rb) then
+          do k = 1, NRB
+            call build_or_fill(o_rb(k), wm)
+          enddo
+        endif
+      endif
     endif
     if (vpar) then
       call build_or_fill(o_v77, wm)
@@ -1669,19 +1775,20 @@ contains
     !! their share. l_ax: the operators' layout, the pattern of the first build.
     subroutine axis_moment_block()
       use mod_petsc_pc_harm, only: pc_global_slot
-      external :: dpotrf, dpotrs, dgemm
+      external :: dpotrf, dpotrs, dgemm, dgetrf, dgetrs
       Vec :: dmv
       PetscScalar, pointer :: dp_(:), mp_(:)
       PetscInt :: rs_, re_, nl_, ng_, mg_, nc_, one_, zero_, q_
       PetscInt, pointer :: cols_(:)
       PetscScalar, pointer :: vals_(:)
       PetscInt, allocatable :: mine_(:), dnz_(:), onz_(:), cix(:)
-      integer, allocatable :: cnt_(:), dsp_(:), pos_(:), nfm(:), nfin(:)
+      integer, allocatable :: cnt_(:), dsp_(:), pos_(:), nfm(:), nfin(:), ipv(:)
       integer :: np_, me_, na, nmine, f, nf_, i_, j_, k_, info, mpierr, ns_, fmax
-      real*8, allocatable :: gf(:,:), mf(:,:), xf(:,:), lf(:,:)
+      real*8, allocatable :: gf(:,:), mf(:,:), xf(:,:), lf(:,:), kf(:,:), ef(:,:), sf(:,:)
       real*8 :: s_cross, s_all
+      logical :: rax
       IS :: isa
-      Mat, pointer :: subg(:), subm(:)
+      Mat, pointer :: subg(:), subm(:), subk(:), sube(:)
 
       one_ = 1; zero_ = 0
       ns_ = int(pc_ntor)
@@ -1756,6 +1863,12 @@ contains
       endif
       call MatCreateSubMatrices(o_gin%mat, one_, [isa], [isa], MAT_INITIAL_MATRIX, subg, ierr)
       call MatCreateSubMatrices(o_min%mat, one_, [isa], [isa], MAT_INITIAL_MATRIX, subm, ierr)
+      ! -vs_moment_damp: the resistive axis block, S_A = M_A + K_A M_A^-1 E_A / opz in M_A's place
+      rax = vs_mom_damp /= MD_NONE
+      if (rax) then
+        call MatCreateSubMatrices(o_kin%mat, one_, [isa], [isa], MAT_INITIAL_MATRIX, subk, ierr)
+        call MatCreateSubMatrices(o_ein%mat, one_, [isa], [isa], MAT_INITIAL_MATRIX, sube, ierr)
+      endif
       call ISDestroy(isa, ierr)
       if (me_ == 0 .and. na > 0) then
         fmax = maxval(ax_fam(1:na))
@@ -1793,6 +1906,54 @@ contains
             enddo
             call MatRestoreRow(subm(1), int(i_ - 1, kind(rs_)), nc_, cols_, vals_, ierr)
           enddo
+          if (rax) then
+            ! the resistive family: K_A, E_A, S_A = M_A + K_A M_A^-1 E_A / opz (the exact
+            ! S = B_33 - B_31 B_11^-1 B_13 of the C1 space of the axis block's elements,
+            ! B_11 = opz B_33 at rest), L = G_A' S_A^-1 G_A / opz by LU; S_A is not
+            ! symmetric with a varying eta or eta_num, L is not symmetrised
+            allocate(kf(nf_, nf_), ef(nf_, nf_), sf(nf_, nf_), ipv(nf_))
+            kf = 0.d0; ef = 0.d0
+            do i_ = 1, na
+              if (ax_fam(i_) /= f) cycle
+              call MatGetRow(subk(1), int(i_ - 1, kind(rs_)), nc_, cols_, vals_, ierr)
+              do k_ = 1, int(nc_)
+                j_ = int(cols_(k_)) + 1
+                if (ax_fam(j_) == f) kf(pos_(i_), pos_(j_)) = vals_(k_)
+              enddo
+              call MatRestoreRow(subk(1), int(i_ - 1, kind(rs_)), nc_, cols_, vals_, ierr)
+              call MatGetRow(sube(1), int(i_ - 1, kind(rs_)), nc_, cols_, vals_, ierr)
+              do k_ = 1, int(nc_)
+                j_ = int(cols_(k_)) + 1
+                if (ax_fam(j_) == f) ef(pos_(i_), pos_(j_)) = vals_(k_)
+              enddo
+              call MatRestoreRow(sube(1), int(i_ - 1, kind(rs_)), nc_, cols_, vals_, ierr)
+            enddo
+            sf = mf
+            call dpotrf('L', nf_, mf, nf_, info)
+            if (info /= 0) then
+              write(*,'(A,I0,A,I0)') "[Physics PC]   FATAL: -vs_bending moments: the axis block's mass M_A is "// &
+                "not positive definite (family ", f, "), dpotrf info ", info
+              call MPI_Abort(MPI_COMM_WORLD, 1, mpierr)
+            endif
+            call dpotrs('L', nf_, nf_, mf, nf_, ef, nf_, info)
+            call dgemm('N', 'N', nf_, nf_, nf_, 1.d0 / sf_opz(), kf, nf_, ef, nf_, 1.d0, sf, nf_)
+            call dgetrf(nf_, nf_, sf, nf_, ipv, info)
+            if (info /= 0) then
+              write(*,'(A,I0,A,I0)') "[Physics PC]   FATAL: -vs_moment_damp: the axis block's S_A is singular "// &
+                "(family ", f, "), dgetrf info ", info
+              call MPI_Abort(MPI_COMM_WORLD, 1, mpierr)
+            endif
+            xf = gf
+            call dgetrs('N', nf_, nf_, sf, nf_, ipv, xf, nf_, info)
+            call dgemm('T', 'N', nf_, nf_, nf_, 1.d0 / sf_opz(), gf, nf_, xf, nf_, 0.d0, lf, nf_)
+            call PetscLogFlops(dble(nf_)**3 / 3.d0 + 2.d0 * dble(nf_)**3 + 2.d0 * dble(nf_)**3 / 3.d0 + &
+                               4.d0 * dble(nf_)**3, ierr)
+            ! MatSetValues reads its values row by row: the transpose of the column-major lf
+            xf = transpose(lf)
+            call MatSetValues(l_ax, int(nf_, kind(rs_)), cix, int(nf_, kind(rs_)), cix, xf, INSERT_VALUES, ierr)
+            deallocate(gf, mf, xf, lf, cix, kf, ef, sf, ipv)
+            cycle
+          endif
           call dpotrf('L', nf_, mf, nf_, info)
           if (info /= 0) then
             write(*,'(A,I0,A,I0)') "[Physics PC]   FATAL: -vs_bending moments: the axis block's mass M_A is "// &
@@ -1812,9 +1973,16 @@ contains
         if (first) write(*,'(A,I0,A,I0,A,I0,A,ES9.2,A)') "[Physics PC]   moment form: axis block L_ax on the "// &
           "rings 0..", mom_k, ": ", na, " rows in ", fmax + 1, " families; G_A between the families ", &
           sqrt(s_cross / max(s_all, tiny(1.d0))), " of |G_A|_F (left out)"
+        if (first .and. rax) write(*,'(A)') "[Physics PC]   moment form: the axis block is resistive "// &
+          "(-vs_moment_damp): G_A' S_A^-1 G_A / opz, S_A = M_A + K_A M_A^-1 E_A / opz, E_A = -B_13 on the axis "// &
+          "block's elements; K_A's and E_A's entries between the families left out"
       endif
       call MatDestroySubMatrices(one_, subg, ierr)
       call MatDestroySubMatrices(one_, subm, ierr)
+      if (rax) then
+        call MatDestroySubMatrices(one_, subk, ierr)
+        call MatDestroySubMatrices(one_, sube, ierr)
+      endif
       call MatAssemblyBegin(l_ax, MAT_FINAL_ASSEMBLY, ierr)
       call MatAssemblyEnd(l_ax, MAT_FINAL_ASSEMBLY, ierr)
     end subroutine axis_moment_block
@@ -2535,6 +2703,14 @@ contains
         call view_mat(l_ax, trim(pre)//"_Lax.petsc")
         call view_mat(o_gin%mat, trim(pre)//"_Gin.petsc")
         call view_mat(o_min%mat, trim(pre)//"_Min.petsc")
+        if (vs_mom_damp /= MD_NONE) then
+          ! -vs_moment_damp: the resistive axis block's K_in, E_in, and B_11, B_13, B_31
+          call view_mat(o_kin%mat, trim(pre)//"_Kin.petsc")
+          call view_mat(o_ein%mat, trim(pre)//"_Ein.petsc")
+          call view_mat(o_rb(RB_11)%mat, trim(pre)//"_B11.petsc")
+          call view_mat(o_rb(RB_13)%mat, trim(pre)//"_B13.petsc")
+          call view_mat(o_rb(RB_31)%mat, trim(pre)//"_B31.petsc")
+        endif
       else
         call view_mat(z_j, trim(pre)//"_X.petsc")
       endif
@@ -3119,6 +3295,9 @@ contains
       o_kmom%label = "K_mom"; o_kmom%nf = 1; o_kmom%tag = NDIAG + NCB + NRB + 4 + NVC + 5; o_kmom%wid(1, 1) = 1
       o_gin%label = "G_in"; o_gin%nf = 1; o_gin%tag = NDIAG + NCB + NRB + 4 + NVC + 6; o_gin%wid(1, 1) = 1
       o_min%label = "M_in"; o_min%nf = 1; o_min%tag = NDIAG + NCB + NRB + 4 + NVC + 7; o_min%wid(1, 1) = 1
+      ! -vs_moment_damp: the W sources K_in, E_in alone
+      o_kin%label = "K_in"; o_kin%nf = 1; o_kin%tag = NDIAG + NCB + NRB + 4 + NVC + 8; o_kin%wid(1, 1) = 1
+      o_ein%label = "E_in"; o_ein%nf = 1; o_ein%tag = NDIAG + NCB + NRB + 4 + NVC + 9; o_ein%wid(1, 1) = 1
       ! v_par: B_77 and the couplings B_57, B_67 (V's column in the rho and
       ! T rows), B_71, B_72 (V's row); tags after K_1's (K_eta's + 1)
       ! the psi predictor's B_21; tag after v_par's

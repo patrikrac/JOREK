@@ -44,6 +44,11 @@ module mod_petsc_pc_physics_ctx
     !! block, and on the elements inside it G = (v, beta(w)) and M = (v, w / R)
     Mat :: K_mom, G_in, M_in
     logical :: mom_ready = .false.
+    !> with -vs_moment_damp: on the axis block's elements K = (grad v, grad w
+    !! / R) and E = -B_13 (theta dt (eta_T v, w / R) + theta dt (eta_num_T grad
+    !! v, grad w)), for the resistive axis block
+    Mat :: K_in, E_in
+    logical :: mdamp_ready = .false.
   end type type_physics_pc_ctx
 
   type(type_physics_pc_ctx), save :: g_ctx
