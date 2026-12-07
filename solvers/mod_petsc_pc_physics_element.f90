@@ -77,7 +77,7 @@ contains
     use mod_petsc_pc_physics_ctx, only: physics_pc_method_id, PC_METHOD_SF, PC_METHOD_VS_IDEAL, &
                                         PC_METHOD_VS_RESISTIVE, PC_METHOD_VS_LUMPED, PC_METHOD_VS_ALFVEN, &
                                         PC_METHOD_VS_MONO, physics_pc_elements_t, physics_pc_elements
-    use mod_petsc_pc_vs, only: vs_init, vs_wants_eta, vs_wants_kpar
+    use mod_petsc_pc_vs, only: vs_init, vs_wants_eta, vs_wants_kpar, vs_wants_moments
     use mod_petsc_pc_vs_alfven, only: vsa_init
     use mod_petsc_pc_vs_mono, only: vsm_init
 
@@ -103,7 +103,7 @@ contains
     need = physics_pc_elements()
     if (need%w)     call assemble_w(my_id, local_elms, n_local_elms, a_mat, mhd_sim, need%w_vpar)
     if (need%m_rho) call assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, vs_wants_eta(), &
-                                              vs_wants_kpar())
+                                              vs_wants_kpar(), vs_wants_moments())
   end subroutine petsc_assemble_pc_matrices
 
 
@@ -176,13 +176,16 @@ contains
   !! operators built on them carry penalty rows where the Jacobian does.
   !! With eta (vs_lumped's resistive line bending) also M_eta and K_eta on
   !! every call, and K_1 on the first (the self-check of the first build), in
-  !! the same element pass.
-  subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta, kpar)
+  !! the same element pass. With moments (vs_lumped's -vs_bending moments)
+  !! the moment form K_mom and the axis block's G_in and M_in on every call,
+  !! in the same pass.
+  subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta, kpar, moments)
     use construct_pc_matrix_mod, only: construct_pc_element_matrices, construct_bc_diagonal
     use data_structure,  only: type_SP_MATRIX
     use mod_simulation_data, only: type_MHD_SIM
     use phys_module, only: eliminate_boundary_dofs
     use mod_pc_pressure_mass, only: pm_on, pm_n_pts, pm_n_clip
+    use mod_petsc_pc_vs, only: vs_mom_inner, vs_mom_weight
     !> the penalty of the Jacobian's boundary rows (mod_boundary_conditions)
     real*8, parameter :: D_PENALTY = 1.d12
 
@@ -193,6 +196,7 @@ contains
     type(type_MHD_SIM),   intent(in) :: mhd_sim
     logical,              intent(in) :: eta
     logical,              intent(in) :: kpar     !< with eta: K_par too (-vs_kpar)
+    logical,              intent(in) :: moments  !< without eta: K_mom, G_in, M_in (-vs_bending moments)
     PetscErrorCode :: ierr
     real*8 :: d
     logical :: want_k1
@@ -250,6 +254,21 @@ contains
       endif
       g_ctx%eta_ready = .true.
       if (kpar) g_ctx%kpar_ready = .true.
+    else if (moments) then
+      ! created once, refilled: their patterns are those of every build
+      if (g_ctx%mom_ready) then
+        PetscCallA(MatZeroEntries(g_ctx%K_mom, ierr))
+        PetscCallA(MatZeroEntries(g_ctx%G_in, ierr))
+        PetscCallA(MatZeroEntries(g_ctx%M_in, ierr))
+      else
+        call petsc_create_pc_matrix(g_ctx%K_mom, a_mat, 1)
+        call petsc_create_pc_matrix(g_ctx%G_in, a_mat, 1)
+        call petsc_create_pc_matrix(g_ctx%M_in, a_mat, 1)
+      endif
+      call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                         M_rho=g_ctx%M_rho, d_bc=d, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
+                                         M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight)
+      g_ctx%mom_ready = .true.
     else
       call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
                                          M_rho=g_ctx%M_rho, d_bc=d)
@@ -264,6 +283,8 @@ contains
     if (my_id == 0) then
       if (eta) then
         write(*,'(A)') "[Physics PC]   M_rho (inertia), M_eta and K_eta (resistive line bending) assembled"
+      else if (moments) then
+        write(*,'(A)') "[Physics PC]   M_rho (inertia), K_mom, G_in and M_in (moment form of the line bending) assembled"
       else
         write(*,'(A)') "[Physics PC]   M_rho (inertia) assembled"
       endif

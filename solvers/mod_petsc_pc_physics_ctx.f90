@@ -39,6 +39,11 @@ module mod_petsc_pc_physics_ctx
     !! (eta_T / R grad(rho0 R^4 v), grad w) (model600; zero from model199)
     Mat :: N_res
     logical :: kpar_ready = .false.
+    !> -vs_bending moments: the moment form of the line bending, K_mom
+    !! (pc_elt_matrix_moments; model199), on the elements outside the axis
+    !! block, and on the elements inside it G = (v, beta(w)) and M = (v, w / R)
+    Mat :: K_mom, G_in, M_in
+    logical :: mom_ready = .false.
   end type type_physics_pc_ctx
 
   type(type_physics_pc_ctx), save :: g_ctx

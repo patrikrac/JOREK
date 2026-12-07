@@ -126,10 +126,16 @@ end subroutine zero_bc_rows_pc_matrix
 !! M_eta and K_eta where present (vs_lumped, -vs_bending resistive), and K_1
 !! with them for the preconditioner's self-check. M_eta, K_eta and K_1 keep
 !! their boundary rows: the preconditioner masks them in its own layout.
+!! The moment form of the line bending where K_mom, G_in, M_in, mom_inner and
+!! mom_weight are present (vs_lumped, -vs_bending moments): K_mom on the
+!! elements with mom_inner(element) false, G_in and M_in on the others
+!! (pc_elt_matrix_moments), with their boundary rows likewise.
 subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, W_force, &
-                                         W_vv, W_vu, W_uv, M_rho, d_bc, M_eta, K_eta, K_1, K_par, N_res)
+                                         W_vv, W_vu, W_uv, M_rho, d_bc, M_eta, K_eta, K_1, K_par, N_res, &
+                                         K_mom, G_in, M_in, mom_inner, mom_weight)
 
-  use mod_pc_elt_matrix_force_fft, only: pc_elt_matrix_force_fft, pc_elt_matrix_mass_rho, pc_elt_matrix_eta
+  use mod_pc_elt_matrix_force_fft, only: pc_elt_matrix_force_fft, pc_elt_matrix_mass_rho, pc_elt_matrix_eta, &
+                                         pc_elt_matrix_moments
   use mod_parameters,  only: n_tor, n_degrees, n_vertex_max, var_u, var_Vpar
   use data_structure,  only: type_SP_MATRIX, type_element, type_node
   use mod_simulation_data, only: type_MHD_SIM
@@ -153,8 +159,13 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   Mat, intent(inout), optional :: K_par
   !> the commuted bending's resistive term as one form (ELM_p's second slab), with K_par
   Mat, intent(inout), optional :: N_res
+  !> the moment form of the line bending and the axis block's G and M (-vs_bending moments)
+  Mat, intent(inout), optional :: K_mom, G_in, M_in
 #endif
   real*8, intent(in), optional :: d_bc
+  !> with K_mom: the elements of the axis block (global element index), the weight of the second moment
+  logical, intent(in), optional :: mom_inner(:)
+  real*8, intent(in), optional :: mom_weight
 
 #define NBV (n_vertex_max*n_degrees)
 #define DFV_CM (n_tor*NBV)
@@ -163,20 +174,21 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   ! per thread (large derived types stay off the thread stacks)
   type(type_element), allocatable :: element_thr(:)
   type(type_node),    allocatable :: nodes_thr(:,:)
-  real*8, allocatable :: ELM(:,:), ELMv(:,:,:), ELMe(:,:,:), buf(:)
+  real*8, allocatable :: ELM(:,:), ELMv(:,:,:), ELMe(:,:,:), ELMq(:,:,:), buf(:)
   integer :: idx(NBV), rsel(NBV), nr
-  logical :: do_w, do_v, do_m, do_e, do_h, do_p
+  logical :: do_w, do_v, do_m, do_e, do_h, do_p, do_q
   integer :: ife, ielm, iv, q, b, t, nthreads
 #ifdef USE_PETSC
   PetscErrorCode :: ierr
   PetscInt :: idxm(NBV), idxn(NBV)
-  Mat :: Wv(3), We(5)
+  Mat :: Wv(3), We(5), Wq(3)
 #endif
 
   my_ind_min = a_mat%index_min(my_id+1)
   my_ind_max = a_mat%index_max(my_id+1)
 
   do_w = .false.; do_v = .false.; do_m = .false.; do_e = .false.; do_h = .false.; do_p = .false.
+  do_q = .false.
 #ifdef USE_PETSC
   do_w = present(W_force)
   do_v = do_w .and. present(W_vv) .and. present(W_vu) .and. present(W_uv)
@@ -194,6 +206,10 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   if (do_p) then
     We(4) = K_par; We(5) = N_res
   endif
+  do_q = present(K_mom) .and. present(G_in) .and. present(M_in) .and. present(mom_inner) .and. present(mom_weight)
+  if (do_q) then
+    Wq(1) = K_mom; Wq(2) = G_in; Wq(3) = M_in
+  endif
 #endif
 
   nthreads = 1
@@ -201,7 +217,7 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
   allocate(element_thr(nthreads), nodes_thr(n_vertex_max, nthreads))
 
   !$omp parallel default(shared) &
-  !$omp   private(ife, ielm, iv, q, b, t, ELM, ELMv, ELMe, buf, idx, rsel, nr &
+  !$omp   private(ife, ielm, iv, q, b, t, ELM, ELMv, ELMe, ELMq, buf, idx, rsel, nr &
 #ifdef USE_PETSC
   !$omp           , ierr, idxm, idxn &
 #endif
@@ -216,6 +232,11 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
     allocate(ELMe(DFV_CM, DFV_CM, 5))
   else
     allocate(ELMe(1, 1, 1))
+  endif
+  if (do_q) then
+    allocate(ELMq(DFV_CM, DFV_CM, 3))
+  else
+    allocate(ELMq(1, 1, 1))
   endif
 
   t = 1
@@ -301,9 +322,23 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
       endif
 #endif
     endif
+
+    if (do_q) then
+      call pc_elt_matrix_moments(element_thr(t), nodes_thr(:, t), mom_inner(ielm), mom_weight, ELMq)
+#ifdef USE_PETSC
+      if (nr > 0) then
+        !$omp critical (pc_force_insert)
+        do b = 1, 3
+          call pack_rows(ELMq(:,:,b), rsel, nr, buf)
+          PetscCallA(MatSetValuesBlocked(Wq(b), nr, idxm, NBV, idxn, buf, ADD_VALUES, ierr))
+        enddo
+        !$omp end critical (pc_force_insert)
+      endif
+#endif
+    endif
   enddo
   !$omp end do
-  deallocate(ELM, ELMv, ELMe, buf)
+  deallocate(ELM, ELMv, ELMe, ELMq, buf)
   !$omp end parallel
   deallocate(element_thr, nodes_thr)
 
@@ -350,6 +385,12 @@ subroutine construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat,
         PetscCallA(MatAssemblyEnd  (We(b), MAT_FINAL_ASSEMBLY, ierr))
       enddo
     endif
+  endif
+  if (do_q) then
+    do b = 1, 3
+      PetscCallA(MatAssemblyBegin(Wq(b), MAT_FINAL_ASSEMBLY, ierr))
+      PetscCallA(MatAssemblyEnd  (Wq(b), MAT_FINAL_ASSEMBLY, ierr))
+    enddo
   endif
 #endif
 
