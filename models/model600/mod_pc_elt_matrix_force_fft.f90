@@ -550,12 +550,31 @@ contains
 
 end subroutine pc_elt_matrix_eta
 
-!> The moment form of the line bending of vs_lumped (-vs_bending moments) is
-!! model199's only (vs_init refuses it here): the common interface.
+!> The moment form of the ideal line bending of vs_lumped (mod_petsc_pc_vs,
+!! -vs_bending moments), model199's routine: model600's B_12 = amat(var_psi,
+!! var_u) and amat_n, B_23 = amat(var_u,var_zj) and amat_n, and B_33 =
+!! amat(var_zj,var_zj) = (v, zj / R) have model199's integrands, whatever the
+!! extensions (v_par adds no term to them), so the bending's beta(u) = theta
+!! dt (-(psi0_s u_t - psi0_t u_s) + F0 / R xjac d_phi u) is K_par's
+!! (pc_elt_matrix_eta; psi0 with all harmonics on the planes). t is the local
+!! coordinate along the flux surface, xi = 2 t - 1:
+!!   inner = .f.: ELM(:,:,1) = K_mom(v, w) = sum_k g_k (m_0(v) m_0(w) + weight m_1(v) m_1(w)) / h_k
+!!     over the Gauss points s_k across the element (weights g_k), with the
+!!     moments along t by the Gauss rule along t
+!!       m_0(u) = int beta(u)(s_k, t) dt,  m_1(u) = int beta(u)(s_k, t) xi^3 dt,
+!!       h_k    = int (xjac / R)(s_k, t) dt;
+!!     ELM(:,:,2:3) = 0.
+!!   inner = .t. (an element of the axis block): ELM(:,:,1) = 0 and
+!!     ELM(:,:,2) = G(v, w) = int v beta(w) ds dt          (B_12's integrand)
+!!     ELM(:,:,3) = M(v, w) = int v w xjac / R ds dt       (B_33's weight)
+!! The toroidal channels through the FFT scatter, as K_par's.
 subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
 
   use mod_parameters
   use data_structure, only: type_element, type_node
+  use gauss
+  use basis_at_gaussian
+  use phys_module
 
   implicit none
 
@@ -565,9 +584,164 @@ subroutine pc_elt_matrix_moments(element, nodes, inner, weight, ELM)
   real*8,             intent(in) :: weight
   real*8, dimension(DFV, DFV, 3), intent(out) :: ELM
 
-  ELM = 0.d0
-  write(*,'(A)') "[Physics PC] FATAL: model600 has no moment form of the line bending for the vorticity-space Schur PC"
-  stop 1
+  !> the channels on the planes: moments: none, d_phi on w, on v, on both;
+  !! inner: G without and with d_phi on w, M
+  real*8, allocatable :: Ep(:,:,:,:)
+  real*8, dimension(n_gauss, n_gauss) :: x_g, x_s, x_t, y_s, y_t, xj, cph
+  real*8, dimension(n_plane, n_gauss, n_gauss) :: ps_s, ps_t   !< psi0's s, t derivatives on the planes
+  real*8, dimension(NFV, n_gauss, n_gauss) :: f_v, f_s, f_t    !< basis values and s, t derivatives
+  real*8 :: bp(NFV)                                            !< beta's poloidal part without theta dt
+  real*8 :: am(NFV, 2), cm(NFV, 2)                             !< the moments of beta's two parts
+  real*8 :: tf(n_gauss, 2)                                     !< the test functions 1 and xi^3 along t
+  integer :: i, j, ms, mt, mp, in, q, nch
+  real*8  :: wst, thdt, sz, hk, wfac, xi
+  real*8     :: in_fft(1:n_plane)
+  complex*16 :: out_fft(1:n_plane)
+
+  ELM  = 0.d0
+  thdt = time_evol_theta * tstep
+  nch  = merge(3, 4, inner)
+  allocate(Ep(n_plane, NFV, NFV, nch))
+  Ep = 0.d0
+
+  x_g = 0.d0; x_s = 0.d0; x_t = 0.d0; y_s = 0.d0; y_t = 0.d0; ps_s = 0.d0; ps_t = 0.d0
+  do i = 1, n_vertex_max
+    do j = 1, n_degrees
+      sz = element%size(i,j)
+      do ms = 1, n_gauss
+        do mt = 1, n_gauss
+          x_g(ms,mt) = x_g(ms,mt) + nodes(i)%x(1,j,1) * sz * H(i,j,ms,mt)
+          x_s(ms,mt) = x_s(ms,mt) + nodes(i)%x(1,j,1) * sz * H_s(i,j,ms,mt)
+          x_t(ms,mt) = x_t(ms,mt) + nodes(i)%x(1,j,1) * sz * H_t(i,j,ms,mt)
+          y_s(ms,mt) = y_s(ms,mt) + nodes(i)%x(1,j,2) * sz * H_s(i,j,ms,mt)
+          y_t(ms,mt) = y_t(ms,mt) + nodes(i)%x(1,j,2) * sz * H_t(i,j,ms,mt)
+          do mp = 1, n_plane
+            do in = 1, n_tor
+              ps_s(mp,ms,mt) = ps_s(mp,ms,mt) + nodes(i)%values(in,j,var_psi) * sz * H_s(i,j,ms,mt) * HZ(in,mp)
+              ps_t(mp,ms,mt) = ps_t(mp,ms,mt) + nodes(i)%values(in,j,var_psi) * sz * H_t(i,j,ms,mt) * HZ(in,mp)
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+  enddo
+  do ms = 1, n_gauss
+    do mt = 1, n_gauss
+      xj(ms,mt)  = x_s(ms,mt)*y_t(ms,mt) - x_t(ms,mt)*y_s(ms,mt)
+      cph(ms,mt) = F0 / x_g(ms,mt) * xj(ms,mt)
+      do q = 1, NFV
+        i = (q - 1) / n_degrees + 1; j = mod(q - 1, n_degrees) + 1
+        sz = element%size(i,j)
+        f_v(q,ms,mt) = H(i,j,ms,mt) * sz
+        f_s(q,ms,mt) = H_s(i,j,ms,mt) * sz
+        f_t(q,ms,mt) = H_t(i,j,ms,mt) * sz
+      enddo
+    enddo
+  enddo
+  do mt = 1, n_gauss
+    xi = 2.d0 * xgauss(mt) - 1.d0
+    tf(mt,1) = 1.d0
+    tf(mt,2) = xi**3
+  enddo
+
+  if (inner) then
+    ! G and M with the full rule, as B_12 and B_33 (theta dt in G, as in beta)
+    do ms = 1, n_gauss
+      do mt = 1, n_gauss
+        wst = wgauss(ms) * wgauss(mt)
+        do mp = 1, n_plane
+          do q = 1, NFV
+            bp(q) = - (ps_s(mp,ms,mt) * f_t(q,ms,mt) - ps_t(mp,ms,mt) * f_s(q,ms,mt))
+          enddo
+          do j = 1, NFV
+            do i = 1, NFV
+              Ep(mp,i,j,1) = Ep(mp,i,j,1) + wst * thdt * f_v(i,ms,mt) * bp(j)
+              Ep(mp,i,j,2) = Ep(mp,i,j,2) + wst * thdt * f_v(i,ms,mt) * cph(ms,mt) * f_v(j,ms,mt)
+              Ep(mp,i,j,3) = Ep(mp,i,j,3) + wst * f_v(i,ms,mt) * f_v(j,ms,mt) * xj(ms,mt) / x_g(ms,mt)
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+  else
+    ! at each Gauss point across: the two moments along t of beta's parts
+    do ms = 1, n_gauss
+      hk = 0.d0
+      do mt = 1, n_gauss
+        hk = hk + wgauss(mt) * xj(ms,mt) / x_g(ms,mt)
+      enddo
+      wfac = wgauss(ms) * thdt**2 / hk
+      cm = 0.d0
+      do mt = 1, n_gauss
+        do q = 1, NFV
+          cm(q,1) = cm(q,1) + wgauss(mt) * tf(mt,1) * cph(ms,mt) * f_v(q,ms,mt)
+          cm(q,2) = cm(q,2) + wgauss(mt) * tf(mt,2) * cph(ms,mt) * f_v(q,ms,mt)
+        enddo
+      enddo
+      do mp = 1, n_plane
+        am = 0.d0
+        do mt = 1, n_gauss
+          do q = 1, NFV
+            bp(q) = - (ps_s(mp,ms,mt) * f_t(q,ms,mt) - ps_t(mp,ms,mt) * f_s(q,ms,mt))
+            am(q,1) = am(q,1) + wgauss(mt) * tf(mt,1) * bp(q)
+            am(q,2) = am(q,2) + wgauss(mt) * tf(mt,2) * bp(q)
+          enddo
+        enddo
+        do j = 1, NFV
+          do i = 1, NFV
+            Ep(mp,i,j,1) = Ep(mp,i,j,1) + wfac * (am(i,1) * am(j,1) + weight * am(i,2) * am(j,2))
+            Ep(mp,i,j,2) = Ep(mp,i,j,2) + wfac * (am(i,1) * cm(j,1) + weight * am(i,2) * cm(j,2))
+            Ep(mp,i,j,3) = Ep(mp,i,j,3) + wfac * (cm(i,1) * am(j,1) + weight * cm(i,2) * am(j,2))
+            Ep(mp,i,j,4) = Ep(mp,i,j,4) + wfac * (cm(i,1) * cm(j,1) + weight * cm(i,2) * cm(j,2))
+          enddo
+        enddo
+      enddo
+    enddo
+  endif
+
+  do i = 1, NFV
+    do j = 1, NFV
+      if (inner) then
+        in_fft = Ep(1:n_plane,i,j,1)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM(:,:,2), DFV)
+        in_fft = Ep(1:n_plane,i,j,2)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_n(out_fft, i, j, ELM(:,:,2), DFV)
+        in_fft = Ep(1:n_plane,i,j,3)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM(:,:,3), DFV)
+      else
+        in_fft = Ep(1:n_plane,i,j,1)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm(out_fft, i, j, ELM(:,:,1), DFV)
+        in_fft = Ep(1:n_plane,i,j,2)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_n(out_fft, i, j, ELM(:,:,1), DFV)
+        in_fft = Ep(1:n_plane,i,j,3)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_k(out_fft, i, j, ELM(:,:,1), DFV)
+        in_fft = Ep(1:n_plane,i,j,4)
+        call fft_plane(in_fft, out_fft)
+        call scatter_fft_to_elm_kn(out_fft, i, j, ELM(:,:,1), DFV)
+      endif
+    enddo
+  enddo
+  ! the scatter accumulates each (row, col) pair twice (as mod_elt_matrix_fft)
+  ELM = 0.5d0 * ELM
+  deallocate(Ep)
+
+contains
+
+  subroutine fft_plane(a, b)
+    real*8, intent(inout)   :: a(1:n_plane)
+    complex*16, intent(out) :: b(1:n_plane)
+#ifdef USE_FFTW
+    call dfftw_execute_dft_r2c(fftw_plan, a, b)
+#else
+    call pc_my_fft(a, b, n_plane)
+#endif
+  end subroutine fft_plane
 
 end subroutine pc_elt_matrix_moments
 

@@ -125,9 +125,12 @@
 !!              No dual basis of S_s, no core patch, no axis Schur complement
 !!              form: nothing non-local is inverted. The first build reports
 !!              the skew part of V X_M E.
-!!   moments    the ideal bending without X (an opt-in; model199, polar
-!!              grids, studies/vs_moment and papers/moment_form): the moment
-!!              form K_mom from the element routine pc_elt_matrix_moments,
+!!   moments    the ideal bending without X (an opt-in; model199 and model600,
+!!              the latter with v_par too, whose P_V is unchanged; polar
+!!              grids; studies/vs_moment and papers/moment_form): the moment
+!!              form K_mom from the element routine pc_elt_matrix_moments (the
+!!              same routine in both models: their B_12, B_23 and B_33 have
+!!              the same integrands),
 !!                P_lumped = M_rho + B_24 + K_mom / opz + L_ax.
 !!              With beta(w) = theta dt (J / R) D w, K_par's integrand (D the
 !!              derivative along the field with the toroidal term of a
@@ -153,11 +156,12 @@
 !!              without flow). u's constrained rows and columns leave K_mom
 !!              and L_ax. The test functions 1 and xi^3 need rings with one
 !!              size factor along t and no ends: the form is not valid on an
-!!              X-point grid (a WARNING; the fitted test functions are not in
-!!              this version). P's solver with -vs_p_solver auto: the ring
-!!              cycle on the assembled P with block-tridiagonal rings of node
-!!              blocks of one ring position and the axis block on the rings
-!!              0..k (the options -vs_pmg_cycle ring -vs_pmg_ring_btd
+!!              X-point grid (a WARNING, and one where the size factor of the
+!!              slope DOF d/dt changes along a ring; the fitted test functions
+!!              are not in this version). P's solver with -vs_p_solver auto:
+!!              the ring cycle on the assembled P with block-tridiagonal rings
+!!              of node blocks of one ring position and the axis block on the
+!!              rings 0..k (the options -vs_pmg_cycle ring -vs_pmg_ring_btd
 !!              -vs_pmg_btd_width 1 -vs_pmg_axis_rings k, each where not set)
 !!              on a polar grid when physics_pc_sf_pair_w is gmg; with lu the
 !!              exact solve. With psi0's harmonics G_A couples the families:
@@ -245,7 +249,8 @@
 !!                                     the line bending (default commuted, with
 !!                                     -vs_commuted_x plain and
 !!                                     -vs_commuted_happly exact; ideal with
-!!                                     v_par; moments: model199 only)
+!!                                     v_par; moments: model199 and model600,
+!!                                     with v_par too)
 !!   -vs_moment_weight <W>             moments: the weight of the second moment
 !!                                     (default 14; 7 is the L2 projection)
 !!   -vs_moment_axis <k>               moments: the axis block, the elements
@@ -720,7 +725,8 @@ contains
         call fatal("-vs_bending must be ideal | resistive | commuted | moments, got '"//trim(form)//"'")
       end select
       if (bend_mom) then
-        if (jorek_model /= 199) call fatal("-vs_bending moments: the moment form is assembled by model199 only")
+        if (jorek_model /= 199 .and. jorek_model /= 600) &
+          call fatal("-vs_bending moments: the moment form is assembled by model199 and model600 only")
         call PetscOptionsGetReal(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_moment_weight", rv, is_set, ierr)
         if (is_set) vs_mom_weight = rv
         if (.not. (vs_mom_weight > 0.d0)) call fatal("-vs_moment_weight must be positive")
@@ -1143,13 +1149,18 @@ contains
     !! the rings 0..mom_k - 1), and the warnings for a grid where the form
     !! with the test functions 1 and xi^3 does not hold: an X-point grid, a
     !! grid that is not polar, elements whose local t does not run along a
-    !! ring. The full grid is on every rank: no communication.
+    !! ring, a ring whose elements have different size factors of the slope
+    !! DOF d/dt (the kernel vector of the derivative along the ring is then
+    !! not the one 1 and xi^3 are orthogonal to the derivative of). The full
+    !! grid is on every rank: no communication.
     subroutine moment_rings()
       use mod_parameters, only: n_vertex_max
       use phys_module,    only: xpoint
       integer, allocatable :: ring(:)
-      integer :: e, v, d, nn, ne, nax, nbad, vx(n_vertex_max)
+      real*8, allocatable :: smin(:), smax(:)
+      integer :: e, v, d, nn, ne, nax, nbad, vx(n_vertex_max), r
       logical :: grown, is_polar
+      real*8 :: sdev
       nn = node_list%n_nodes
       ne = element_list%n_elements
       allocate(ring(nn), vs_mom_inner(ne))
@@ -1177,14 +1188,30 @@ contains
         d = d + 1
       enddo
       nbad = 0
+      allocate(smin(0:d + 1), smax(0:d + 1))
+      smin = huge(1.d0); smax = 0.d0
       do e = 1, ne
         vx = element_list%element(e)%vertex(1:n_vertex_max)
         vs_mom_inner(e) = all(ring(vx) >= 0) .and. minval(ring(vx)) < mom_k
         ! t along a ring: vertices 1, 4 (s = 0) and 2, 3 (s = 1) on one ring each
         if (vs_mom_inner(e)) cycle
         if (.not. (ring(vx(1)) == ring(vx(4)) .and. ring(vx(2)) == ring(vx(3)) .and. &
-                   ring(vx(1)) /= ring(vx(2)) .and. all(ring(vx) >= 0))) nbad = nbad + 1
+                   ring(vx(1)) /= ring(vx(2)) .and. all(ring(vx) >= 0))) then
+          nbad = nbad + 1
+          cycle
+        endif
+        ! the size factors of d/dt (DOF 3) at the element's nodes, per ring
+        do v = 1, n_vertex_max
+          r = ring(vx(v))
+          smin(r) = min(smin(r), abs(element_list%element(e)%size(v, 3)))
+          smax(r) = max(smax(r), abs(element_list%element(e)%size(v, 3)))
+        enddo
       enddo
+      sdev = 0.d0
+      do r = 0, d + 1
+        if (smax(r) > 0.d0) sdev = max(sdev, smax(r) / smin(r) - 1.d0)
+      enddo
+      deallocate(smin, smax)
       is_polar = node_list%n_nodes == n_flux * n_tht .and. n_flux >= 3 .and. &
                  element_list%n_elements == (n_flux - 1) * n_tht
       if (my_id == 0) then
@@ -1195,6 +1222,9 @@ contains
           "X-point (the fitted test functions for such grids are not in this version)"
         if (nbad > 0) write(*,'(A,I0,A)') P//"WARNING: -vs_bending moments: ", nbad, " elements whose local t "// &
           "does not run along a ring (flux surface): the moments are not taken along the field there"
+        if (sdev > 1.d-6) write(*,'(A,ES9.2,A)') P//"WARNING: -vs_bending moments: the size factors of d/dt "// &
+          "differ along a ring by up to ", sdev, " (relative): the test functions 1 and xi^3 assume one size "// &
+          "factor per ring (the fitted ones are not in this version)"
       endif
       deallocate(ring)
     end subroutine moment_rings
