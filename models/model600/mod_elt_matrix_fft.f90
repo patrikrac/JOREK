@@ -1903,7 +1903,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
 #ifdef WITH_Neutrals
     
                 call atomic_coeff_deuterium(Te0, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, &
-                                            LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, GAMMA, r0, rn0, .true.)
+                                            LradDcont_corr, dLradDcont_dT_corr, LradDrays_T, dLradDrays_dT, r0, rn0, .true.)
     
                 if (.not. with_TiTe) then
                   ! --- Transform derivatives on Te to derivatives in total T
@@ -2611,7 +2611,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                               * (-(ps0_s * r0_t - ps0_t * r0_s)/xjac + F0 / BigR * r0_p) / BigR  &
                               * (                                          + F0 / BigR * v_p)  * xjac * tstep * tstep * factor(var_vpar,6)&
                 !===============================End of new TG_num terms============================
-                    - visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar * Bgrad_rho_k_star             * xjac * tstep * factor(var_vpar,9)& 
+                    - visco_par_par * F0**2 / (BigR * BB2) * Bgrad_vpar * Bgrad_rho_k_star             * xjac * tstep * factor(var_vpar,9)
 
 #endif 
                 
@@ -3441,7 +3441,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                           amat(var_u,var_vpar) =  amat(var_u,var_vpar) + amu_neo_prof(ms,mt,ife)*BB2 * Btheta2 /((Btheta2+epsil)**2)*r0*vpar*(ps0_x*v_x+ps0_y*v_y) &
                                     * BigR * xjac * tstep * theta
 # endif
-    
+                        endif
     
                         amat(var_u,var_Te) = - BigR**2 * (v_s * r0_t * Te   - v_t * r0_s * Te)           * theta * tstep  &
                                     - BigR**2 * (v_s * r0   * Te_t - v_t * r0   * Te_s)         * theta * tstep  &
