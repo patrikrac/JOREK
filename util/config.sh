@@ -49,7 +49,7 @@ function setmodel() {
     exit 1
   fi
   # --- Set model in makefile configuration files
-  sed -i -e "s/\(^ *MODEL *= *\)[^ ]*\(.*$\)/\1$model\2/" Makefile.inc
+  sed -i.bak -e "s/\(^ *MODEL *= *\)[^ ]*\(.*$\)/\1$model\2/" Makefile.inc && rm -f Makefile.inc.bak
   # --- Clean up .d/.o/.mod files because of the model change
   make cleanall
 }
@@ -75,10 +75,10 @@ function setparam() {
       # Logic split based on file extension
       if [[ "$paramfile" == *".h" ]]; then
           # C-style substitution for .h files
-          sed -i -e "s/^\(#define[ \t]*$key[ \t]*\)[^ \t]*/\1$val/" $paramfile
+          sed -i.bak -e "s/^\(#define[[:space:]]*$key[[:space:]]*\)[^[:space:]]*/\1$val/" $paramfile && rm -f $paramfile.bak
       else
           # Fortran-style substitution for .f90 files
-          sed -i -e "s/\(^.*:: *$key *= *\)[^ !\t]*\(.*$\)/\1$val\2/" $paramfile
+          sed -i.bak -e "s/\(^.*:: *$key *= *\)[^[:space:]!]*\(.*$\)/\1$val\2/" $paramfile && rm -f $paramfile.bak
       fi
     done
   fi
@@ -97,7 +97,7 @@ function getparam() {
       ' "$i"
     else
       # Fortran-style read for .f90 files
-      grep -i ":: *$key[ =]" $i | sed -e "s/^.*:: *$key *= *\([^ !\t]*\).*$/\1/i"
+      grep -i ":: *$key[ =]" $i | sed -e "s/^.*:: *$key *= *\([^[:space:]!]*\).*$/\1/i"
     fi
   done
 }
