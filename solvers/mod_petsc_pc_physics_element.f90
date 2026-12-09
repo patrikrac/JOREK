@@ -179,7 +179,9 @@ contains
   !! the same element pass. With moments (vs_lumped's -vs_bending moments)
   !! the moment form K_mom and the axis block's G_in and M_in on every call,
   !! in the same pass; with -vs_moment_damp also the resistive axis block's
-  !! K_in and E_in, and K_mom damped with -vs_moment_damp lin.
+  !! K_in and E_in, and K_mom damped with -vs_moment_damp lin. With eta and
+  !! moments both (-vs_bending commuted -vs_commuted_bending moments): M_eta,
+  !! K_eta (K_1 on the first call) and the ideal K_mom, G_in, M_in in one pass.
   subroutine assemble_vs_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, eta, kpar, moments)
     use construct_pc_matrix_mod, only: construct_pc_element_matrices, construct_bc_diagonal
     use data_structure,  only: type_SP_MATRIX
@@ -197,7 +199,8 @@ contains
     type(type_MHD_SIM),   intent(in) :: mhd_sim
     logical,              intent(in) :: eta
     logical,              intent(in) :: kpar     !< with eta: K_par too (-vs_kpar)
-    logical,              intent(in) :: moments  !< without eta: K_mom, G_in, M_in (-vs_bending moments)
+    logical,              intent(in) :: moments  !< K_mom, G_in, M_in (-vs_bending moments; with eta:
+                                                 !! -vs_commuted_bending moments)
     PetscErrorCode :: ierr
     real*8 :: d
     logical :: want_k1
@@ -213,7 +216,43 @@ contains
       call petsc_create_pc_matrix(g_ctx%M_rho, a_mat, 1)
       PetscCallA(MatSetOption(g_ctx%M_rho, MAT_KEEP_NONZERO_PATTERN, PETSC_TRUE, ierr))
     endif
-    if (eta) then
+    if (eta .and. moments) then
+      ! -vs_bending commuted -vs_commuted_bending moments: M_eta, K_eta (and K_1
+      ! once) for H, the ideal moment form for G, in one pass (no K_par, no
+      ! damping: vs_init refuses -vs_kpar and -vs_moment_damp there)
+      if (g_ctx%eta_ready) then
+        PetscCallA(MatZeroEntries(g_ctx%M_eta, ierr))
+        PetscCallA(MatZeroEntries(g_ctx%K_eta, ierr))
+      else
+        call petsc_create_pc_matrix(g_ctx%M_eta, a_mat, 1)
+        call petsc_create_pc_matrix(g_ctx%K_eta, a_mat, 1)
+      endif
+      if (g_ctx%mom_ready) then
+        PetscCallA(MatZeroEntries(g_ctx%K_mom, ierr))
+        PetscCallA(MatZeroEntries(g_ctx%G_in, ierr))
+        PetscCallA(MatZeroEntries(g_ctx%M_in, ierr))
+      else
+        call petsc_create_pc_matrix(g_ctx%K_mom, a_mat, 1)
+        call petsc_create_pc_matrix(g_ctx%G_in, a_mat, 1)
+        call petsc_create_pc_matrix(g_ctx%M_in, a_mat, 1)
+      endif
+      want_k1 = .not. (g_ctx%k1_ready .or. g_ctx%k1_done)
+      if (want_k1) then
+        call petsc_create_pc_matrix(g_ctx%K_1, a_mat, 1)
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
+                                           K_eta=g_ctx%K_eta, K_1=g_ctx%K_1, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
+                                           M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight)
+        g_ctx%k1_ready = .true.
+      else
+        call construct_pc_element_matrices(my_id, local_elms, n_local_elms, a_mat, mhd_sim, &
+                                           M_rho=g_ctx%M_rho, d_bc=d, M_eta=g_ctx%M_eta, &
+                                           K_eta=g_ctx%K_eta, K_mom=g_ctx%K_mom, G_in=g_ctx%G_in, &
+                                           M_in=g_ctx%M_in, mom_inner=vs_mom_inner, mom_weight=vs_mom_weight)
+      endif
+      g_ctx%eta_ready = .true.
+      g_ctx%mom_ready = .true.
+    else if (eta) then
       ! created once, refilled: their patterns are those of every build
       if (g_ctx%eta_ready) then
         PetscCallA(MatZeroEntries(g_ctx%M_eta, ierr))
@@ -298,7 +337,10 @@ contains
     endif
     call PetscLogEventEnd(pcev_elem_asm, ierr)
     if (my_id == 0) then
-      if (eta) then
+      if (eta .and. moments) then
+        write(*,'(A)') "[Physics PC]   M_rho (inertia), M_eta and K_eta (resistive operator H), K_mom, G_in and "// &
+                       "M_in (moment form of the line bending) assembled"
+      else if (eta) then
         write(*,'(A)') "[Physics PC]   M_rho (inertia), M_eta and K_eta (resistive line bending) assembled"
       else if (moments .and. vs_mom_damp /= 0) then
         write(*,'(A)') "[Physics PC]   M_rho (inertia), K_mom, G_in, M_in, K_in and E_in (moment form of the line "// &

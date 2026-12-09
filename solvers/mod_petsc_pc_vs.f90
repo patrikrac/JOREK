@@ -125,6 +125,33 @@
 !!              No dual basis of S_s, no core patch, no axis Schur complement
 !!              form: nothing non-local is inverted. The first build reports
 !!              the skew part of V X_M E.
+!!              COMMUTED MOMENTS (-vs_commuted_bending moments, an opt-in;
+!!              model199 and model600 without v_par, polar grids;
+!!              studies/vs_moment/psolve section 4, studies/vs_moment/commom):
+!!              the ideal moment form of -vs_bending moments (below) in the
+!!              place of the dual-basis L_ideal in G,
+!!                G = V H + L_mom = V + V X_M E + K_mom / opz + L_ax,
+!!              K_mom and L_ax as there (-vs_moment_weight, -vs_moment_axis;
+!!              the ideal form, -vs_moment_damp none: the resistivity is in
+!!              H). No bending X, no product B_23 X B_12: X_M is H's X alone
+!!              (-vs_commuted_x, plain by default; -vs_dual_form has no
+!!              effect). H, its application after the G solve and the other
+!!              commuted options keep their meaning. Assembled, G = V + V X_M
+!!              E + L_mom in P_lumped's place with L_mom = D K_mom D / opz +
+!!              L_ax one matrix (moment_terms; refilled at every build, D =
+!!              mask_u). Matrix-free (-vs_p_matfree): L_mom t in the place of
+!!              -B_23 X B_12 t / opz in g_shell_mult, and the ring cycle's
+!!              blocks take L_mom's entries inside a ring colour as assembled
+!!              (matfree_blocks). -vs_p_solver auto as for the commuted
+!!              bending (the matrix-free G, the ring cycle with
+!!              block-tridiagonal rings), its axis block on the rings
+!!              0..max(k, 2) (k = -vs_moment_axis: L_ax is dense there) and
+!!              node blocks of 3 ring positions as with the dual basis (V X_M E
+!!              sets the reach of G along a ring: 5 positions with
+!!              hyper-resistivity, 3 without; L_mom reaches 1). FATAL with
+!!              v_par, -vs_bending_form ptap, -vs_kpar, -vs_p_direct,
+!!              -vs_moment_damp axis | lin, and on a grid that is not polar
+!!              or has an X-point.
 !!   moments    the ideal bending without X (an opt-in; model199 and model600,
 !!              the latter with v_par too, whose P_V is unchanged; polar
 !!              grids; studies/vs_moment and papers/moment_form): the moment
@@ -295,17 +322,25 @@
 !!                                     -vs_commuted_happly exact; ideal with
 !!                                     v_par; moments: model199 and model600,
 !!                                     with v_par too)
-!!   -vs_moment_weight <W>             moments: the weight of the second moment
-!!                                     (default 14; 7 is the L2 projection)
-!!   -vs_moment_axis <k>               moments: the axis block, the elements
-!!                                     with all nodes on the rings 0..k (default
-!!                                     3; 0: no axis block, the moments
-!!                                     everywhere)
+!!   -vs_commuted_bending dual | moments
+!!                                     commuted: the ideal bending in G, the
+!!                                     dual basis -B_23 X B_12 / opz (default)
+!!                                     or the moment form K_mom / opz + L_ax
+!!                                     (the commuted moments, above); FATAL
+!!                                     with another -vs_bending
+!!   -vs_moment_weight <W>             moments and commuted moments: the weight
+!!                                     of the second moment (default 14; 7 is
+!!                                     the L2 projection)
+!!   -vs_moment_axis <k>               moments and commuted moments: the axis
+!!                                     block, the elements with all nodes on
+!!                                     the rings 0..k (default 3; 0: no axis
+!!                                     block, the moments everywhere)
 !!   -vs_moment_damp none | axis | lin moments: the resistive damping (above):
 !!                                     none (default, the ideal form), axis
 !!                                     (the resistive axis block alone), lin
 !!                                     (and the damped moments on the other
-!!                                     elements); needs -vs_moment_axis >= 1
+!!                                     elements); needs -vs_moment_axis >= 1;
+!!                                     the commuted moments take none only
 !!   -vs_commuted_sym <bool>           commuted: sym(V X_M E) in G, or the
 !!                                     product itself (default false)
 !!   -vs_commuted_e sym | jac          commuted: E = S_s - B_33 (default sym),
@@ -334,7 +369,8 @@
 !!   -vs_z11_transpose <bool>          Z_11 from B_11' (the dual basis of B_11 itself;
 !!                                     default false: of B_11', the two agree without flow)
 !!   -vs_commuted_x plain | avg | sym  commuted bending: the form of X in H = 1 + X E
-!!                                     (W_E and V X E) alone, default -vs_dual_form's
+!!                                     (W_E and V X E) alone, default plain (Z; the
+!!                                     commuted moments' only X)
 !!   -vs_dual_core <bool>              the core patch of the resistive bending
 !!                                     (default true)
 !!   -vs_dual_axis core | schur        the resistive bending's axis treatment:
@@ -383,12 +419,16 @@
 !!                                     the ring and axis blocks come from one
 !!                                     restricted product per ring colour
 !!                                     (matfree_blocks): no X E, no V X E, no
-!!                                     B_23 X B_12, no G (default off)
+!!                                     B_23 X B_12, no G (default off); the
+!!                                     commuted moments apply the assembled
+!!                                     L_mom and take its entries
 !!   -vs_dump <prefix>                 first build: every operator (P, its
 !!                                     factors, X, the solved and coupling
-!!                                     blocks; moments: K_mom masked without
-!!                                     1 / opz, L_ax, G_in and M_in in the
-!!                                     place of X) to <prefix>_<name>.petsc and the
+!!                                     blocks; moments and commuted moments:
+!!                                     K_mom masked without 1 / opz, L_ax, G_in
+!!                                     and M_in in the place of X, the commuted
+!!                                     moments also H's X as _XH) to
+!!                                     <prefix>_<name>.petsc and the
 !!                                     grid and row layout to <prefix>_grid.txt,
 !!                                     _layout.txt (dump_all; coupled layout
 !!                                     only); -vs_dump_full adds the Jacobian,
@@ -414,7 +454,9 @@
 !!                                     -vs_pmg_ring_btd, -vs_p_matfree) for the
 !!                                     commuted bending with the exact H on a
 !!                                     polar grid without v_par, when
-!!                                     physics_pc_sf_pair_w is "gmg"; for the
+!!                                     physics_pc_sf_pair_w is "gmg" (the
+!!                                     commuted moments: also -vs_pmg_axis_rings
+!!                                     max(k, 2), k = -vs_moment_axis); for the
 !!                                     moment form there the ring cycle on the
 !!                                     assembled P with rings of width 1 and
 !!                                     the axis block on the rings 0..k
@@ -498,8 +540,15 @@ module mod_petsc_pc_vs
   logical, save :: res_comm     = .false.
   logical, save :: comm_sym     = .false.
   Mat, save :: e_res, w_e, g_e, g_t, g_s, g_c
+  !> -vs_commuted_bending moments (with -vs_bending commuted; module header):
+  !! the ideal moment form in the place of the dual-basis bending in G, G = V
+  !! H + L_mom; L_mom = D K_mom D / opz + L_ax (m_lmom, the operators' layout,
+  !! the pattern of the first build; k_mm and l_ax of the moment form)
+  logical, save :: comm_mom     = .false.
+  Mat, save :: m_lmom
   !> -vs_p_matfree (commuted bending, exact H, the ring cycle): G is never
-  !! assembled. g_shell applies G = V + V D X_H E D - B_23 X B_12 / opz through
+  !! assembled. g_shell applies G = V + V D X_H E D - B_23 X B_12 / opz (or +
+  !! L_mom, -vs_commuted_bending moments) through
   !! its factors (g_shell_mult; D = mask_u), with the solved operator's
   !! constrained rows and columns (g_dpen: their diagonal, 0 elsewhere); g_ring
   !! (o_pl%mat) holds G's entries inside a flux-surface ring and inside the
@@ -746,6 +795,8 @@ contains
     PetscReal :: rv
     character(len=16) :: form
     character(len=48) :: pname
+    character(len=32) :: mopt               !< the option of the moment form, for the messages
+    character(len=48) :: etext
     logical :: matfree_set, polar, ring_ok, with_vpar
     logical :: mom_auto                    !< -vs_p_solver auto chose the ring cycle for the moment form
     PetscBool :: has_opt
@@ -783,9 +834,26 @@ contains
       case default
         call fatal("-vs_bending must be ideal | resistive | commuted | moments, got '"//trim(form)//"'")
       end select
-      if (bend_mom) then
+      ! -vs_commuted_bending: the ideal bending in G of the commuted form, the
+      ! dual basis (default) or the moment form
+      if (res_comm) then
+        form = "dual"
+        call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_commuted_bending", form, is_set, ierr)
+        select case (trim(form))
+        case ("dual");    comm_mom = .false.
+        case ("moments"); comm_mom = .true.
+        case default
+          call fatal("-vs_commuted_bending must be dual | moments, got '"//trim(form)//"'")
+        end select
+      else
+        call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_commuted_bending", has_opt, ierr)
+        if (has_opt) call fatal("-vs_commuted_bending needs -vs_bending commuted")
+      endif
+      mopt = "-vs_bending moments"
+      if (comm_mom) mopt = "-vs_commuted_bending moments"
+      if (bend_mom .or. comm_mom) then
         if (jorek_model /= 199 .and. jorek_model /= 600) &
-          call fatal("-vs_bending moments: the moment form is assembled by model199 and model600 only")
+          call fatal(trim(mopt)//": the moment form is assembled by model199 and model600 only")
         call PetscOptionsGetReal(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_moment_weight", rv, is_set, ierr)
         if (is_set) vs_mom_weight = rv
         if (.not. (vs_mom_weight > 0.d0)) call fatal("-vs_moment_weight must be positive")
@@ -801,6 +869,8 @@ contains
         case default
           call fatal("-vs_moment_damp must be none | axis | lin, got '"//trim(form)//"'")
         end select
+        if (comm_mom .and. vs_mom_damp /= MD_NONE) call fatal("-vs_commuted_bending moments takes the ideal "// &
+          "moment form (the resistivity is in H): -vs_moment_damp must be none")
         if (vs_mom_damp /= MD_NONE) then
           if (mom_k < 1) call fatal("-vs_moment_damp needs the axis block (-vs_moment_axis >= 1): the damped "// &
                                     "moments do not hold on the elements at the axis")
@@ -935,6 +1005,14 @@ contains
       end select
       if (kpar_on .and. jorek_model /= 199 .and. jorek_model /= 600) &
         call fatal("-vs_kpar: K_par is assembled by model199 and model600 only")
+      if (comm_mom) then
+        if (with_vpar) call fatal("-vs_commuted_bending moments: not with v_par (model600, n_var 7) in this "// &
+                                  "version (not run)")
+        if (bend_ptap) call fatal("-vs_commuted_bending moments has no product B_23 X B_12: not with "// &
+                                  "-vs_bending_form ptap")
+        if (kpar_on .or. p_direct) call fatal("-vs_commuted_bending moments: not with -vs_kpar or -vs_p_direct "// &
+                                              "(the direct forms of the dual-basis bending)")
+      endif
       call PetscOptionsGetString(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_dump", dump_pre, is_set, ierr)
       if (.not. is_set) dump_pre = ""
       call PetscOptionsGetBool(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_dump_full", flag, is_set, ierr)
@@ -1008,6 +1086,14 @@ contains
           if (.not. has_opt) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, "-vs_pmg_cycle", "ring", ierr)
           call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_pmg_ring_btd", has_opt, ierr)
           if (.not. has_opt) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, "-vs_pmg_ring_btd", "true", ierr)
+          if (comm_mom) then
+            ! the moment form's dense L_ax inside the cycle's axis block (the
+            ! ring colours of matfree_blocks need it there); the width of the
+            ! node blocks stays the commuted bending's: V X E sets the reach
+            call PetscOptionsHasName(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_pmg_axis_rings", has_opt, ierr)
+            write(pname, '(I0)') max(mom_k, 2)
+            if (.not. has_opt) call PetscOptionsSetValue(PETSC_NULL_OPTIONS, "-vs_pmg_axis_rings", trim(pname), ierr)
+          endif
         else if (bend_mom .and. polar .and. bk_vort == SF_GMG) then
           ! the moment form reaches one node: the ring cycle on the assembled P
           ! with block-tridiagonal rings of node blocks of one ring position,
@@ -1095,7 +1181,16 @@ contains
         write(*,'(A)') P//"line bending: resistive, (B_33 - B_31 B_11^-1 B_13)^-1"
         write(*,'(A,A)') P//"vorticity: ", trim(physics_pc_sf_pair_w)//" (omega, y, z; M_rho = inertia)"
       else if (lumped .and. res_comm) then
-        if (comm_ej) then
+        if (comm_mom) then
+          etext = "E = S_s - B_33"
+          if (comm_ej) etext = "E = -B_31 Z_11 B_13 (-vs_commuted_e jac)"
+          write(*,'(A)') P//"line bending: resistive, commuted, moment form (-vs_bending commuted "// &
+                         "-vs_commuted_bending moments): P^-1 = H G^-1, H = 1 + X E, "//trim(etext)//", X = "// &
+                         trim(form_text(comm_xform))//" of B_33's local dual basis Z (-vs_commuted_x)"
+          write(*,'(A,F6.2,A,I0,A,I0,A)') P//"  ideal moment form in G: moments of beta along t against 1 and "// &
+                         "xi^3, weight ", vs_mom_weight, " (-vs_moment_weight); axis block G' M^-1 G on the ", &
+                         count(vs_mom_inner), " elements of the rings 0..", mom_k, " (-vs_moment_axis), dense"
+        else if (comm_ej) then
           write(*,'(A)') P//"line bending: resistive, commuted (-vs_bending commuted): P^-1 = H G^-1, H = 1 + X E, "// &
                          "E = -B_31 Z_11 B_13 (-vs_commuted_e jac), X = "//trim(form_text(dual_form))// &
                          " of B_33's local dual basis Z"
@@ -1108,9 +1203,15 @@ contains
         if (comm_happly == 2) write(*,'(A)') P//"  H applied by the Jacobian blocks (-vs_commuted_happly jac): w = y - "// &
                          "B_33^-1 B_31 B_11^-1 B_13 y, B_11^-1 by B_33^-1 / opz (Chebyshev); G keeps its lumped X E"
         if (z11_tr) write(*,'(A)') P//"  Z_11: the local dual basis of B_11 (-vs_z11_transpose), dual_basis on B_11'"
-        if (comm_xform /= dual_form) write(*,'(A)') P//"  H's X (-vs_commuted_x): "//trim(form_text(comm_xform))// &
-                         "; the bending B_23 X B_12 keeps the form above"
-        if (comm_sym) then
+        if (comm_xform /= dual_form .and. .not. comm_mom) write(*,'(A)') P//"  H's X (-vs_commuted_x): "// &
+                         trim(form_text(comm_xform))//"; the bending B_23 X B_12 keeps the form above"
+        if (comm_mom .and. comm_sym) then
+          write(*,'(A,A)') P//"vorticity: ", trim(pname)//" (G = M_rho + B_24 + sym((M_rho + B_24) X E) + "// &
+                           "K_mom / opz + L_ax)"
+        else if (comm_mom) then
+          write(*,'(A,A)') P//"vorticity: ", trim(pname)//" (G = (M_rho + B_24) (1 + X E) + K_mom / opz + L_ax, "// &
+                           "not symmetric: -vs_commuted_sym false)"
+        else if (comm_sym) then
           write(*,'(A,A)') P//"vorticity: ", trim(pname)//" (G = M_rho + B_24 + sym((M_rho + B_24) X E) - "// &
                            "B_23 X B_12 / opz)"
         else
@@ -1308,15 +1409,20 @@ contains
       deallocate(smin, smax)
       is_polar = node_list%n_nodes == n_flux * n_tht .and. n_flux >= 3 .and. &
                  element_list%n_elements == (n_flux - 1) * n_tht
+      ! -vs_commuted_bending moments: polar grids only (the ring cycle of auto
+      ! and its axis block need one too)
+      if (comm_mom .and. (xpoint .or. .not. is_polar .or. nax == 0)) call fatal("-vs_commuted_bending moments: "// &
+        "the moment form with the test functions 1 and xi^3 holds on polar grids only (no X-point, n_flux x "// &
+        "n_tht nodes, polar axis nodes)")
       if (my_id == 0) then
-        if (nax == 0) write(*,'(A)') P//"WARNING: -vs_bending moments: no polar axis node, no axis block: "// &
+        if (nax == 0) write(*,'(A)') P//"WARNING: "//trim(mopt)//": no polar axis node, no axis block: "// &
           "the moment form on every element"
-        if (xpoint .or. .not. is_polar) write(*,'(A)') P//"WARNING: -vs_bending moments: the moment form "// &
+        if (xpoint .or. .not. is_polar) write(*,'(A)') P//"WARNING: "//trim(mopt)//": the moment form "// &
           "with the test functions 1 and xi^3 holds on polar grids only; it is NOT VALID on a grid with an "// &
           "X-point (the fitted test functions for such grids are not in this version)"
-        if (nbad > 0) write(*,'(A,I0,A)') P//"WARNING: -vs_bending moments: ", nbad, " elements whose local t "// &
+        if (nbad > 0) write(*,'(A,I0,A)') P//"WARNING: "//trim(mopt)//": ", nbad, " elements whose local t "// &
           "does not run along a ring (flux surface): the moments are not taken along the field there"
-        if (sdev > 1.d-6) write(*,'(A,ES9.2,A)') P//"WARNING: -vs_bending moments: the size factors of d/dt "// &
+        if (sdev > 1.d-6) write(*,'(A,ES9.2,A)') P//"WARNING: "//trim(mopt)//": the size factors of d/dt "// &
           "differ along a ring by up to ", sdev, " (relative): the test functions 1 and xi^3 assume one size "// &
           "factor per ring (the fitted ones are not in this version)"
       endif
@@ -1337,9 +1443,10 @@ contains
   end function vs_wants_kpar
 
   !> Does the method need K_mom, G_in and M_in from the element assembly
-  !! (vs_lumped with -vs_bending moments)? After vs_init.
+  !! (vs_lumped with -vs_bending moments, or with -vs_bending commuted
+  !! -vs_commuted_bending moments: then with M_eta and K_eta)? After vs_init.
   logical function vs_wants_moments()
-    vs_wants_moments = vs_init_done .and. lumped .and. bend_mom
+    vs_wants_moments = vs_init_done .and. lumped .and. (bend_mom .or. comm_mom)
   end function vs_wants_moments
 
   !> Build the preconditioner from the assembled Jacobian A_full, at every PC
@@ -1373,7 +1480,7 @@ contains
         call build_fatal("M_rho / D_bc were never assembled (petsc_assemble_pc_matrices)")
       if (res_dual .and. .not. g_ctx%eta_ready) &
         call build_fatal("M_eta / K_eta were never assembled (petsc_assemble_pc_matrices)")
-      if (bend_mom .and. .not. g_ctx%mom_ready) &
+      if ((bend_mom .or. comm_mom) .and. .not. g_ctx%mom_ready) &
         call build_fatal("K_mom / G_in / M_in were never assembled (petsc_assemble_pc_matrices)")
       call sfo_layout(A_full, comm, famode, harm_all, my_id)
       call define_operators()
@@ -1402,7 +1509,7 @@ contains
         call build_or_fill(o_nres, [g_ctx%N_res])
       endif
     endif
-    if (bend_mom) then
+    if (bend_mom .or. comm_mom) then
       call build_or_fill(o_kmom, [g_ctx%K_mom])
       call build_or_fill(o_gin, [g_ctx%G_in])
       call build_or_fill(o_min, [g_ctx%M_in])
@@ -1641,7 +1748,12 @@ contains
         return
       endif
       ! the commuted bending: the ideal X first, its resistive terms take it
-      if (res_comm .and. first) then
+      if (res_comm .and. first .and. comm_mom) then
+        ! -vs_commuted_bending moments: no bending X, H's X (-vs_commuted_x) alone
+        call dual_basis(o_mj%mat, int(pc_ntor), z_j, my_id, "B_33")
+        call dual_symmetrize(z_j, o_mj%mat, comm_xform)
+        z_h = z_j
+      else if (res_comm .and. first) then
         call dual_basis(o_mj%mat, int(pc_ntor), z_j, my_id, "B_33")
         if (comm_xform /= dual_form) then
           ! -vs_commuted_x: H's X in its own form, the bending keeps dual_form's
@@ -1656,9 +1768,35 @@ contains
         call resistive_bending()
         call PetscLogEventEnd(vev_resbend, ierr)
       endif
+      ! -vs_commuted_bending moments: the moment part of G, L_mom
+      if (comm_mom) then
+        call PetscLogEventBegin(vev_plprod, ierr)
+        call moment_terms()
+        call PetscLogEventEnd(vev_plprod, ierr)
+      endif
       if (p_matfree) then
         call PetscLogEventBegin(vev_plprod, ierr)
         call matfree_blocks()
+        call PetscLogEventEnd(vev_plprod, ierr)
+        return
+      endif
+      ! -vs_commuted_bending moments, assembled: G = V + g_c + L_mom in
+      ! P_lumped's place, no product B_23 X B_12; the pattern of the first
+      ! build, every build (the first too) zeroed and summed in one order
+      if (comm_mom) then
+        call PetscLogEventBegin(vev_plprod, ierr)
+        if (first) then
+          call MatDuplicate(o_vort%mat, MAT_COPY_VALUES, o_pl%mat, ierr)
+          call MatAXPY(o_pl%mat, 1.0d0, g_c, DIFFERENT_NONZERO_PATTERN, ierr)
+          call MatAXPY(o_pl%mat, 1.0d0, m_lmom, DIFFERENT_NONZERO_PATTERN, ierr)
+          o_pl%label = "P_lumped"; o_pl%nf = 1
+          pl_merged = .false.
+        endif
+        call MatZeroEntries(o_pl%mat, ierr)
+        call MatAXPY(o_pl%mat, 1.0d0, o_vort%mat, SUBSET_NONZERO_PATTERN, ierr)
+        call MatAXPY(o_pl%mat, 1.0d0, g_c, SUBSET_NONZERO_PATTERN, ierr)
+        call MatAXPY(o_pl%mat, 1.0d0, m_lmom, SUBSET_NONZERO_PATTERN, ierr)
+        if (first) call mem_line("G = V H + L_mom (P_lumped)", o_pl%mat)
         call PetscLogEventEnd(vev_plprod, ierr)
         return
       endif
@@ -1760,6 +1898,38 @@ contains
         call MatAXPY(o_pl%mat, 1.0d0, l_ax, SUBSET_NONZERO_PATTERN, ierr)
       endif
     end subroutine assemble_moments
+
+    !> -vs_commuted_bending moments, at every build after the commuted terms
+    !! (their mask_u, the first build's): the moment part of G,
+    !!   L_mom = D K_mom D / opz + L_ax,
+    !! k_mm and l_ax as assemble_moments makes them (the ideal form: no
+    !! -vs_moment_damp), summed into m_lmom (zeroed and summed at every build,
+    !! the pattern of the first). The assembled G and the matrix-free one
+    !! (g_shell_mult, matfree_blocks) take it in the place of -B_23 X B_12 /
+    !! opz.
+    subroutine moment_terms()
+      if (first) then
+        call MatDuplicate(o_kmom%mat, MAT_COPY_VALUES, k_mm, ierr)
+      else
+        call MatCopy(o_kmom%mat, k_mm, SAME_NONZERO_PATTERN, ierr)
+      endif
+      call MatDiagonalScale(k_mm, mask_u, mask_u, ierr)
+      call axis_moment_block()
+      if (first) then
+        call MatDuplicate(k_mm, MAT_COPY_VALUES, m_lmom, ierr)
+        call MatAXPY(m_lmom, 1.0d0, l_ax, DIFFERENT_NONZERO_PATTERN, ierr)
+      endif
+      call MatZeroEntries(m_lmom, ierr)
+      call MatAXPY(m_lmom, 1.0d0 / sf_opz(), k_mm, SUBSET_NONZERO_PATTERN, ierr)
+      call MatAXPY(m_lmom, 1.0d0, l_ax, SUBSET_NONZERO_PATTERN, ierr)
+      if (first) then
+        call mem_line("K_mom (moment form)", k_mm)
+        call mem_line("L_ax (axis block)", l_ax)
+        call mem_line("L_mom = K_mom / opz + L_ax", m_lmom)
+        if (my_id == 0) write(*,'(A)') "[Physics PC]   commuted moments: L_mom = K_mom / opz + L_ax in the place "// &
+          "of -B_23 X B_12 / opz; u's constrained rows and columns leave K_mom and L_ax"
+      endif
+    end subroutine moment_terms
 
     !> -vs_bending moments: L_ax = G_A' M_A^-1 G_A / opz into l_ax, the exact
     !! L2 projection of beta on the C1 space of the axis block's elements
@@ -2657,10 +2827,13 @@ contains
     !!   _B12 _B23 _B24 _B51 _B52 _B61 _B62 _B63 _B65   the coupling blocks
     !!   _B33 _B44 _lap _pj _rho _T                     masses, Laplacian, solved blocks
     !!   _X                       X of the bending (the form of -vs_dual_form)
+    !!   _Kmom _Lax _Gin _Min     moment form (-vs_bending moments, -vs_commuted_bending
+    !!                            moments) in _X's place: K_mom masked (no 1 / opz), L_ax
     !!   _B11 _B13 _B31 _Meta _Keta _Ss                 resistive bending
     !!   _E _WE                   commuted bending: E = S_s - B_33, W_E = X E
     !!   _XH                      commuted bending: H's X where its form differs
-    !!                            (-vs_commuted_x plain: Z itself, B_33's local dual basis)
+    !!                            (-vs_commuted_x plain: Z itself, B_33's local dual basis),
+    !!                            and always with -vs_commuted_bending moments
     !!   _B21                     with -vs_predictor psi
     !!   _A                       the Jacobian (-vs_dump_full; block rows = JOREK
     !!                            index, in a block (equation, harmonic), harmonic fastest)
@@ -2697,7 +2870,7 @@ contains
       call view_mat(o_pj%mat, trim(pre)//"_pj.petsc")
       call view_mat(o_rho%mat, trim(pre)//"_rho.petsc")
       call view_mat(o_T%mat, trim(pre)//"_T.petsc")
-      if (bend_mom) then
+      if (bend_mom .or. comm_mom) then
         ! the moment form: no X; K_mom masked (without 1 / opz), L_ax, G_in, M_in
         call view_mat(k_mm, trim(pre)//"_Kmom.petsc")
         call view_mat(l_ax, trim(pre)//"_Lax.petsc")
@@ -2727,7 +2900,7 @@ contains
       if (res_comm) then
         call view_mat(e_res, trim(pre)//"_E.petsc")
         if (.not. p_matfree) call view_mat(w_e, trim(pre)//"_WE.petsc")
-        if (comm_xform /= dual_form) call view_mat(z_h, trim(pre)//"_XH.petsc")
+        if (comm_xform /= dual_form .or. comm_mom) call view_mat(z_h, trim(pre)//"_XH.petsc")
       endif
       if (pred_psi .and. pred_kink) call view_mat(o_b21%mat, trim(pre)//"_B21.petsc")
       if (dump_full) call view_mat(A_full, trim(pre)//"_A.petsc")
@@ -2775,6 +2948,11 @@ contains
     !! block). g_ring takes them at every build; the shell and its vectors are
     !! made at the first. The right D of W_E = D X_H E D is the zeroed
     !! constrained columns of the solved blocks (sf_solver_penalty_rows).
+    !! -vs_commuted_bending moments: L_mom(c, c) (the assembled moment part,
+    !! m_lmom) in the place of the third term; L_mom reaches one ring outside
+    !! the axis block and L_ax lies inside it when k_axis >= -vs_moment_axis
+    !! (a WARNING otherwise: L_ax's entries to the rings beyond k_axis are then
+    !! left out of the blocks, as any entry between two colours).
     subroutine matfree_blocks()
       use nodes_elements, only: node_list
       use phys_module,    only: n_tht
@@ -2800,6 +2978,9 @@ contains
         kax = 2
         call PetscOptionsGetInt(PETSC_NULL_OPTIONS, PETSC_NULL_CHARACTER, "-vs_pmg_axis_rings", t, is_set, ierr)
         if (is_set) kax = int(t)
+        if (comm_mom .and. kax < mom_k .and. my_id == 0) write(*,'(A,I0,A,I0,A)') "[Physics PC]   WARNING: "// &
+          "-vs_commuted_bending moments: the ring cycle's axis block (rings 0..", kax, ") is smaller than the "// &
+          "dense L_ax (rings 0..", mom_k, "): L_ax's couplings to the rings beyond it are left out of the blocks"
         ! JOREK index -> ring (the operators' rows are (index - 1) * slots + slot)
         allocate(ringof(0:int(ng) / ns - 1), cnt(0:MF_NC-1))
         ringof = 0
@@ -2870,6 +3051,25 @@ contains
       endif
 
       do c = 0, MF_NC - 1
+        if (comm_mom) then
+          ! -vs_commuted_bending moments: the bending's part is L_mom(c, c), the
+          ! entries of the assembled moment form (it reaches one ring, L_ax
+          ! stays inside the axis block of colour 0), in mf_t2
+          if (first) then
+            call MatCreateSubMatrix(v_comm, mf_is(c), mf_isall, MAT_INITIAL_MATRIX, mf_vr(c), ierr)
+            call MatCreateSubMatrix(e_res, mf_isall, mf_is(c), MAT_INITIAL_MATRIX, mf_ec(c), ierr)
+            call MatCreateSubMatrix(o_vort%mat, mf_is(c), mf_is(c), MAT_INITIAL_MATRIX, mf_vcc(c), ierr)
+            call MatMatMatMult(mf_vr(c), mf_zhm, mf_ec(c), MAT_INITIAL_MATRIX, 2.0d0, mf_t1(c), ierr)
+            call MatCreateSubMatrix(m_lmom, mf_is(c), mf_is(c), MAT_INITIAL_MATRIX, mf_t2(c), ierr)
+          else
+            call MatCreateSubMatrix(v_comm, mf_is(c), mf_isall, MAT_REUSE_MATRIX, mf_vr(c), ierr)
+            call MatCreateSubMatrix(e_res, mf_isall, mf_is(c), MAT_REUSE_MATRIX, mf_ec(c), ierr)
+            call MatCreateSubMatrix(o_vort%mat, mf_is(c), mf_is(c), MAT_REUSE_MATRIX, mf_vcc(c), ierr)
+            call MatMatMatMult(mf_vr(c), mf_zhm, mf_ec(c), MAT_REUSE_MATRIX, 2.0d0, mf_t1(c), ierr)
+            call MatCreateSubMatrix(m_lmom, mf_is(c), mf_is(c), MAT_REUSE_MATRIX, mf_t2(c), ierr)
+          endif
+          cycle
+        endif
         if (first) then
           call MatCreateSubMatrix(v_comm, mf_is(c), mf_isall, MAT_INITIAL_MATRIX, mf_vr(c), ierr)
           call MatCreateSubMatrix(o_cb(CB_23)%mat, mf_is(c), mf_isall, MAT_INITIAL_MATRIX, mf_br(c), ierr)
@@ -2912,7 +3112,7 @@ contains
           do k = 1, 3
             call MatGetOwnershipRange(mf_vcc(c), ts, te, ierr)
             sc = 1.0d0
-            if (k == 3) sc = -1.0d0 / sf_opz()
+            if (k == 3 .and. .not. comm_mom) sc = -1.0d0 / sf_opz()     ! L_mom: as assembled
             do t = ts, te - 1
               select case (k)
               case (1); call MatGetRow(mf_vcc(c), t, nc, cols, vals, ierr)
@@ -2950,6 +3150,8 @@ contains
         call mem_line("G's ring blocks (matrix-free G)", g_ring)
         if (my_id == 0) write(*,'(A,I0,A,I0)') "[Physics PC]   -vs_p_matfree: G applied through its factors; "// &
           "its blocks from ", MF_NC, " ring colours, axis block rings 0..", kax
+        if (comm_mom .and. my_id == 0) write(*,'(A)') "[Physics PC]   -vs_p_matfree: the moment part L_mom "// &
+          "applied and restricted as assembled (-vs_commuted_bending moments)"
       endif
     end subroutine matfree_blocks
 
@@ -3343,7 +3545,8 @@ contains
   !> -vs_p_matfree: y = G x through G's factors, G as the solver gets it (the
   !! constrained rows and columns of u decoupled, their diagonal g_dpen):
   !!   t = D x,  y = D (V t + V_c D X_H E t - B_23 X B_12 t / opz) + g_dpen x,
-  !! V_c = V or M_rho (-vs_commuted_v)
+  !! V_c = V or M_rho (-vs_commuted_v); -vs_commuted_bending moments: L_mom t
+  !! (m_lmom, masked) in the place of -B_23 X B_12 t / opz
   subroutine g_shell_mult(sh, x, y, ierr)
     Mat :: sh
     Vec :: x, y
@@ -3354,10 +3557,14 @@ contains
     call VecPointwiseMult(mf_w3, mf_w3, mask_u, ierr)               ! D X_H E t
     call MatMult(o_vort%mat, mf_w1, y, ierr)                        ! V t
     call MatMultAdd(v_comm, mf_w3, y, y, ierr)                      ! + V (or M_rho) D X_H E t
-    call MatMult(o_cb(CB_12)%mat, mf_w1, mf_w2, ierr)
-    call MatMult(z_j, mf_w2, mf_w3, ierr)
-    call MatMult(o_cb(CB_23)%mat, mf_w3, mf_w2, ierr)
-    call VecAXPY(y, -1.0d0 / sf_opz(), mf_w2, ierr)
+    if (comm_mom) then
+      call MatMultAdd(m_lmom, mf_w1, y, y, ierr)                    ! + L_mom t
+    else
+      call MatMult(o_cb(CB_12)%mat, mf_w1, mf_w2, ierr)
+      call MatMult(z_j, mf_w2, mf_w3, ierr)
+      call MatMult(o_cb(CB_23)%mat, mf_w3, mf_w2, ierr)
+      call VecAXPY(y, -1.0d0 / sf_opz(), mf_w2, ierr)
+    endif
     call VecPointwiseMult(y, y, mask_u, ierr)
     call VecPointwiseMult(mf_w2, x, g_dpen, ierr)
     call VecAXPY(y, 1.0d0, mf_w2, ierr)
