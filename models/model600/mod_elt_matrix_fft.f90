@@ -645,6 +645,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
   !$omp                               u0, u0_x, u0_y, u0_p, u0_s, u0_t, u0_ss, u0_tt, u0_st, u0_xx, u0_xy, u0_yy, u0_xpp, u0_ypp, &
   !$omp                               w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, w0_xx, w0_xy, w0_yy, &
   !$omp                               delta_rho_g, delta_rho_s, delta_rho_t, V_prof_pinch, psi_grad2,&
+  !$omp                               aux_E0_Te, aux_E0_Ti, dZKi_prof_drho, dZKe_prof_drho, dZK_prof_drho,&
   !$omp                               r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_ss, r0_st, r0_tt, r0_xx, r0_xy, r0_yy, r0_hat, r0_x_hat, r0_y_hat, r0_corr,&
   !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT, d2T0_corr_dT2, &
   !$omp                               Ti0, Ti0_x, Ti0_y, Ti0_p, Ti0_s, Ti0_t, Ti0_ss, Ti0_st, Ti0_tt, Ti0_xx, Ti0_xy, Ti0_yy, Ti0_corr, dTi0_corr_dT, &
