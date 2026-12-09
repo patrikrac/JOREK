@@ -405,6 +405,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   comm = a_mat%comm
   
   my_id           = mhd_sim%my_id
+
+  ! --- The element kernels read node values/deltas from the SoA copy (node_list_soa);
+  ! --- refresh it from the current node list (updated by update_values after each solve).
+  if (allocated(node_list_soa%values)) then
+    call update_SoA_values_and_deltas(node_list_soa, mhd_sim%node_list)
+#ifdef USE_GPU
+    !$omp target update to(node_list_soa%values, node_list_soa%deltas)
+#endif
+  endif
   xpoint2         = mhd_sim%es%xpoint
   xcase2          = mhd_sim%es%xcase
   R_axis          = mhd_sim%es%R_axis
