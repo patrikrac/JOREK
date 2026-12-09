@@ -399,7 +399,7 @@ do i=1, group_size(ib) !=== do elements
         if ((node_list%node(inode)%boundary .eq.  3) .and. (node_list%node(inode2)%boundary .eq.  2)) cycle
 
         ! --- Mach1 Boundary Conditions
-#ifdef with_vpar
+#ifdef WITH_Vpar
         if ( apply_cs ) then
 
           call basisfunctions1(0.d0, H1, H1_s, H1_ss)
@@ -549,7 +549,7 @@ do i=1, group_size(ib) !=== do elements
           u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)    * element_size_0 
 
 # if n_order >= 5
-#  if with_TiTe
+#  ifdef WITH_TiTe
             Ti0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Ti)   * element_size_3 
             Te0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Te)   * element_size_3 
             T0_bb     = Ti0_bb + Te0_bb

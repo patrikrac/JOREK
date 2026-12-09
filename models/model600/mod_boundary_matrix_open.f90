@@ -237,7 +237,7 @@ do ms=1, n_gauss
     r0_x = (   y_t(ms) * r0_s - y_s(ms) * r0_t ) / xjac
     r0_y = ( - x_t(ms) * r0_s + x_s(ms) * r0_t ) / xjac
 
-#if with_TiTe
+#ifdef WITH_TiTe
       Ti0    = eq_g(mp,var_Ti,ms)
       Ti0_s  = eq_s(mp,var_Ti,ms)
       Ti0_t  = eq_t(mp,var_Ti,ms)
@@ -276,7 +276,7 @@ do ms=1, n_gauss
     Te0_x = (   y_t(ms) * Te0_s - y_s(ms) * Te0_t ) / xjac
     Te0_y = ( - x_t(ms) * Te0_s + x_s(ms) * Te0_t ) / xjac
 
-#if with_vpar
+#ifdef WITH_Vpar
       Vpar0   = eq_g(mp,var_Vpar,ms)
       vpar0_s = eq_s(mp,var_Vpar,ms) 
       vpar0_t = eq_t(mp,var_Vpar,ms)   
@@ -333,19 +333,19 @@ do ms=1, n_gauss
           v   =  H1(i,j,ms) * element_size_ij * HZ(im,mp)         ! test function
 
           ! --- Neutral sources
-#if with_neutrals
+#ifdef WITH_Neutrals
           rhs_ij(var_rhon) =  v * neutral_source * BigR * dl * tstep     
 #endif
 
           ! --- Most B.C.s need vpar
-#if with_vpar
+#ifdef WITH_Vpar
 
             ! --- Density reflection and minimum particle flux
             rhs_ij(var_rho)   = + v * density_reflection * r0      * vpar0 * ps0_s * normal_sign3 * tstep     &
                                 - v * r0      * cs0 * BigR * dl * c_angle * tstep     ! particle flux at 1 degree angle  
 
             ! --- Sheath heat flux (c_angle for mininum heat fluxes at grazing angles)
-# if with_TiTe 
+# ifdef WITH_TiTe 
               rhs_ij(var_Ti)  = - v * (gamma_sheath_i-1.d0) * r0 * Ti0 * vpar0 * ps0_s * normal_sign3 * tstep &
                                 - v * (gamma_sheath_i-1.d0) * r0 * Ti0 * cs0    * BigR * dl * c_angle * tstep & 
                                 - v * (GAMMA - 1.d0) * vpar0 * visco_par_heating * gradvpar0dotn * BigR * dl  * tstep  
@@ -362,7 +362,7 @@ do ms=1, n_gauss
             rhs_ij(var_Vpar) = - v * (vpar0 * Btot * normal_sign - cs0 * factor) * dl * Zbig  * factor_cs_bnd_integral 
 
             ! --- Fluid neutral reflection
-# if with_neutrals  
+# ifdef WITH_Neutrals  
               rhs_ij(var_rhon) = rhs_ij(var_rhon)                                                   &
                                + v * neutral_reflection * r0 * vpar0 * ps0_s * normal_sign3 * tstep &
                                + v * neutral_reflection * r0 * cs0 * BigR * dl * c_angle    * tstep ! particle flux at 1 degree angle  
@@ -414,7 +414,7 @@ do ms=1, n_gauss
                 cs_Te  = gamma * Te / (2.d0 * cs0)
 
                 ! --- Most of natural BCs need vpar
-#if with_vpar
+#ifdef WITH_Vpar
 
                   ! --- Density reflection and minimum particle flux (c_angle)
                   amat(var_rho,var_psi)   = - v * density_reflection * r0  * vpar0 * psi_s * normal_sign3 * theta * tstep 
@@ -423,7 +423,7 @@ do ms=1, n_gauss
                   amat(var_rho,var_Vpar)  = - v * density_reflection * r0  * vpar  * ps0_s * normal_sign3 * theta * tstep 
 
                   ! --- Sheath heat flux
-# if with_TiTe                
+# ifdef WITH_TiTe                
                     amat(var_rho,var_Ti)  = + v * r0 * cs_Ti * BigR * dl * c_angle  * theta * tstep
                     amat(var_rho,var_Te)  = + v * r0 * cs_Te * BigR * dl * c_angle  * theta * tstep
 # else
@@ -431,7 +431,7 @@ do ms=1, n_gauss
 # endif
 
                   ! --- Sheath heat flux
-# if with_TiTe              
+# ifdef WITH_TiTe              
                     amat(var_Ti,var_psi)  = + v * (gamma_sheath_i-1.d0) * r0  * Ti0 * vpar0 * psi_s * normal_sign3 * theta * tstep 
                     amat(var_Ti,var_rho)  = + v * (gamma_sheath_i-1.d0) * rho * Ti0 * vpar0 * ps0_s * normal_sign3 * theta * tstep & 
                                             + v * (gamma_sheath_i-1.d0) * rho * Ti0 * cs0   * BigR  * dl * c_angle * theta * tstep 
@@ -466,7 +466,7 @@ do ms=1, n_gauss
                   ! --- Mach 1 condition through penalization boundary integral method
                   amat(var_Vpar,var_Vpar) =   v * (vpar * Btot * normal_sign) * dl * Zbig * factor_cs_bnd_integral
 
-# if with_TiTe 
+# ifdef WITH_TiTe 
                     amat(var_Vpar,var_Ti) =   v * ( - cs_Ti) * factor         * dl * Zbig * factor_cs_bnd_integral
                     amat(var_Vpar,var_Te) =   v * ( - cs_Te) * factor         * dl * Zbig * factor_cs_bnd_integral
 # else
@@ -474,13 +474,13 @@ do ms=1, n_gauss
 # endif
 
                   ! --- Fluid neutral sources and reflection
-# if with_neutrals
+# ifdef WITH_Neutrals
                     amat(var_rhon,var_psi) = - v * neutral_reflection * r0  * vpar0 * psi_s * normal_sign3      * theta * tstep 
   
                     amat(var_rhon,var_rho) = - v * neutral_reflection * rho     * vpar0 * ps0_s * normal_sign3      * theta * tstep &
                                              - v * neutral_reflection * rho     * cs0 * BigR * dl * c_angle * theta * tstep 
  
-#  if with_TiTe  
+#  ifdef WITH_TiTe  
                       amat(var_rhon,var_Ti) = - v * neutral_reflection * r0 * cs_Ti * BigR * dl * c_angle * theta * tstep 
                       amat(var_rhon,var_Te) = - v * neutral_reflection * r0 * cs_Te * BigR * dl * c_angle * theta * tstep 
 #  else

@@ -50,7 +50,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
     call density(  xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zn,dn_dpsi,dn_dz,dn_dpsi2,dn_dz2,          &
                                                                dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dpsi2_dz)
 
-#if with_TiTe
+#ifdef WITH_TiTe
       call temperature_i(xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zTi,dTi_dpsi,dTi_dz,dTi_dpsi2,dTi_dz2, &
                                                                  dTi_dpsi_dz,dTi_dpsi3,dTi_dpsi_dz2, dTi_dpsi2_dz)
 
@@ -110,7 +110,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
                                       + dn_dpsi_dz * node_list%node(i)%values(1,2,var_psi) * node_list%node(i)%x(1,3,2)
     endif
 
-#if with_neutrals
+#ifdef WITH_Neutrals
 
       call neutral_density(xpoint2, xcase2, Z, ES%Z_xpoint, psi,ES%psi_axis,ES%psi_bnd,zrn,drn_dpsi,drn_dz,drn_dpsi2,drn_dz2,             &
                                                                  drn_dpsi_dz,drn_dpsi3,drn_dpsi_dz2, drn_dpsi2_dz)
@@ -127,7 +127,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
 #endif 
 
 
-#if with_TiTe
+#ifdef WITH_TiTe
       node_list%node(i)%values(1,1,var_Ti) = zTi
       node_list%node(i)%values(1,2,var_Ti) = dTi_dpsi    * node_list%node(i)%values(1,2,var_psi) + dTi_dz * node_list%node(i)%x(1,2,2)
       node_list%node(i)%values(1,3,var_Ti) = dTi_dpsi    * node_list%node(i)%values(1,3,var_psi) + dTi_dz * node_list%node(i)%x(1,3,2)
@@ -168,7 +168,7 @@ if ( (my_id .eq. 0) .and. (n_order .le. 3) ) then
  
     node_list%node(i)%values(1,:,var_w) = 0.d0        ! vorticity (will be filled just below with inverse Poisson)
 
-#if with_vpar
+#ifdef WITH_Vpar
       node_list%node(i)%values(1,:,var_Vpar) = 0.d0        ! parallel velocity
       if ( (abs(V_0) .ge. 1.d-19) .or. (num_rot) ) then
         ! set Vpar,0 (JOREK normalized, ie without unit)= parallel velocity given as input profile 
