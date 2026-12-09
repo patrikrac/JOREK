@@ -78,7 +78,6 @@ function new_jorek_timestep_action(auxiliary_node_list) result(new)
   if (present(auxiliary_node_list)) new%auxiliary_node_list => auxiliary_node_list
   new%istep = 1
   new%name = "JOREK timestep"
-  new%log = .true.
 end function new_jorek_timestep_action
 
 
@@ -100,6 +99,7 @@ subroutine setup_solvers(this, sim)
   use mod_startup_teardown, only: sanity_checks
   use mod_log_params,       only: log_parameters
   use mod_gpu
+  use mod_exchange_indices, only: exchange_indices
 
   implicit none
 
@@ -136,6 +136,9 @@ subroutine setup_solvers(this, sim)
     endif
   endif
 
+  ! --- flag that this is a particle simulation
+  use_particles = .true.
+  
   ! --- Initialize the vacuum part.
   call vacuum_init(sim%my_id, freeboundary_equil, freeboundary, resistive_wall)
 
@@ -147,6 +150,12 @@ subroutine setup_solvers(this, sim)
 
   ! Warn on doing stupid stuff
   call sanity_checks(sim%my_id, sim%n_mpi, 7, 7) ! #### the 7, 7 is just a dummy that needs to be removed later on; the sanity_checks should anyway not be part of setup_solvers in the end (to be addressed in a separate pull request) @TODO
+
+  ! --- Exchange node indices so that the free boundary rows are spread over all MPI tasks,
+  !     as jorek2_main does after reading a restart file. Every task holds the same node_list
+  !     here, so all tasks build the same exchange table. Restart files are still written
+  !     in the natural order (see the export_restart calls in do_jorek_timestep).
+  if ( freeboundary .and. freeb_change_indices ) call exchange_indices(sim%fields%node_list, sim%my_id, sim%n_mpi, .false.)
 
   ! Initialise the boundary element and node list
   if (sim%my_id .eq. 0) then
@@ -166,7 +175,7 @@ subroutine setup_solvers(this, sim)
     
     call set_coil_curr_time_trace()
 
-    call read_Z_axis_profile()
+    call read_axis_profile(sim%my_id)
     
     call MPI_BCAST(wall_curr_initialized, 1 , MPI_LOGICAL,          0, MPI_COMM_WORLD, ierr)
 
@@ -185,10 +194,13 @@ subroutine setup_solvers(this, sim)
   endif
 
   ! nodes, elements, bnd_nodes and phys have already been broadcast
-  if ( freeboundary ) call broadcast_vacuum(sim%my_id, resistive_wall)
 
   call update_equil_state(sim%my_id, sim%fields%node_list, sim%fields%element_list, bnd_elm_list, xpoint, xcase)
   this%es = ES
+
+  if ( freeboundary ) then
+     call broadcast_vacuum(sim%my_id, resistive_wall)
+  end if
 
   if ( sim%my_id == 0 ) then
     call print_equil_state(.true.)
@@ -284,6 +296,7 @@ subroutine do_jorek_timestep(this, sim, ev)
   use mod_expression,          only: exprs_all_int, init_expr
   use mod_integrals3D
   use mod_gpu,                 only: gpu_update_phys_module, gpu_update_nodes_elements, gpu_update_aux_nodes
+  use mod_exchange_indices,    only: exchange_indices
 
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
   use mod_neutral_source
@@ -559,8 +572,10 @@ subroutine do_jorek_timestep(this, sim, ev)
   
   ! --- Write a restart file every nout timesteps
   if ( (sim%my_id == 0) .and. (mod(index_now,nout) == 0) ) then
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(sim%fields%node_list, sim%my_id, sim%n_mpi, .true.)
     write(fileout,rst_file_ind_fmt(1)) 'jorek',index_now
     call export_restart(sim%fields%node_list, sim%fields%element_list, fileout, aux_node_list)
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(sim%fields%node_list, sim%my_id, sim%n_mpi, .false.)
   endif
   
   ! --- Exit the code if NaNs are detected.
@@ -588,7 +603,9 @@ subroutine do_jorek_timestep(this, sim, ev)
 
   ! Write a restart file on code exit
   if (sim%stop_now .and. sim%my_id .eq. 0) then
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(sim%fields%node_list, sim%my_id, sim%n_mpi, .true.)
     call export_restart(sim%fields%node_list, sim%fields%element_list, 'jorek_restart', aux_node_list)
+    if ( freeboundary .and. freeb_change_indices ) call exchange_indices(sim%fields%node_list, sim%my_id, sim%n_mpi, .false.)
   end if
 
   select type (fields => sim%fields)

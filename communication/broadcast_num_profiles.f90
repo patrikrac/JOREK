@@ -175,6 +175,19 @@ if ( num_Phi ) then
   call MPI_BCAST(num_Phi_y3,num_Phi_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
 end if
 
+if ( num_nimp_bg ) then
+  call MPI_BCAST(num_nimp_bg_len,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr) 
+  if ( my_id /= 0 ) then
+     call tr_allocate(num_nimp_bg_x,1,num_nimp_bg_len,"num_nimp_bg_x",CAT_UNKNOWN)
+     call tr_allocate(num_nimp_bg_prof1,1,num_nimp_bg_len,"num_nimp_bg_prof1",CAT_UNKNOWN)
+     call tr_allocate(num_nimp_bg_prof2,1,num_nimp_bg_len,"num_nimp_bg_prof2",CAT_UNKNOWN)
+  end if
+  call MPI_BCAST(num_nimp_bg_x,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+  call MPI_BCAST(num_nimp_bg_prof1,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+  call MPI_BCAST(num_nimp_bg_prof2,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+end if
+
+
 if ( num_ffprime ) then
   call MPI_BCAST(num_ffprime_len,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
   if ( my_id /= 0 ) then
@@ -266,6 +279,16 @@ if (with_TiTe) then
     !$omp target enter data map(always,to:num_zk_i_perp_x, num_zk_i_perp_y)
 #endif
   end if
+end if
+
+if ( num_v_pinch ) then
+  call MPI_BCAST(num_v_pinch_len,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+  if ( my_id /= 0 ) then
+     call tr_allocate(num_v_pinch_x,1,num_v_pinch_len,"num_v_pinch_x")
+     call tr_allocate(num_v_pinch_y,1,num_v_pinch_len,"num_v_pinch_y")
+  end if
+  call MPI_BCAST(num_v_pinch_x,num_v_pinch_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+  call MPI_BCAST(num_v_pinch_y,num_v_pinch_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
 end if
 
 if (NEO) then

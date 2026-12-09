@@ -4,15 +4,13 @@ module mod_gmres2
   use mpi_mod
   use mod_sparse_data, only: pastix, mumps, strumpack
   use mod_integer_types
+  use mod_matv
 
   private
   public :: gmres2_driver
-
 contains
 
 !> solve a_mat x=b using iterative GMRES method with left preconditioning
-!! The code is based on the GMRES algorithm developed at
-!! Lawrence Berkeley National Lab, Computational Research Division
 subroutine gmres2_driver(a_mat,b,x,n,solver)
   use mod_sparse_data, only: type_SP_SOLVER
   use data_structure,  only: type_SP_MATRIX
@@ -26,7 +24,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   real(kind=8) :: atol, rtol, gamma, delta, rho, rho0=0.0
   real(kind=8) :: norm_p
   integer :: totit, maxit, restart, nrit, it, ldh, k, j
-  integer :: n_ortho
+  integer :: n_ortho 
   logical :: no_conv, GSC=.false., GSM=.false., GSCI=.true., GSMI=.false.
   real(kind=8), dimension(:), allocatable, target :: givens_c, givens_s, hess, V, b_prec, b_, s_
 
@@ -62,16 +60,16 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   call prec(solver, b_prec, b_prec, n, MPI_GLOB, MPI_COMM_N)
 
   no_conv = .true.
-  totit = 0;
+  totit = 0;  
 
   do while (no_conv)
     ! --- v_1 = A * x ---
-    if(solver%gpu) then
+    if (solver%gpu) then
       call bcsr_matv_gpu(a_mat, x, V(1:n))
-      !call bcsr_cusparse_matv_gpu(a_mat, x, V(1:n))
     else
       call bcsr_matv(a_mat, x, V(1:n))
-    endif   
+    endif
+    
     ! --- v_1 = M^-1 v_1 ---
     call prec(solver, V(1:n), V(1:n), n, MPI_GLOB, MPI_COMM_N)
 
@@ -90,17 +88,20 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     b_(1) = rho
     b_(2:restart+1) = 0.d0
     nrit = restart-1
-    if (my_id.eq.0) write(*,*) "GMRES it. ", totit, "res = ", rho, "rel.res = ", rho/rho0, "restart!"
+    if (my_id.eq.0) then
+      write(*, "(A, X, I0, X, A, X, ES14.6, X, A, X, ES14.6)") "[GMRES] iteration", totit, "res =", rho, "rel.res =", rho/rho0
+      write(*, "(A)") "[GMRES] --- Restart ---"
+    endif
 
     do it = 1, restart
       totit = totit +1
       ! --- v_j+1 = A * v_j --- 
-      if (solver%gpu) then 
+      if (solver%gpu) then
         call bcsr_matv_gpu(a_mat, V((it-1)*n+1:it*n), V(it*n+1: (it+1)*n))
-        !call bcsr_cusparse_matv_gpu(a_mat, V((it-1)*n+1:it*n), V(it*n+1: (it+1)*n))
       else
         call bcsr_matv(a_mat, V((it-1)*n+1:it*n), V(it*n+1: (it+1)*n))
       endif
+      
       ! --- v_j+1 = M^-1 v_j+1 --- 
       call prec(solver, V(it*n+1:it*n+n), V(it*n+1:it*n+n), n, MPI_GLOB, MPI_COMM_N)
 
@@ -108,16 +109,11 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
       if (GSC) then ! Gram-Schmidt Classical
         call dgemv('C', n, it, 1.d0, V(1), n, V(it*n+1), 1, 0.d0, hess((it-1)*ldh+1), 1)
         call dgemv('N', n, it, -1.d0, V(1), n, hess((it-1)*ldh+1), 1, 1.d0, V(it*n+1), 1)
-        ! --- h_j+1,j = ||v_j+1||_2 ---
-        hess(it+(it-1)*ldh+1) = dnrm2(n, V(it*n+1), 1)
       elseif (GSM) then ! Gram-Schmidt Modified
         do k=1,it
           hess(k+(it-1)*ldh) = ddot(n, V((k-1)*n+1), 1, V(it*n+1), 1)
-          ! --- h_j+1,j = ||v_j+1||_2 ---
           call daxpy(n, -hess(k+(it-1)*ldh), V((k-1)*n+1), 1, V(it*n+1), 1)
         enddo
-        ! --- h_j+1,j = ||v_j+1||_2 ---
-        hess(it+(it-1)*ldh+1) = dnrm2(n, V(it*n+1), 1)
       elseif (GSCI) then ! Gram-Schmidt Classical Iterative 
         norm_p = dnrm2(n, V(it*n+1), 1)
         hess((it-1)*ldh+1:(it-1)*ldh+1+it) = 0.d0
@@ -125,9 +121,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
           call dgemv('C', n, it, 1.d0, V(1), n, V(it*n+1), 1, 0.d0, s_(1), 1)
           call dgemv('N', n, it, -1.d0, V(1), n, s_(1), 1, 1.d0, V(it*n+1), 1)
           call daxpy(it, 1.d0, s_(1), 1, hess((it-1)*ldh+1), 1)
-          ! --- h_j+1,j = ||v_j+1||_2 ---
-          hess(it+(it-1)*ldh+1) = dnrm2(n, V(it*n+1), 1)
-          if (2.d0 * hess(it+(it-1)*ldh+1) .gt. norm_p) exit ! Stopping criterion for iterative GS methods
+          if (2.d0 * dnrm2(n, V(it*n+1), 1) .gt. norm_p) exit ! Stopping criterion for iterative GS methods
         enddo
       elseif (GSMI) then ! Gram-Schmidt Modified Iterative
         norm_p = dnrm2(n, V(it*n+1), 1)
@@ -138,12 +132,11 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
             call daxpy(n, -s_(k), V((k-1)*n+1), 1, V(it*n+1), 1)
           enddo
           call daxpy(it, 1.d0, s_(1), 1, hess((it-1)*ldh+1), 1)
-          ! --- h_j+1,j = ||v_j+1||_2 ---
-          hess(it+(it-1)*ldh+1) = dnrm2(n, V(it*n+1), 1)
-          if (2.d0 * hess(it+(it-1)*ldh+1) .gt. norm_p) exit ! Stopping criterion for iterative GS methods
+          if (2.d0 * dnrm2(n, V(it*n+1), 1) .gt. norm_p) exit ! Stopping criterion for iterative GS methods
         enddo
       endif
-
+      ! --- h_j+1,j = ||v_j+1||_2 ---
+      hess(it+(it-1)*ldh+1) = dnrm2(n, V(it*n+1), 1)
       ! --- v_j+1 = v_j+1 / h_j+1,j --- 
       call dscal(n, 1./hess(it+(it-1)*ldh+1), V(it*n+1), 1)
       ! --- Givens Rotation ---
@@ -159,13 +152,14 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
       b_(it+1) = -givens_s(it)*b_(it)
       b_(it) = givens_c(it)*b_(it)
       rho = abs(b_(it+1))
-      if (my_id.eq.0) write(*,"(A8,X,I4,X,A4,X,E14.6,X,A8,X,E14.6)") "GMRES it", totit, "res=", rho, "rel.res=", rho/rho0
+      if (my_id.eq.0) write(*, "(A, X, I0, X, A, X, ES14.6, X, A, X, ES14.6)") "[GMRES] iteration", totit, "res =", rho, "rel.res =", rho/rho0
       if ((rho < atol).or.(rho/rho0 < rtol).or.(totit >= maxit)) then
         no_conv = .false.
         nrit = it-1
         solver%iter_gmres = totit
         exit
       endif
+
     enddo
     ! --- Solve upper triangular system b_ = H \ b_ ---
     call dtrsv('U', 'N', 'N', nrit+1, hess, ldh, b_, 1)
@@ -242,171 +236,6 @@ end subroutine gmres2_driver
     !if (my_id_n.eq.0) write(*,*) my_id, "gmres pc time", get_time() - t0
 
   end subroutine prec
-
-!!> get matrix-vector product b=Ax
- subroutine matv(a_mat, x, b)
-   use data_structure,  only: type_SP_MATRIX
-   implicit none
-
-   type(type_SP_MATRIX)                    :: a_mat
-   real(kind=8), dimension(:), intent(in)  :: x
-   real(kind=8), dimension(:), intent(inout) :: b
-
-   integer                           :: i, j, ir, jc
-   integer                           :: ierr, my_id, n_cpu
-   integer                           :: iA_start, ix_start, iy_start
-   real(kind=8), allocatable         :: b_tmp_block(:), b_tmp(:)
-
-   integer                           :: blocksize, blocksize2
-   integer                           :: n_blocks, n_glob, nnz, index_offset, n_local
-   integer, allocatable              :: rc(:), rd(:)
-   
-   integer                  :: cc, cr
-   real                     :: t1,t0
-
-   call system_clock(count=cc, count_rate=cr)
-   t0 =  real(cc)/cr
-
-   call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
-   call MPI_COMM_SIZE(a_mat%comm, n_cpu, ierr)
-
-   ! set module values
-   n_glob = a_mat%ng ! rank of global sparse matrix
-   nnz = a_mat%nnz ! number of nonzero entries in the local piece of global sparse matrix
-
-   blocksize = a_mat%block_size
-
-   blocksize2 = blocksize*blocksize
-   n_blocks = nnz/blocksize2
-
-   index_offset = (a_mat%my_ind_min - 1)*blocksize
-   n_local   = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
-
-   allocate(b_tmp_block(a_mat%block_size))
-   allocate(b_tmp(n_local))
-
-   b_tmp(1:n_local) = 0.d0
-
-!$omp parallel                                    &
-!$omp private(i,iA_start,ix_start,iy_start,b_tmp_block)           &
-!$omp reduction(+:b_tmp)
-!$omp do schedule(guided)
-   do i = 1, n_blocks
-
-     iA_start = (i - 1)*blocksize2
-     ix_start = a_mat%jcn(iA_start + 1)
-     iy_start = a_mat%irn(iA_start + 1) - index_offset
-
-     call dgemv('T', blocksize, blocksize, 1.d0, a_mat%val(iA_start + 1), blocksize, x(ix_start), 1, 0.d0, b_tmp_block, 1)
-
-     b_tmp(iy_start:iy_start + blocksize - 1) = b_tmp(iy_start:iy_start + blocksize - 1) + b_tmp_block(1:blocksize)
-
-   enddo
-!$omp end do
-!$omp end parallel
-
-   allocate(rc(n_cpu),rd(n_cpu))
-   call MPI_Allgather(n_local, 1, MPI_INT, rc, 1, MPI_INT, a_mat%comm, ierr)
-
-   rd(1) = 0
-   do i = 2, n_cpu
-     rd(i) = rd(i-1) + rc(i-1)
-   enddo
-
-   call MPI_Allgatherv(b_tmp,n_local,MPI_DOUBLE_PRECISION,b,rc,rd,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
-   deallocate(b_tmp, b_tmp_block)
-   deallocate(rc,rd)
-
-   call system_clock(count=cc, count_rate=cr)
-   t1 =  real(cc)/cr
-   if (my_id.eq.0) write(*,*) "Elapsed time matv (s) = ", t1 - t0
-
- end subroutine matv
-
- subroutine bcsr_matv(a_mat, x, b)
-   use data_structure,  only: type_SP_MATRIX
-   implicit none
-
-   type(type_SP_MATRIX)                    :: a_mat
-   real(kind=8), dimension(:), intent(in)  :: x
-   real(kind=8), dimension(:), intent(inout) :: b
-
-   integer                           :: i, j, ir, jc
-   integer                           :: ierr, my_id, n_cpu
-   integer                           :: iA_start, ix_start, iy_start
-   real(kind=8), allocatable         :: b_tmp_block(:), b_tmp(:)
-
-   integer                           :: blocksize, blocksize2
-   integer                           :: n_blocks, n_glob, nnz, index_offset, n_local, n_local_block
-   integer, allocatable              :: rc(:), rd(:)
-   
-   integer                  :: cc, cr
-   real                     :: t1,t0
-
-   integer :: block_count
-
-   call system_clock(count=cc, count_rate=cr)
-   t0 =  real(cc)/cr
-
-   call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
-   call MPI_COMM_SIZE(a_mat%comm, n_cpu, ierr)
-
-   ! set module values
-   n_glob = a_mat%ng ! rank of global sparse matrix
-   nnz = a_mat%nnz ! number of nonzero entries in the local piece of global sparse matrix
-
-   blocksize = a_mat%block_size
-
-   blocksize2 = blocksize*blocksize
-   n_blocks = nnz/blocksize2
-
-   index_offset = (a_mat%my_ind_min - 1)*blocksize
-   n_local_block = a_mat%my_ind_max - a_mat%my_ind_min + 1
-   n_local   = n_local_block*a_mat%block_size
-
-   allocate(b_tmp_block(a_mat%block_size))
-   allocate(b_tmp(n_local))
-
-   b_tmp(1:n_local) = 0.d0
-
-!$omp parallel                                    &
-!$omp private(i, iy_start,j,iA_start,ix_start,b_tmp_block) shared(b_tmp)     
-!$omp do schedule(guided)
-   do i = 1, n_local_block
-      iy_start = (i-1)*blocksize + 1
-     ! Iterate over nnz blocks of the current block row
-      b_tmp_block = 0.d0
-      do j = a_mat%iblockptr(i), a_mat%iblockptr(i+1)-1
-        iA_start = (j-1)*blocksize2 + 1
-        ix_start = a_mat%jcn(iA_start)
-        ! Perform a dense block-vector multiplication
-        call dgemv('T', blocksize, blocksize, 1.d0, a_mat%val(iA_start), blocksize, x(ix_start), 1, 1.d0, b_tmp_block, 1)
-      enddo   
-      b_tmp(iy_start:iy_start + blocksize - 1) = b_tmp(iy_start:iy_start + blocksize - 1) + b_tmp_block(1:blocksize)
-   enddo  
-!$omp end do
-!$omp end parallel
-
-
-   allocate(rc(n_cpu),rd(n_cpu))
-   call MPI_Allgather(n_local, 1, MPI_INT, rc, 1, MPI_INT, a_mat%comm, ierr)
-   if (my_id.eq.0) write(*,*) "rc", rc(1:n_cpu)
-
-   rd(1) = 0
-   do i = 2, n_cpu
-     rd(i) = rd(i-1) + rc(i-1)
-   enddo
-   if (my_id.eq.0) write(*,*) "rc", rc(1:n_cpu)
-
-   call MPI_Allgatherv(b_tmp,n_local,MPI_DOUBLE_PRECISION,b,rc,rd,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
-   deallocate(b_tmp, b_tmp_block)
-   deallocate(rc,rd)
-
-   call system_clock(count=cc, count_rate=cr)
-   t1 =  real(cc)/cr
-   if (my_id.eq.0) write(*,*) "Elapsed time matv (s) = ", t1 - t0
-
- end subroutine bcsr_matv
 
  subroutine bcsr_matv_gpu(a_mat, x, b)
    use data_structure,  only: type_SP_MATRIX

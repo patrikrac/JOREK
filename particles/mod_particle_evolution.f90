@@ -1,9 +1,10 @@
 !> this module contains the functionality related to performing physics on particles that needs to happen each particle step
 !> the main functionality is all contained in evolve_particle_group, so below for more explanation
 module mod_particle_evolution
+    use mod_model_settings
     use particle_tracer
     use phys_module, only: CENTRAL_MASS, CENTRAL_DENSITY
-    use phys_module, only: nstep_particles, use_manual_random_seed, n_aux_var, part_kill_ratio
+    use phys_module, only: use_manual_random_seed, n_aux_var, part_kill_ratio, proj_collection_period
     use mod_coupling_settings
     use coupling_variables
     use mod_project_particles
@@ -26,7 +27,7 @@ contains
   !> - performs coupling scheme specific physics (e.g. ionisation, radiation... etc)
   !> - creates the feedback rhs required for projections of kinetic variables
   !> - evolves the location and velocity of the particles based on the background plasma (pushing)
-  subroutine evolve_particle_group(sim, group_num, jorek_feedback, rng, tstep_part_adj)
+  subroutine evolve_particle_group(sim, group_num, jorek_feedback, rng, tstep_part_adj, nstep_part_adj)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -42,7 +43,8 @@ contains
     type(projection), target, intent(inout)                   :: jorek_feedback
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
-    real*8, intent(in)                                        :: tstep_part_adj
+    real*8,  intent(in)                                       :: tstep_part_adj
+    integer, intent(in)                                       :: nstep_part_adj
     
     real*8,allocatable :: feedback_rhs(:,:,:,:,:)
     
@@ -77,7 +79,6 @@ contains
     endif
 
     !> Set up storage of feedback
-    jorek_feedback%rhs_gather_time = jorek_feedback%rhs_gather_time + nstep_particles * tstep_part_adj
     allocate(feedback_rhs,source=jorek_feedback%rhs)
     feedback_nodelist => jorek_feedback%node_list
     feedback_element_list => jorek_feedback%element_list
@@ -104,9 +105,9 @@ contains
 
     select case (part_group%coupling_scheme)
       case ('ncs')
-      call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj)
+      call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, nstep_part_adj)
       case ('ics')
-      call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, imp_q_idx)
+      call evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, nstep_part_adj, imp_q_idx)
       case ('rep')
 #ifdef USE_GPU
       ! prepare data for GPU
@@ -120,7 +121,7 @@ contains
         write(*,*) 'INFO: REs evolution executed on     : GPU + CPU'
         write(*,*) 'INFO: Evolving ', end_idx_gpu - start_idx_gpu + 1, ' particles on GPU'
         write(*,*) 'INFO: Evolving ', end_idx_cpu - start_idx_cpu + 1, ' particles on CPU'
-        write(*,*) 'INFO: number of timesteps           : ', nstep_particles
+        write(*,*) 'INFO: number of timesteps           : ', nstep_part_adj
         write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
       endif
 
@@ -130,9 +131,9 @@ contains
       call update_SoA_values_and_deltas(sim%fields%node_list_SoA, sim%fields%node_list)
 
       ! GPU evolution BEFORE CPU execution
-      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv_gpu, rng, tstep_part_adj, end_idx_gpu, start_idx_gpu)
+      call evolve_REs_gpu(sim, group_num, feedback_rhs_inv_gpu, rng, tstep_part_adj, nstep_part_adj, end_idx_gpu, start_idx_gpu)
       ! CPU evolution
-      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, end_idx_cpu, start_idx_cpu)
+      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, nstep_part_adj, end_idx_cpu, start_idx_cpu)
 
       !> wait for GPU to finish
       !$omp taskwait
@@ -143,11 +144,13 @@ contains
 #else
       if (sim%my_id .eq. 0) then
         write(*,*) 'INFO: REs evolution executed on     : CPU'
-        write(*,*) 'INFO: number of timesteps           : ', nstep_particles
+        write(*,*) 'INFO: number of timesteps           : ', nstep_part_adj
         write(*,*) 'INFO: feedback_rhs dimension        : ', size(feedback_rhs,1)*size(feedback_rhs,2)*size(feedback_rhs,3)*size(feedback_rhs,4)*size(feedback_rhs,5)*8 , ' Bytes'
       endif
-      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, alive_particle_count, 1)
+      call evolve_REs(sim, group_num, feedback_rhs_inv_cpu, rng, tstep_part_adj, nstep_part_adj, alive_particle_count, 1)
 #endif
+      case ('epf')
+        call evolve_epf(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
       case default
       write(*,*) "ERROR: Unknown coupling scheme: '", part_group%coupling_scheme, "' found for group '", part_group%id, "'"
       stop 1
@@ -169,29 +172,35 @@ contains
     ! ================================= CONSTRUCT PROJECTION RHS =======================================
     !> enter gathered rhs into jorek_feedback
     if (part_group%coupling_scheme == 'ncs' .or. part_group%coupling_scheme == 'ics') then
-      write(*,*) 'GATHER TIME : ',jorek_feedback%rhs_gather_time
-      jorek_feedback%rhs(:,:,:,:,mom_par_idx_kin) = jorek_feedback%rhs(:,:,:,:,mom_par_idx_kin) + feedback_rhs(:,:,:,:,mom_par_idx_kin) / jorek_feedback%rhs_gather_time !* TWOPI
-      jorek_feedback%rhs(:,:,:,:,E_idx_kin) = jorek_feedback%rhs(:,:,:,:,E_idx_kin) + feedback_rhs(:,:,:,:,E_idx_kin) / jorek_feedback%rhs_gather_time !* TWOPI
-
+      ! To get rates in the feedback, we need to divide the change by the time. Since we keep adding changes each evolve_particle_group call until 
+      ! the rhs is reset to 0 when the jorek_feedback is projected (each fluid tstep), we should divide by sim%tstep_fluid_si
+      jorek_feedback%rhs(:,:,:,:,mom_par_idx_kin) = jorek_feedback%rhs(:,:,:,:,mom_par_idx_kin) + feedback_rhs(:,:,:,:,mom_par_idx_kin) / sim%tstep_fluid_si
+#ifdef WITH_TiTe
+      jorek_feedback%rhs(:,:,:,:,E_Te_idx_kin)    = jorek_feedback%rhs(:,:,:,:,E_Te_idx_kin)    + feedback_rhs(:,:,:,:,E_Te_idx_kin)    / sim%tstep_fluid_si
+      jorek_feedback%rhs(:,:,:,:,E_Ti_idx_kin)    = jorek_feedback%rhs(:,:,:,:,E_Ti_idx_kin)    + feedback_rhs(:,:,:,:,E_Ti_idx_kin)    / sim%tstep_fluid_si
+#else
+      jorek_feedback%rhs(:,:,:,:,E_idx_kin)       = jorek_feedback%rhs(:,:,:,:,E_idx_kin)       + feedback_rhs(:,:,:,:,E_idx_kin)       / sim%tstep_fluid_si
+#endif
       !> ncs specific projections
       if (part_group%coupling_scheme == 'ncs') then
-        jorek_feedback%rhs(:,:,:,:,rho_idx_kin) = jorek_feedback%rhs(:,:,:,:,rho_idx_kin) + feedback_rhs(:,:,:,:,rho_idx_kin) / jorek_feedback%rhs_gather_time !* TWOPI
-        jorek_feedback%rhs(:,:,:,:,5) = jorek_feedback%rhs(:,:,:,:,5) + feedback_rhs(:,:,:,:,5)   !< extra diagnostic projection 
+        jorek_feedback%rhs(:,:,:,:,rho_idx_kin)   = jorek_feedback%rhs(:,:,:,:,rho_idx_kin)     + feedback_rhs(:,:,:,:,rho_idx_kin)     / sim%tstep_fluid_si
+        ! for the density, we should divide by the amount of times we will double count the same particle (=the number of particle steps in a fluid step)
+        jorek_feedback%rhs(:,:,:,:,6)             = jorek_feedback%rhs(:,:,:,:,6)               + feedback_rhs(:,:,:,:,6)               / (sim%tstep_fluid_si/tstep_part_adj) !< extra diagnostic projection (density) 
       endif
 
       !> ics specific projections
       if (part_group%coupling_scheme == 'ics') then
-        jorek_feedback%rhs(:,:,:,:,imp_q_idx) = jorek_feedback%rhs(:,:,:,:,imp_q_idx) + feedback_rhs(:,:,:,:,imp_q_idx)
-        jorek_feedback%rhs(:,:,:,:,6) = jorek_feedback%rhs(:,:,:,:,6) + feedback_rhs(:,:,:,:,6)   !< extra projection (impurity radiated power)
-        jorek_feedback%rhs(:,:,:,:,7) = jorek_feedback%rhs(:,:,:,:,7) + feedback_rhs(:,:,:,:,7)   !< extra projection (impurity density)
+        jorek_feedback%rhs(:,:,:,:,imp_q_idx)     = jorek_feedback%rhs(:,:,:,:,imp_q_idx)       + feedback_rhs(:,:,:,:,imp_q_idx)       / (sim%tstep_fluid_si/tstep_part_adj)
+        jorek_feedback%rhs(:,:,:,:,7)             = jorek_feedback%rhs(:,:,:,:,7)               + feedback_rhs(:,:,:,:,7)               / sim%tstep_fluid_si                  !< extra projection (impurity radiated power)
+        jorek_feedback%rhs(:,:,:,:,8)             = jorek_feedback%rhs(:,:,:,:,8)               + feedback_rhs(:,:,:,:,8)               / (sim%tstep_fluid_si/tstep_part_adj) !< extra projection (impurity density)
       endif
     endif
 
     !> rep specific projections
     if (part_group%coupling_scheme == 'rep') then
-      feedback_rhs_inv_cpu = feedback_rhs_inv_cpu / real(nstep_particles,8) 
+      feedback_rhs_inv_cpu = feedback_rhs_inv_cpu / real(nstep_part_adj,8) 
 #ifdef USE_GPU
-      feedback_rhs_inv_gpu = feedback_rhs_inv_gpu / real(nstep_particles,8)
+      feedback_rhs_inv_gpu = feedback_rhs_inv_gpu / real(nstep_part_adj,8)
 #endif
 
       do n=1,n_degrees
@@ -199,18 +208,29 @@ contains
           do i_elm=1,sim%fields%element_list%n_elements
             do i_tor=1,n_tor
 #ifdef USE_GPU
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,P_par_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,P_perp_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  + feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n)  + feedback_rhs_inv_gpu(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) + feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n) + feedback_rhs_inv_gpu(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  + feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n)  + feedback_rhs_inv_gpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
 #else
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n)
-              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  = jorek_feedback%rhs(n,m,i_elm,i_tor,P_par_idx_kin)  + feedback_rhs_inv_cpu(i_elm,P_par_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) = jorek_feedback%rhs(n,m,i_elm,i_tor,P_perp_idx_kin) + feedback_rhs_inv_cpu(i_elm,P_perp_idx_kin,i_tor,m,n)
+              jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  = jorek_feedback%rhs(n,m,i_elm,i_tor,j_Phi_idx_kin)  + feedback_rhs_inv_cpu(i_elm,j_Phi_idx_kin,i_tor,m,n)
 #endif
             enddo
           enddo
         enddo
       enddo
+    endif
+
+    !> epf specific projection
+    if (part_group%coupling_scheme == 'epf') then
+      jorek_feedback%rhs(:,:,:,:,PI_RR_idx_kin)     = jorek_feedback%rhs(:,:,:,:,PI_RR_idx_kin)     + feedback_rhs(:,:,:,:,PI_RR_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,PI_ZZ_idx_kin)     = jorek_feedback%rhs(:,:,:,:,PI_ZZ_idx_kin)     + feedback_rhs(:,:,:,:,PI_ZZ_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,PI_PHIPHI_idx_kin) = jorek_feedback%rhs(:,:,:,:,PI_PHIPHI_idx_kin) + feedback_rhs(:,:,:,:,PI_PHIPHI_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,PI_RZ_idx_kin)     = jorek_feedback%rhs(:,:,:,:,PI_RZ_idx_kin)     + feedback_rhs(:,:,:,:,PI_RZ_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,PI_RPHI_idx_kin)   = jorek_feedback%rhs(:,:,:,:,PI_RPHI_idx_kin)   + feedback_rhs(:,:,:,:,PI_RPHI_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,PI_ZPHI_idx_kin)   = jorek_feedback%rhs(:,:,:,:,PI_ZPHI_idx_kin)   + feedback_rhs(:,:,:,:,PI_ZPHI_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,rho_ep_idx_kin)    = jorek_feedback%rhs(:,:,:,:,rho_ep_idx_kin)    + feedback_rhs(:,:,:,:,rho_ep_idx_kin)
     endif
 
     jorek_feedback%rhs_gather_time = 0.d0
@@ -225,7 +245,7 @@ contains
     
   end subroutine evolve_particle_group
 
-  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj, end_idx_param, start_idx_param)
+  subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj, end_idx_param, start_idx_param)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -239,9 +259,9 @@ contains
     real*8,allocatable,          intent(inout)                :: feedback_rhs(:,:,:,:,:)
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
-    real*8, intent(in)                                        :: tstep_part_adj
+    real*8,  intent(in)                                       :: tstep_part_adj
+    integer, intent(in)                                       :: nstep_part_adj
     integer, optional, intent(in)                             :: end_idx_param, start_idx_param
-
     character(len=3) :: cs
     integer :: end_idx, start_idx
 
@@ -285,12 +305,12 @@ contains
       !$omp private(j, k, m, n, HZ, HH, HH_s, HH_t, E, B, psi, U,  &
       !$omp B_norm2, proj_factor, v_Ppar, v_Pperp, v_jPhi, i_tor, ifail, &
       !$omp cylindrical_velocity, cylindrical_momentum, v_par, v_perp, gamma_m ) &
-      !$omp shared (particles, nstep_particles, tstep_part_adj, sim, group_num, rho_norm, &
+      !$omp shared (particles, nstep_part_adj, tstep_part_adj, sim, group_num, rho_norm, &
       !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin, end_idx, start_idx) &
       !$omp reduction(+:feedback_rhs)
   
       do j=start_idx, end_idx
-        do k=1,nstep_particles
+        do k=1,nstep_part_adj
           if (particles(j)%i_elm .le. 0) exit
   
           call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
@@ -342,7 +362,7 @@ contains
   end subroutine evolve_REs
 
 !> Kernel to evolve REs on GPU
-subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end_idx_param, start_idx_param)
+subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj, end_idx_param, start_idx_param)
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -363,6 +383,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     type(count_action)                                        :: counter
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8, intent(in)                                        :: tstep_part_adj
+    integer, intent(in)                                       :: nstep_part_adj
     integer, optional, intent(in)                             :: end_idx_param, start_idx_param
     
     character(len=3) :: cs !> TODO: not used
@@ -434,7 +455,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
       !$omp target data                                                                               &
       !$omp map(to: fields, fields%element_list_SoA, fields%node_list_SoA,                            &
-      !$omp         group_mass, tstep_part_adj, nstep_particles,                                      &  
+      !$omp         group_mass, tstep_part_adj, nstep_part_adj,                                      &  
       !$omp         P_par_idx_kin, P_perp_idx_kin,j_phi_idx_kin,                                      &
       !$omp         particles_SoA, particles_SoA%x, particles_SoA%p,                                  &
       !$omp         particles_SoA%st, particles_SoA%i_elm,                                            &
@@ -451,7 +472,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       !$omp target teams distribute parallel do default(none)                  &
       !$omp shared(particles_SoA,                                              &
       !$omp        fields,  feedback_rhs,                                      &
-      !$omp        sim_time, group_mass, tstep_part_adj, nstep_particles,      & 
+      !$omp        sim_time, group_mass, tstep_part_adj, nstep_part_adj,      & 
       !$omp        P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,               &
       !$omp        end_idx, start_idx)                                 &
       !$omp private(ifail, j, k)                                               &
@@ -464,7 +485,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
 #endif
       do j=start_idx, end_idx
-        do k=1, nstep_particles
+        do k=1, nstep_part_adj
         
           if (particles_SoA%i_elm(j) .le. 0) cycle
 
@@ -542,7 +563,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
   !> The two coupling schemes are handled by the same function due to large degree of overlap in the physics 
   !> experienced by neutrals and impurities. 
   !> The pushing of the particle is also done here
-  subroutine evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, imp_q_idx)
+  subroutine evolve_ncs_ics(sim, group_num, feedback_rhs, feedback_nodelist, feedback_element_list, rng, tstep_part_adj, nstep_part_adj, imp_q_idx)
     use mod_collisions
     use mod_ionisation_recombination
 
@@ -554,6 +575,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     type (type_element_list), pointer, intent(in)             :: feedback_element_list
     type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
     real*8,                            intent(in)             :: tstep_part_adj
+    integer,                           intent(in)             :: nstep_part_adj
     integer, optional,                 intent(in)             :: imp_q_idx
 
 
@@ -566,12 +588,14 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
     !> Coupling --------------------------------------
     real*8    :: density_source, mom_par_source, energy_source
-    real*8    :: density_fb, mom_par_fb, E_fb, imp_q_fb, imp_density_fb, imp_P_rad_fb, extra_proj 
-    real*8    :: v_old(3), v_new(3), T_eV
+    real*8    :: energy_source_Te, energy_source_Ti
+    real*8    :: density_fb, mom_par_fb, E_fb, imp_q_fb, imp_density_fb, imp_P_rad_fb, extra_proj, imp_P_line_rad_fb
+    real*8    :: E_fb_Te, E_fb_Ti
+    real*8    :: v_old(3), v_new(3), T_eV, B_norm(3)
     real*8    :: vvector(3), ran_norm(4)
 
     logical   :: limits, limits_coll
-    real*8    :: n_e_raw, T_e_raw
+    real*8    :: T_e_raw, T_i_raw,  n_e_raw
     real*8    :: ionize_rate, ionize_energy, ionize_source, ionize_prob
     real*8    :: cx_rate, cx_energy,  cx_source, cx_prob
     real*8    :: PLT, PRB, Srec, line_rad_energy
@@ -591,8 +615,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     type(particle_kinetic_leapfrog) :: particle_tmp
 
     real*8    :: n_norm, rho_norm, t_norm, v_norm, E_norm, M_norm
-    real*8    :: t, E(3), B(3), psi, U,n_i, n_e, T_e, grad_T_e(3), rz_old(2), st_old(2)
-    real*8    :: Z_g, R_s, R_t, Z_s, Z_t, xjac, R, Z
+    real*8    :: t, E(3), B(3), psi, U, n_i, n_e, T_e, T_i, grad_T_i(3), rz_old(2), st_old(2)
+    real*8    :: R_g, Z_g, R_s, R_t, Z_s, Z_t, xjac, R, Z
     real*8    :: HZ(n_tor), HH(4,4), HH_s(4,4), HH_t(4,4)
 
     integer   :: i, j, k, l, m, n, i_elm_old, i_elm, q_old 
@@ -624,26 +648,32 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     !$omp parallel do default(none)                                                                       &
 #endif
     !$omp schedule(runtime)                                                                               &
-    !$omp shared(sim, group_num, nstep_particles, tstep_part_adj, rng,                                    &
-    !$omp rho_norm, t_norm, v_norm, E_norm, M_norm, N_norm,                                               &    
-    !$omp rho_idx_kin, mom_par_idx_kin, E_idx_kin, imp_q_idx, ics_indices_kin,                            &
-    !$omp CENTRAL_DENSITY, CENTRAL_MASS, part_kill_ratio, feedback_nodelist, feedback_element_list)       &
+    !$omp shared(sim, group_num, nstep_part_adj, tstep_part_adj, rng,                                    &
+    !$omp rho_norm, t_norm, v_norm, E_norm, M_norm, N_norm, part_kill_ratio,                              &    
+    !$omp rho_idx_kin, mom_par_idx_kin,                                                                   &
+#ifdef WITH_TiTe
+    !$omp E_Te_idx_kin, E_Ti_idx_kin,                                                                     &
+#else
+    !$omp E_idx_kin,                                                                                      &
+#endif
+    !$omp imp_q_idx, ics_indices_kin,                                                                     &
+    !$omp CENTRAL_DENSITY, CENTRAL_MASS, feedback_nodelist, feedback_element_list)                        &
     !$omp private(particle_tmp, i_rng, i, j, k, l, m, t, E, B, psi, U, rz_old, st_old,                    &
-    !$omp i_elm_old, i_elm, n_i, n_e, T_e,imp_charge_density, PLT, PRB, Srec, grad_T_e, q_old,            &
+    !$omp i_elm_old, i_elm, n_i, n_e, T_e, T_i, imp_charge_density, PLT, PRB, Srec, q_old,                &
     !$omp ionize_rate, ionize_prob, ionize_ran, ionize_ran_imp, ionize_source, ionize_energy,             &
-    !$omp cx_rate, cx_prob, cx_source, cx_energy, cx_ran,                                                 &
+    !$omp cx_rate, cx_prob, cx_source, cx_energy, cx_ran, grad_T_i,                                       &
     !$omp kinetic_energy, line_rad_energy, radiation_energy, binding_energy,                              &  
     !$omp R_s, R_t, Z_g, Z_s, Z_t, R, Z, xjac, HH, HH_s, HH_t, HZ, ifail,                                 &
     !$omp density_fb, E_fb, mom_par_fb,extra_proj, imp_q_fb, imp_density_fb, imp_P_rad_fb,                &
-    !$omp density_source, mom_par_source, energy_source, v_old, v_new, T_eV,                              &
-    !$omp m_b, kTb,coulomb_log ,n_b,v_b, ran, ran2, q_b, q,                                               &
-    !$omp P, P_s, P_t, P_phi, P_time, limits, limits_coll, delta_E_kin,                                   &
-    !$omp vvector, ran_norm, imp_q_idx_temp, n_e_raw, T_e_raw, i_tor, n)                                  &
+    !$omp density_source, mom_par_source, energy_source, v_old, v_new, T_eV, imp_P_line_rad_fb,           &
+    !$omp m_b, kTb,coulomb_log ,n_b,v_b, ran, ran2, q_b, q, E_fb_Te, E_fb_Ti,                             &
+    !$omp P, P_s, P_t, P_phi, P_time, limits, limits_coll, energy_source_Te, energy_source_Ti,            &
+    !$omp vvector, ran_norm, imp_q_idx_temp, T_e_raw, T_i_raw, n_e_raw, delta_E_kin, i_tor, n)            &
     !$omp reduction(+:feedback_rhs,n_lost_ion,p_lost_plt,p_lost_cx,p_lost_ion,n_super_ionized)
     do j=1,size(sim%groups(group_num)%particles,1)
       particle_tmp = sim%groups(group_num)%particles(j)
       !$ i_rng = omp_get_thread_num()+1
-      do k=1,nstep_particles
+      do k=1,nstep_part_adj
 
         !> exit evolution loop if particle is outside domain
         if (particle_tmp%i_elm .le. 0) exit
@@ -668,8 +698,17 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
 
         v_new = v_old
         
-        !> calculate ion density and electron temperature (jorek model assumption: n_e = n_i)
-        call sim%fields%calc_NeTe(t, particle_tmp%i_elm, particle_tmp%st, particle_tmp%x(3), n_i, T_e, n_e_raw, T_e_raw, grad_T_e)
+        !> calculate ion density and electron temperature (jorek model assumption: n_e = n_i)     
+#ifdef WITH_TiTe
+          call sim%fields%calc_NeTeTi(t, particle_tmp%i_elm, particle_tmp%st, particle_tmp%x(3),n_e=n_i, T_e=T_e, T_i=T_i, n_e_raw=n_e_raw, &
+                            T_e_raw=T_e_raw, T_i_raw=T_i_raw, grad_T_i=grad_T_i)
+          limits = (n_e_raw .le. 1e14) .or. (T_e_raw * K_BOLTZ / EL_CHG .le. 1.d0) .or. (T_i_raw * K_BOLTZ / EL_CHG .le. 1.d0) !ADAS limits
+          limits_coll = T_i_raw * K_BOLTZ / EL_CHG < 1.d0 !< limits for collisions
+#else
+          call sim%fields%calc_NeTeTi(t, particle_tmp%i_elm, particle_tmp%st, particle_tmp%x(3), n_e=n_i, T_e=T_e, n_e_raw=n_e_raw, T_e_raw=T_e_raw, grad_T_e=grad_T_i)
+          limits = (n_e_raw .le. 1e14) .or. (T_e_raw * K_BOLTZ / EL_CHG .le. 1.d0)
+          limits_coll = T_e_raw * K_BOLTZ / EL_CHG < 1.d0 !< limits for collisions
+#endif
 
         !> loop over impurities groups and calculate their contribution to electron density
         imp_charge_density = 0.d0
@@ -683,8 +722,6 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
         
         !> adjust n_e based on impurity charge
         n_e = n_i + max(0.d0, imp_charge_density)
-        
-        limits = n_e_raw .le. 1e14 .or. T_e_raw * K_BOLTZ / EL_CHG .le. 1.d0 !ADAS limits
         
         !> check that particle weight is non negative
         if (particle_tmp%weight .lt. 0.0d0) write(*,*) "Negative particle weight p(j)%w=", particle_tmp%weight
@@ -726,11 +763,11 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
               particle_tmp%weight = particle_tmp%weight * (1.d0 - ionize_prob)
             endif 
     
-            kinetic_energy = dot_product(v_old,v_old) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT /2.d0
+            kinetic_energy = dot_product(v_old,v_old) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT / 2.d0
             ionize_energy     = kinetic_energy - H_binding_energy
             !<including binding energy will make ionize_energy negative, so it becomes a sink for the plasma
           endif ! IONISATION
-            
+          
           !> CHARGE EXCHANGE
           ! It is assumed that we will have a exchange between hydrogen isotopes
           if (sim%groups(group_num)%use_kin_cx  .and. .not. limits .and. particle_tmp%weight .gt. 0.d0) then !< CX uses adas as well. Te limit could be lower.
@@ -739,11 +776,17 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     
             call rng(i_rng)%next(cx_ran)
             if (cx_ran(1) .le. CX_prob) then
+              ! sample boltzman, randomize velocity
+  
               !> ----- NEW CX PARTICLE ---------
               !Box-Mueller sample velocities with st.dev=1
               ran_norm = boxmueller_transform(cx_ran(2:5))
-              !>v_new = sqrt(kT/m) * ran_norm
+              !> v_new = sqrt(kT/m) * ran_norm
+#ifdef WITH_TiTe
+              v_new = sqrt(T_i * K_BOLTZ/(sim%groups(group_num)%mass * ATOMIC_MASS_UNIT))*ran_norm(2:4)
+#else
               v_new = sqrt(T_e * K_BOLTZ/(sim%groups(group_num)%mass * ATOMIC_MASS_UNIT))*ran_norm(2:4)
+#endif
               !>add bulk fluid flow
               v_new = v_new + vvector 
 
@@ -770,12 +813,18 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
           density_source = ionize_source * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT !< mass source in SI
           mom_par_source = ionize_source * dot_product(B, v_old) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT & 
                 + CX_source  * dot_product(B, v_old - v_new) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT 
+#ifdef WITH_TiTe
+          energy_source_Te = -ionize_source * H_binding_energy - line_rad_energy
+          energy_source_Ti = ionize_source * kinetic_energy + delta_E_kin
+#else
           energy_source  = ionize_source * ionize_energy + delta_E_kin - line_rad_energy
-                  
+#endif
           n_lost_ion = n_lost_ion + ionize_source	!< local sum #particles lost due to ionisation
           p_lost_ion = p_lost_ion + ionize_source * ionize_energy
           p_lost_plt = p_lost_plt + line_rad_energy
-          p_lost_cx  = p_lost_cx + cx_source * cx_energy
+          ! cx_energy already includes particle weight
+          p_lost_cx  = p_lost_cx + cx_energy
+
 
           !> Calculate the projection of the ion source in real-time
           call basisfunctions(particle_tmp%st(1), particle_tmp%st(2), HH, HH_s, HH_t)
@@ -784,16 +833,26 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
           do l=1,n_vertex_max
             do m=1,n_order+1
   
-              density_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * density_source     * t_norm / rho_norm
-              mom_par_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * mom_par_source * t_norm / m_norm
-              E_fb       = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source       * t_norm / E_norm
-              extra_proj = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) *particle_tmp%weight * 1.d0/real(nstep_particles,8) 
+              density_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * density_source   * t_norm / rho_norm
+              mom_par_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * mom_par_source   * t_norm / m_norm
+#ifdef WITH_TiTe
+              E_fb_Te    = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source_Te * t_norm / E_norm
+              E_fb_Ti    = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source_Ti * t_norm / E_norm
+#else
+              E_fb       = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source    * t_norm / E_norm
+#endif
+              extra_proj = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * particle_tmp%weight
   
               do i_tor=1,n_tor
-                feedback_rhs(m,l,i_elm_old,i_tor,rho_idx_kin) = feedback_rhs(m,l,i_elm_old,i_tor,rho_idx_kin) + HZ(i_tor) * density_fb
-                feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin) = feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin) + HZ(i_tor) * E_fb
+                feedback_rhs(m,l,i_elm_old,i_tor,rho_idx_kin)     = feedback_rhs(m,l,i_elm_old,i_tor,rho_idx_kin)  + HZ(i_tor) * density_fb
+#ifdef WITH_TiTe
+                feedback_rhs(m,l,i_elm_old,i_tor,E_Te_idx_kin)    = feedback_rhs(m,l,i_elm_old,i_tor,E_Te_idx_kin) + HZ(i_tor) * E_fb_Te
+                feedback_rhs(m,l,i_elm_old,i_tor,E_Ti_idx_kin)    = feedback_rhs(m,l,i_elm_old,i_tor,E_Ti_idx_kin) + HZ(i_tor) * E_fb_Ti
+#else
+                feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin)       = feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin)    + HZ(i_tor) * E_fb
+#endif
                 feedback_rhs(m,l,i_elm_old,i_tor,mom_par_idx_kin) = feedback_rhs(m,l,i_elm_old,i_tor,mom_par_idx_kin) + HZ(i_tor) * mom_par_fb
-                feedback_rhs(m,l,i_elm_old,i_tor,5) = feedback_rhs(m,l,i_elm_old,i_tor,5) + HZ(i_tor) * extra_proj
+                feedback_rhs(m,l,i_elm_old,i_tor,6)               = feedback_rhs(m,l,i_elm_old,i_tor,6) + HZ(i_tor) * extra_proj
               enddo
             enddo
           enddo
@@ -803,8 +862,8 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
         ! ============================================ ICS SPECIFIC PHYSICS ===========================================
 
         if (sim%groups(group_num)%coupling_scheme == 'ics') then
-          limits_coll = T_e_raw * K_BOLTZ / EL_CHG < 0.d0 !< limits for collisions [eV]
-
+          line_rad_energy = 0.d0
+          delta_E_kin = 0.d0
           !> IONISATION & RECOMBINATION (Impurities)
           if (sim%groups(group_num)%use_kin_ionisation .and. .not. limits) then
             call rng(i_rng)%next(ionize_ran_imp)
@@ -832,16 +891,21 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
           if (sim%groups(group_num)%use_kin_bg_collisions .and. .not. limits_coll) then
             if (particle_tmp%q .gt. 0) then
               ! Calculate collisions
+#ifdef WITH_TiTe
+              kTb = T_i*K_BOLTZ
+#else
               kTb = T_e*K_BOLTZ ! assume T_e == T_i
+#endif
               n_b = n_i
+              ! Assumes deuterium background
               q_b = 1
               m_b = central_mass
 
               if (sim%groups(group_num)%kin_bg_coll_type .eq. 'Homma2013') then
                 !> Homma use temperature in [J] (kb [j/K]* T_e [K] or e [J/eV] * Te_eV [eV])
-                q = q_homma2013(kTb, grad_T_e*K_BOLTZ, B, n_b, m_b, q_b)
+                q = q_homma2013(kTb, grad_T_i*K_BOLTZ, B, n_b, m_b, q_b)
               elseif (sim%groups(group_num)%kin_bg_coll_type .eq. 'Homma2020') then
-                q = q_homma2020(kTb, grad_T_e*K_BOLTZ, B, n_b, m_b, q_b, sim%groups(group_num)%homma2020_alpha)
+                q = q_homma2020(kTb, grad_T_i*K_BOLTZ, B, n_b, m_b, q_b, sim%groups(group_num)%homma2020_alpha)
               endif
 
               !> Calculate coulomb logarithm and limit it to reasonable values
@@ -858,7 +922,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
               end do
 
               call sample_velocity_dist_magnetized(n_coll, ran2(1:6,:), kTb, q, n_b, m_b, q_b, P(1)*B/sim%t_norm, v_b)
-
+  
               do l=1,n_coll
                 call rng(i_rng)%next(ran)
                 call collide_particles(ran(1:3), particle_tmp%q, sim%groups(group_num)%mass, v_new, &
@@ -867,7 +931,7 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
             end if
           endif ! COLLISIONS
           
-          !> kinetic energy change transferred to plasma fluid this substep
+          !> Kinetic energy change transferred to plasma fluid this substep
           delta_E_kin = 0.5d0 * particle_tmp%weight * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT &
                         * (dot_product(v_old, v_old) - dot_product(v_new, v_new))
 
@@ -883,13 +947,18 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       
           !> ----- CONSTRUCT FEEDBACK -----
           !> the feedback per particle per time step is accumulated which is then divided by gather time later
-          energy_source  = ionize_energy + radiation_energy + delta_E_kin
-          mom_par_source = particle_tmp%weight * dot_product(B, (v_old - v_new)) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT ! parallel momentum given to plasma
- 
+#ifdef WITH_TiTe
+          energy_source_Te = ionize_energy + radiation_energy
+          energy_source_Ti = delta_E_kin
+#else
+          energy_source    = ionize_energy + radiation_energy + delta_E_kin
+#endif
+          mom_par_source   = particle_tmp%weight * dot_product(B, (v_old - v_new)) * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT ! parallel momentum given to plasma
+
           n_lost_ion = n_lost_ion
           p_lost_ion = p_lost_ion + ionize_energy
           p_lost_plt = p_lost_plt + radiation_energy
-          p_lost_cx  = p_lost_cx + cx_source * cx_energy
+          p_lost_cx  = p_lost_cx + cx_energy
 
           !> Calculate the projection of the ion source in real-time
           call basisfunctions(particle_tmp%st(1), particle_tmp%st(2), HH, HH_s, HH_t)
@@ -898,18 +967,27 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
           do l=1,n_vertex_max
             do m=1,n_order+1
   
-              mom_par_fb     = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * mom_par_source * t_norm / m_norm
-              E_fb           = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source  * t_norm / E_norm
-              imp_q_fb       = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * particle_tmp%weight * particle_tmp%q /real(nstep_particles,8)
-              imp_density_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * particle_tmp%weight /real(nstep_particles,8)
+              mom_par_fb     = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * mom_par_source    * t_norm / m_norm
+#ifdef WITH_TiTe
+              E_fb_Te        = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source_Te  * t_norm / E_norm
+              E_fb_Ti        = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source_Ti  * t_norm / E_norm
+#else
+              E_fb           = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * energy_source     * t_norm / E_norm
+#endif
+              imp_q_fb       = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * particle_tmp%weight * particle_tmp%q
+              imp_density_fb = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * particle_tmp%weight
               imp_P_rad_fb   = HH(l,m) * sim%fields%element_list%element(i_elm_old)%size(l,m) * radiation_energy / tstep_part_adj
-              
               do i_tor=1,n_tor
-                feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin) = feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin) + HZ(i_tor) * E_fb
+#ifdef WITH_TiTe
+                feedback_rhs(m,l,i_elm_old,i_tor,E_Te_idx_kin)    = feedback_rhs(m,l,i_elm_old,i_tor,E_Te_idx_kin)    + HZ(i_tor) * E_fb_Te
+                feedback_rhs(m,l,i_elm_old,i_tor,E_Ti_idx_kin)    = feedback_rhs(m,l,i_elm_old,i_tor,E_Ti_idx_kin)    + HZ(i_tor) * E_fb_Ti
+#else
+                feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin)       = feedback_rhs(m,l,i_elm_old,i_tor,E_idx_kin)       + HZ(i_tor) * E_fb
+#endif
                 feedback_rhs(m,l,i_elm_old,i_tor,mom_par_idx_kin) = feedback_rhs(m,l,i_elm_old,i_tor,mom_par_idx_kin) + HZ(i_tor) * mom_par_fb
-                feedback_rhs(m,l,i_elm_old,i_tor,imp_q_idx) = feedback_rhs(m,l,i_elm_old,i_tor,imp_q_idx) + HZ(i_tor) * imp_q_fb ! impurity charge density
-                feedback_rhs(m,l,i_elm_old,i_tor,6) = feedback_rhs(m,l,i_elm_old,i_tor,6) + HZ(i_tor) * imp_P_rad_fb             ! impurity radiated power [to be moved to diag feedback]
-                feedback_rhs(m,l,i_elm_old,i_tor,7) = feedback_rhs(m,l,i_elm_old,i_tor,7) + HZ(i_tor) * imp_density_fb           ! impurity density [to be moved to diag feedback]
+                feedback_rhs(m,l,i_elm_old,i_tor,imp_q_idx)       = feedback_rhs(m,l,i_elm_old,i_tor,imp_q_idx)       + HZ(i_tor) * imp_q_fb       ! impurity charge density
+                feedback_rhs(m,l,i_elm_old,i_tor,7)               = feedback_rhs(m,l,i_elm_old,i_tor,7)               + HZ(i_tor) * imp_P_rad_fb   ! impurity radiated power [to be moved to diag feedback]
+                feedback_rhs(m,l,i_elm_old,i_tor,8)               = feedback_rhs(m,l,i_elm_old,i_tor,8)               + HZ(i_tor) * imp_density_fb ! impurity density [to be moved to diag feedback]
               enddo
             enddo
           enddo
@@ -941,9 +1019,9 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
     
     if (sim%my_id .eq. 0) write(*,'(A46,E14.6,I6)') "Lost superparticles at t due to ionisation: ", sim%time, n_super_ionized_all
     if (sim%my_id .eq. 0) write(*,'(A46,2E14.6)') "Lost particles at t due to ionisation: ", sim%time, n_lost_ion_all
-    p_lost_ion_all = p_lost_ion_all / (tstep_part_adj * nstep_particles)
-    p_lost_plt_all = p_lost_plt_all / (tstep_part_adj * nstep_particles)
-    p_lost_cx_all  = p_lost_cx_all / (tstep_part_adj * nstep_particles)
+    p_lost_ion_all = p_lost_ion_all / (tstep_part_adj * nstep_part_adj)
+    p_lost_plt_all = p_lost_plt_all / (tstep_part_adj * nstep_part_adj)
+    p_lost_cx_all  = p_lost_cx_all / (tstep_part_adj * nstep_part_adj)
     if (sim%my_id .eq. 0) write(*,'(A46,2E14.6)') "Lost energy [W] at t due to ionisation: ", sim%time, p_lost_ion_all
     if (sim%my_id .eq. 0) write(*,'(A46,2E14.6)') "Lost energy [W] at t due to radiation: ", sim%time, p_lost_plt_all
     if (sim%my_id .eq. 0) write(*,'(A46,2E14.6)') "Lost energy [W] at t due to CX radiation: ", sim%time, p_lost_cx_all
@@ -1009,5 +1087,140 @@ subroutine evolve_REs_gpu(sim, group_num, feedback_rhs, rng, tstep_part_adj, end
       write(*,'(A,I0)') "INFO: number of particles lost in an element crossing the axis: ", particle_lost_all
     endif
   end subroutine gpu_test
+
+
+  subroutine evolve_epf(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
+    use mod_project_particles
+    use mod_random_seed
+    use mod_interp, only: mode_moivre
+    use mod_basisfunctions
+
+    implicit none
+    class(particle_sim), target, intent(inout)                :: sim
+    integer, intent(in)                                       :: group_num
+    real*8, allocatable, intent(inout)                        :: feedback_rhs(:,:,:,:,:)
+    type(count_action)                                        :: counter
+    type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
+    real*8, intent(in)                                        :: tstep_part_adj
+    integer, intent(in)                                       :: nstep_part_adj
+
+    !> local variables
+    real*8   :: t, E(3), B(3), B_norm(3), psi, U
+    real*8   :: rzp_old(3), st_old(2)
+    real*8   :: v_tilde_r, v_tilde_z, v_par, p_par, v, p_perp, p_atrop, base
+    real*8   :: HZ(n_tor), HH(4,4), HH_s(4,4), HH_t(4,4) !> Bezier basis functions
+    integer  :: iterations                               !> number of tsteps for which projection quantities are collected
+
+    integer  :: i, j, k, l, m, ifail, i_tor
+    integer  :: i_elm, i_elm_old
+
+    if (nstep_part_adj < proj_collection_period) then
+      proj_collection_period = nstep_part_adj
+    endif
+
+    !> loop over all particles in group(group_num)
+    select type (particles => sim%groups(group_num)%particles)
+    type is (particle_kinetic_leapfrog)
+      if (use_manual_random_seed) then
+        !$ call omp_set_schedule(omp_sched_static,10)
+      else
+        !$ call omp_set_schedule(omp_sched_dynamic,10)
+      end if
+      !$omp parallel do default(none) &
+      !$omp schedule(runtime) &
+      !$omp private(j, k, l, m, HZ, HH, HH_s, HH_t, E, B, psi, U, rzp_old, st_old, i_elm_old, &
+      !$omp i_elm, B_norm, v_tilde_r, v_tilde_z, v_par, p_perp, p_par, p_atrop, base, v, i_tor, ifail) &
+      !$omp shared(nstep_part_adj, tstep_part_adj, sim, group_num, proj_collection_period, &
+      !$omp PI_RR_idx_kin, PI_ZZ_idx_kin, PI_PHIPHI_idx_kin, PI_RZ_idx_kin, PI_RPHI_idx_kin, PI_ZPHI_idx_kin, rho_ep_idx_kin) &
+      !$omp reduction(+:feedback_rhs)
+
+      do j=1,size(particles,1)
+        do k=1,nstep_part_adj
+
+          !> if particle is lost, skip
+          if (particles(j)%i_elm .le. 0) exit
+
+          !> Determine E, B at particles location
+          call sim%fields%calc_EBpsiU(sim%time, particles(j)%i_elm, particles(j)%st, particles(j)%x(3), E, B, psi, U)
+
+          rzp_old   = particles(j)%x
+          st_old    = particles(j)%st
+          i_elm_old = particles(j)%i_elm
+
+          !> push particles and find (R,Z)
+          if (particles(j)%i_elm .gt. 0) then
+            call boris_push_cylindrical(particles(j), sim%groups(group_num)%mass, E, B, tstep_part_adj)
+            call find_RZ_nearby(sim%fields%node_list, sim%fields%element_list, rzp_old(1), rzp_old(2), st_old(1), st_old(2), i_elm_old, particles(j)%x(1), particles(j)%x(2), particles(j)%st(1), particles(j)%st(2), particles(j)%i_elm, ifail)
+          endif
+
+          !> may have pushed particle out of domain, check again if it is lost
+          if (particles(j)%i_elm .le. 0) exit
+
+          !> only collect projections every proj_collection_period number of timesteps
+          if (mod(k,proj_collection_period) .ne. 0) cycle
+
+          !> calc normalised B and orthonormal v cmpts
+          B_norm    = B / norm2(B)
+          v_par     = dot_product(B_norm, particles(j)%v)
+          v_tilde_r = (-(B_norm(1))*particles(j)%v(3)+B_norm(3)*particles(j)%v(1))/sqrt(B_norm(1)**2+B_norm(3)**2)
+          v_tilde_z = (particles(j)%v(2)-B_norm(2)*v_par)/sqrt(B_norm(1)**2+B_norm(3)**2)
+
+          !> calc parallel and perpendicular pressures
+          p_perp  = 1.d0/2.d0 * (v_tilde_r**2 + v_tilde_z**2)
+          p_par   = v_par**2
+          p_atrop = p_par - p_perp
+
+          !> calc FEM basis functions
+          call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
+          call mode_moivre(particles(j)%x(3), HZ)
+
+          !> Gather particle pressures for jorek feedback
+          i_elm = particles(j)%i_elm
+          do l = 1,n_vertex_max
+            do m = 1,n_order+1
+
+              v = HH(l,m) * sim%fields%element_list%element(i_elm)%size(l,m)
+
+              do i_tor = 1,n_tor
+                !> expression used in all of the following
+                base = HZ(i_tor)*v*particles(j)%weight*sim%groups(group_num)%mass*ATOMIC_MASS_UNIT*MU_ZERO
+
+                !> PI_RR
+                feedback_rhs(m,l,i_elm,i_tor,PI_RR_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_RR_idx_kin) + base*(p_perp+B_norm(1)**2*p_atrop)
+
+                !> PI_ZZ
+                feedback_rhs(m,l,i_elm,i_tor,PI_ZZ_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_ZZ_idx_kin) + base*(p_perp+B_norm(2)**2*p_atrop)
+
+                !> PI_PHIPHI
+                feedback_rhs(m,l,i_elm,i_tor,PI_PHIPHI_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_PHIPHI_idx_kin) + base*(p_perp+B_norm(3)**2*p_atrop)
+
+                !> PI_RZ
+                feedback_rhs(m,l,i_elm,i_tor,PI_RZ_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_RZ_idx_kin) + base*(B_norm(1)*B_norm(2)*p_atrop)
+
+                !> PI_RPHI
+                feedback_rhs(m,l,i_elm,i_tor,PI_RPHI_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_RPHI_idx_kin) + base*(B_norm(1)*B_norm(3)*p_atrop)
+
+                !> PI_ZPHI
+                feedback_rhs(m,l,i_elm,i_tor,PI_ZPHI_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,PI_ZPHI_idx_kin) + base*(B_norm(2)*B_norm(3)*p_atrop)
+
+                !> density
+                feedback_rhs(m,l,i_elm,i_tor,rho_ep_idx_kin) = feedback_rhs(m,l,i_elm,i_tor,rho_ep_idx_kin) + HZ(i_tor)*v*particles(j)%weight
+
+              end do !> toroidal harmonics
+            end do   !> FEM basis order
+          end do     !> verticies of element
+        end do       !> particle timesteps
+      end do         !> particles
+
+
+      !$omp end parallel do
+    end select
+
+    !> Renormalise by number of timesteps the projection quantities were collected for. Need integer division
+    !> Ie if nstep = 201, proj_col_period = 10, then iterations = 20 (we only collected projections 20 times)
+    iterations   = nstep_part_adj / proj_collection_period
+    feedback_rhs = feedback_rhs/iterations
+
+  end subroutine evolve_epf
 
 end module mod_particle_evolution

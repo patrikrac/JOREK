@@ -1,7 +1,7 @@
 module construct_matrix_mod
 
 #include "mod_parameters.h"
-use mod_parameters, only: n_var
+use mod_parameters, only: n_var, n_eq_var, var_index
 
 implicit none
 
@@ -327,6 +327,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   use mod_axis_treatment
   use mod_simulation_data, only: type_MHD_SIM
   use global_distributed_matrix, only: global_matrix_structure_vacuum
+#if JOREK_MODEL == 183
+  use mod_boundary_ndotB, only: init_boundary_ndotB, finalize_boundary_ndotB, check_sbc_settings
+#endif
   use omp_lib
   implicit none
   
@@ -425,8 +428,26 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     endif
   endif
 
+  if (mhd_sim%node_list%n_values < n_eq_var) then
+    if (my_id .eq. 0) then
+      write(*,*) 'ERROR: Insufficient node values for equilibrium interpolation.'
+      write(*,*) ' stored node values = ', mhd_sim%node_list%n_values
+      write(*,*) ' required equilibrium values = ', n_eq_var
+    endif
+    stop
+  endif
+
+  if (any(var_index < 1) .or. any(var_index > mhd_sim%node_list%n_values)) then
+    if (my_id .eq. 0) then
+      write(*,*) 'ERROR: Invalid equation-variable to node-storage mapping.'
+      write(*,*) ' stored node values = ', mhd_sim%node_list%n_values
+      write(*,*) ' equation variable storage indices = ', var_index
+    endif
+    stop
+  endif
+
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
-  ! --- n_plane, n_var have to remain the same until the end of the program.
+  ! --- n_plane, n_var and n_eq_var have to remain the same until the end of the program.
 #ifdef USE_GPU
   if (.not. gpu_struct%allocated) then 
     call new_gpu_buffer(n_batch_elms_max)
@@ -556,6 +577,15 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0 ) ) then
     call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
   endif
+#endif
+
+#if JOREK_MODEL == 183
+  ! One-time consistency check of the sheath BC settings (bcs, bc_natural_open, smoothing, 2T) on the types present
+  call check_sbc_settings(my_id, node_list)
+
+  ! Initialize n.B storage for stellarator BC (before OMP region)
+  ! Pass n_plane and n_tor for toroidal variation support
+  call init_boundary_ndotB(node_list%n_nodes, n_plane, n_tor)   ! storage is indexed by GLOBAL node index
 #endif
 
 #ifndef USE_GPU
@@ -816,6 +846,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end parallel
 #endif
 
+
+#if JOREK_MODEL == 183
+  ! Finalize n.B storage (average accumulated values, print stats)
+  call finalize_boundary_ndotB()
+#endif
  
   ! --- Memory tracking
 #ifdef USE_GPU
@@ -1030,4 +1065,3 @@ end subroutine check_if_distributed
 
 
 end module construct_matrix_mod
-

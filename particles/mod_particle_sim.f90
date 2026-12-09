@@ -13,31 +13,32 @@ public group_num_from_id, config_num_from_id
 !> A group of particles, implemented as an allocatable array.
 !> It must contain particles of the same species (charge number).
 type :: particle_group
-  integer            :: Z                                          !< Atomic number of al particles in the group (-1 for electrons, 0 for fieldline-following)
-  real*8             :: mass                                       !< Mass of all the particles in the group
-  type(ADF11_all)    :: ad                                         !< OPEN-ADAS datafiles for this species
-  type(coronal)      :: cor                                        !< (coronal) equilibrium pre-calculation
-  real*8             :: dt                                         !< timestep (if fixed for all particles in this group)
-  character(len=3)   :: coupling_scheme                            !< coupling scheme to use for the group
-  real*8             :: n_particles                                !< number of super/marker particles in group
-  character(len=3)   :: id                                         !< unique identifier for the group (mainly used when restarting)
-  real*8             :: average_weight = -1.d0                     !< average weight of all particles in the group (preset value negative to avoid killing of particles in first instance)
+  integer            :: Z                      = 1        !< Atomic number of al particles in the group (-1 for electrons, 0 for fieldline-following)
+  real*8             :: mass                   = 0.d0     !< Mass of all the particles in the group
+  type(ADF11_all)    :: ad                                !< OPEN-ADAS datafiles for this species
+  type(coronal)      :: cor                               !< (coronal) equilibrium pre-calculation
+  real*8             :: dt                                !< timestep (if fixed for all particles in this group)
+  character(len=3)   :: coupling_scheme        = 'non'    !< coupling scheme to use for the group
+  real*8             :: n_particles            = 0.d0     !< number of super/marker particles in group
+  character(len=3)   :: id                     = 'non'    !< unique identifier for the group (mainly used when restarting)
+  real*8             :: average_weight         = -1.d0    !< average weight of all particles in the group (preset value negative to avoid killing of particles in first instance)
+  logical            :: do_conservation_checks = .false.  !< whether to write conservation checks every interaction in the output file (i.e. the change in particles/momentum/energy etc.)
  
   ! ================ for neutrals and impurities =============
-  logical            :: use_kin_ionisation       !< switch on ionisation for group         
-  logical            :: use_kin_puffing          !< switch on particle puffing for group
-  logical            :: use_kin_radiation        !< switch on line radiation for group
+  logical            :: use_kin_ionisation = .false.      !< switch on ionisation for group         
+  logical            :: use_kin_puffing    = .false.      !< switch on particle puffing for group
+  logical            :: use_kin_radiation  = .false.      !< switch on line radiation for group
 
   ! --- neutrals only
-  logical            :: use_kin_cx               !< switch on charge-exchange for group  
-  logical            :: use_kin_recombination    !< switch on recombination for group       
-  logical            :: use_kin_neutral_coll     !< switch on neutral self-collisions for group       
+  logical            :: use_kin_cx            = .false.   !< switch on charge-exchange for group  
+  logical            :: use_kin_recombination = .false.   !< switch on recombination for group       
+  logical            :: use_kin_neutral_coll  = .false.   !< switch on neutral self-collisions for group       
 
   ! --- impurities only
-  logical            :: use_kin_bg_collisions    !< switch on collisions with the background plasma
-  character(len=9)   :: kin_bg_coll_type         !< method to calculate heat flux in kin_bg_collision
-  real*8             :: homma2020_alpha          !< flux limiting factor alpha for Homma2020 heat flux
-  integer            :: ics_group_idx            !< internal index given to this specific impurities group
+  logical            :: use_kin_bg_collisions = .false.     !< switch on collisions with the background plasma
+  character(len=9)   :: kin_bg_coll_type      = 'Homma2020' !< method to calculate heat flux in kin_bg_collision
+  real*8             :: homma2020_alpha       = 1.5d0       !< flux limiting factor alpha for Homma2020 heat flux
+  integer            :: ics_group_idx         = -1          !< internal index given to this specific impurities group
 
   class(particle_base), dimension(:), allocatable :: particles     !< Array of structures containing the particles in the group
   class(particle_SoA_base), pointer               :: particles_SoA !< Structure of arrays version of the particles in the group
@@ -48,15 +49,24 @@ end type particle_group
 type :: particle_sim
   real*8                                          :: time = 0.d0 !< time of the simulation. Only accurate when in events with sync or at
   !< the start of the simulation
+  integer                                         :: istep_fluid               !< timestep of main loop (on which the fluid is stepped)
+  integer                                         :: istep_inner_loop = -1     !< timestep of inner particle loop (on which particle-particle interactions are called))
+  real*8                                          :: tstep_fluid_si            !< [s] fluid timestep (tstep) in si units
+  real*8                                          :: tstep_part_adj            !< [s] tstep_particles adjusted so that an integer amount of steps fit into a fluid timestep an integer amount of lcm_inner_loop times
+  integer                                         :: nstep_inner_loop          !< number of inner particle loops within the fluid step
+  integer                                         :: lcm_inner_loop = -9999991 !< least common multiple of each_nstep_part of all actions in the inner loop
+  integer                                         :: gcd_inner_loop = -9999991 !< greatest common divisor  of each_nstep_part of all actions in the inner loop
   class(fields_base), allocatable                 :: fields
   logical                                         :: stop_now = .false.
-  real*8                                          :: t_norm !< JOREK normalisation factor
+  real*8                                          :: t_norm              !< JOREK normalisation factor
   type(particle_group), dimension(:), allocatable :: groups
   !< MPI settings
   integer :: my_id = 0
   integer :: n_mpi = 1 ! if not initialized, act as if there is no mpi
   real*8  :: wtime_start !< Clock time at the start of the program
   integer :: my_gpu_id = -1 !< GPU id, if using OpenMP with GPUs, -1 if not using GPUs
+
+  logical :: hard_coded_init = .false. !< whether initialization is done through the input namelist (.false.) or hard-coded in an example program (.true.)
 contains
   procedure,pass(sim) :: finalize
   procedure,pass(sim) :: initialize
@@ -66,6 +76,7 @@ contains
   procedure,pass(sim) :: compute_particle_sizes
   procedure,pass(sim) :: find_particle_types
   procedure,pass(sim) :: find_active_particles_groups
+  procedure,pass(sim) :: update_lcm_gcd
 end type particle_sim
 
 contains
@@ -73,7 +84,7 @@ contains
 !> Loads the information from a type_part_group_config type to a particle_group type
 subroutine configure_particle_groups(sim)
   use phys_module, only: n_part_groups, part_group_configs, type_part_group_config
-  use phys_module, only: part_groups_in_use
+  use phys_module, only: part_groups_in_use, deuterium_adas
   use mod_particle_group_id, only: matching_part_config_indices, matching_sim_groups_indices
 
   implicit none
@@ -90,6 +101,7 @@ subroutine configure_particle_groups(sim)
     sim%groups(i)%mass = config%mass
     sim%groups(i)%n_particles = config%n_particles
     sim%groups(i)%id = config%id
+    sim%groups(i)%do_conservation_checks = config%do_conservation_checks
 
     ! === ncs and ics options
     if (sim%groups(i)%coupling_scheme == 'ncs' .or. sim%groups(i)%coupling_scheme == 'ics') then
@@ -107,13 +119,20 @@ subroutine configure_particle_groups(sim)
       sim%groups(i)%kin_bg_coll_type       =  config%kin_bg_coll_type
       sim%groups(i)%homma2020_alpha        =  config%homma2020_alpha
       sim%groups(i)%ics_group_idx          =  config%ics_group_idx
-    
+   
+      ! --- Input sanity checks 
       if (len_trim(config%atom_data_suffix) > 0) then
         sim%groups(i)%ad =  read_adf11(sim%my_id, trim(part_group_configs(i)%atom_data_suffix))
       else
         if (trim(config%coupling_scheme) == 'ncs') write(*,*) "WARNING: No atom_data_suffix set for particle group ", i, "."
       endif
 
+      if (trim(sim%groups(i)%coupling_scheme) == 'ncs') then
+        if (sim%groups(i)%use_kin_recombination .and. (.not. deuterium_adas)) then
+          write(*,*) 'ERROR: use_kin_recombination requires deuterium_adas = .true.'
+          stop
+        endif
+      endif
 
       if (sim%groups(i)%use_kin_bg_collisions) then
         if ((sim%groups(i)%kin_bg_coll_type /= 'Homma2013') .and. (sim%groups(i)%kin_bg_coll_type /= 'Homma2020')) then
@@ -139,13 +158,13 @@ end subroutine configure_particle_groups
 !> Actions to perform when setting up a simulation
 !> inputs:
 !>   sim:             (particle_sim) the particle simulation
-!>   num_groups:      (integer) number of particle groups
 !>   skip_jorek2help: (logical)(optional) call jorek2help if present
 !>   my_id:           (integer)(optional) mpi rank
 !>   n_mpi:           (integer)(optional) number of mpi tasks in the commworld
+!>   num_groups:      (integer)(optional) number of particle groups, only to be used when you want the old hard coded initialisation, rather than using the namelist input
 !> outputs:
 !>   sim: (particle_sim) the particle simulation
-subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_group_config)
+subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_group_config,num_groups)
   use mod_mpi_tools,     only: init_mpi_threads
   use mod_mpi_tools,     only: get_mpi_wtime
 #include "mod_parameters.h"
@@ -153,15 +172,14 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
   use basis_at_gaussian, only: initialise_basis
   use mod_chi,           only: init_chi_basis
   use data_structure,    only: init_threads, nbthreads
-  use phys_module,       only: n_part_groups, n_part_groups_max
+  use phys_module,       only: n_part_groups, n_part_groups_max, part_groups_in_use
   use mod_gpu,           only: gpu_mpi_init, gpu_update_phys_module_kinetic
-
   !$ use omp_lib
   class(particle_sim), intent(inout) :: sim
   logical,intent(in), optional       :: skip_jorek2help,do_jorek_init_in,skip_group_config
-  integer,intent(in),optional        :: my_id,n_mpi
+  integer,intent(in),optional        :: my_id,n_mpi,num_groups
   logical                            :: do_jorek_init
-  integer                            :: ierr, i_tor,nthreads, group_num
+  integer                            :: ierr, i_tor,nthreads, group_num, i
 
   !> initialise the mpi comm world with threads if required
   if(present(my_id).and.present(n_mpi)) then
@@ -200,6 +218,31 @@ subroutine initialize(sim,skip_jorek2help,my_id,n_mpi,do_jorek_init_in,skip_grou
     ! --- Initialize basis functions for the Dommaschk potentials
     if (domm) call init_chi_basis()
   endif
+
+  ! Handling backwards compatibility
+  if(present(num_groups)) then
+    sim%hard_coded_init = .true.
+
+    if(sim%my_id == 0) then
+      write(*,"(A)") "==========================================================================================================================================="
+      write(*,"(A)") "WARNING: you are using the old hard-coded way of initialising particle groups (without considering the input namelist) in your own program."
+      write(*,"(A)") "Although this has been left as an option for backwards compatibility, it is highly discouraged for kinetic neutral, impurity, runaway "
+      write(*,"(A)") "electron or fast particle applications. Please consider to switch over to use the unified kinetic_main instead. See the wikipage " 
+      write(*,"(A)") "https://jorek.eu/wiki/doku.php?id=particles and its subpages. If you would like to use kinetic_main, but are uncertain of whether/how to "
+      write(*,"(A)") "transition, please contact the active developers of kinetic_main (see bottom of https://jorek.eu/wiki/doku.php?id=ncs_ics_tutorial)."
+      write(*,"(A)") "In this way, everyone can benefit from the latest fixes and features of the kinetics."
+      write(*,"(A)") "==========================================================================================================================================="
+    end if
+    call sim%allocate_groups(num_groups)
+
+    n_part_groups = num_groups                 ! set n_part_groups
+    do i=1,n_part_groups
+      write(sim%groups(i)%id,"(I3.3)") i       ! set default %id's 001 etc
+      part_groups_in_use(i) = sim%groups(i)%id ! set part_groups_in_use to all default %id's
+    enddo
+    
+    return ! making sure the normal allocation will not happen
+  end if
 
   ! Allocating groups
   call sim%allocate_groups(n_part_groups)
@@ -393,5 +436,36 @@ function config_num_from_id(id) result(config_num)
   write(*,"(3A)") "ERROR: id ",id," not found among part_group_configs(:)%id (config_num_from_id)"
 
 end function config_num_from_id
+
+!> updates the least common multiple (lcm) and greatest common divisor (gcd) of sim
+subroutine update_lcm_gcd(sim, new_number)
+  use mod_math_operators, only: gcd
+  
+  implicit none
+  
+  class(particle_sim),intent(inout) :: sim
+  integer,            intent(in)    :: new_number
+  
+  integer :: gcd_temp
+  
+  ! filter out default
+  if(new_number == -9999991) return
+
+  ! if first encounter, set to the new_number 
+  if(sim%gcd_inner_loop == -9999991) then
+    sim%gcd_inner_loop = new_number
+    sim%lcm_inner_loop = new_number
+    return
+  endif
+  
+  ! gcd between old lcm and new number
+  gcd_temp = gcd(sim%lcm_inner_loop,new_number)
+  
+  ! new lcm
+  sim%lcm_inner_loop = (sim%lcm_inner_loop*new_number)/gcd_temp
+
+  ! gcd between old gcd and temporary gcd
+  sim%gcd_inner_loop = gcd(sim%gcd_inner_loop, gcd_temp)
+end subroutine update_lcm_gcd
 
 end module mod_particle_sim

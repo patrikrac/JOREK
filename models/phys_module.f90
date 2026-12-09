@@ -80,7 +80,8 @@ module phys_module
   real*8  :: imp_reflection       !< impurity reflection coefficient on open fieldlines
   real*8  :: loop_voltage         !< Apply a loop voltage at the boundary of the computational domain (in V; works only for fixed boundary)
   logical :: old_deuterium_atomic !< use old fit to calculate atomic coefficients for D (ionization, recombination, radiation), otherwise a better fit is used
-  logical :: deuterium_adas       !< use OPEN ADAS to calculate ionization, recombination and radiation coeffients for deuterium   
+  logical :: deuterium_adas       !< use OPEN ADAS to calculate ionization, recombination and radiation coefficients for deuterium in
+                                  !< the fluid model, only recombination coefficients in the kinetic model
   logical :: deuterium_adas_1e20  !< use OPEN ADAS with fixed density=1e20 to calculate ionization, recombination and radiation coeffients for deuterium
   logical :: mach_one_bnd_integral!< use a boundary integral (boundary_matrix_open) to implement Mach=one boundary condition
   logical :: vpar_smoothing       !< apply a smoothing function to smooth jumps in Vpar at B.n=0
@@ -154,6 +155,9 @@ module phys_module
   integer :: gmres_max_iter       !< Maximum number of GMRES iterations
   logical :: keep_n0_const        !< Perform a linear run where the equilibrium quantities (i_tor=1) do not change with time?
   logical :: linear_run           !< Same as keep_n0_const, to be replaced soon by true linear run where modes are independent
+  logical :: use_zkperp_times_density   !< If set to .true., the ZK_perp used in the equations is given by the ZK_perp input form the namelist times the normalized particle density; otherwise ZK_perp from the input namelist is used directly
+                                        !< Effectively, user sets chi_perp perp heat diffusivity instead of ZK_perp perp heat conductivitiy
+  real*8  :: zkperp_density_floor !< Minumum density to multiply zkperp by if use_zkperp_times_density is used, to avoid division by 0
   logical :: export_for_nemec     !< Export equilibrium information for the NEMEC code?
   logical :: export_aux_node_list !< Include the aux_node_list for particle projections in the restart files
   logical :: use_murge            !< (Deprecated, Cannot be used any more)
@@ -255,6 +259,7 @@ module phys_module
   logical :: extended_boundary    !< Choose if extended boundary conditions (Biot-Savart version) should be used, default (false) is grad_chi with Dommaschk potentials
   real*8  :: j_cutoff_rcoord      !< Radial location from which the current is set to zero as it approaches the boundary - rcoord corresponds to the normalised toroidal flux
   real*8  :: j_cutoff_sig         !< Radial width over which the current is ramped down to zero towards the boundary
+  real*8  :: bloating_factor      !< Linear radial factor by which the boundary has been bloated/extended. The LCFS should be at rcoord=1/(bloating_factor).
 
   !> Points used as blocks to extend grid into complex wall structures, see https://www.jorek.eu/wiki/doku.php?id=wallgrid_tutorial
   real*8  :: surface_cross_tol                                                  !< Tolerance when looking for crossing of polar lines and surfaces, needs to be > 1.0
@@ -318,6 +323,9 @@ module phys_module
   real*8  :: edgeparticlesource            !< Edge particle source amplitude
   real*8  :: edgeparticlesource_psin       !< Position around which the edge particle source is located
   real*8  :: edgeparticlesource_sig        !< Width over which edge particle source extends
+  real*8  :: privparticlesource(2)         !< Private particle source amplitude
+  real*8  :: privparticlesource_z0(2)      !< Z location at which the priv particle source is located
+  real*8  :: privparticlesource_width(2)   !< Width (m) of privparticlesource. + values for (1)/(2) mean below/above privparticlesource_z0(1)/(2)
   real*8  :: neutral_line_source(10)       !< neutral inflow source
   real*8  :: neutral_line_R_start(10)      !< neutral inflow source (starting point of line source)
   real*8  :: neutral_line_Z_start(10)      !< neutral inflow source
@@ -525,8 +533,18 @@ module phys_module
   real*8  :: L_tube            !< Pipe length
   real*8  :: ksi_ion            !< Energy cost of each ionization, ksi_ion / mu_0 / (gamma-1) / e = 13.7 eV
   real*8  :: delta_n_convection !< Switch to activate the convection term for neutrals (at the plasma velocity)
-  real*8  :: nimp_bg(n_imp_max) !< Density of background impurities (in \f$m^{-3}\f$)
+  real*8  :: nimp_bg(n_imp_max) !< Density of background impurities (in \f$m^{-3}\f$), scaled by the profile type (type=0 for uniform)
   integer :: index_main_imp     !< Index of the main impurity species (in imp_type and nimp_bg) solved with continuity equation
+
+  ! Loading impurities from files.
+  character(len=256)  :: nimp_bg_file                      !< Density profiles of background impurities
+  logical             :: num_nimp_bg                       !< automatically set true if nimp_bg_file /= 'none'
+  integer             :: num_nimp_bg_len                   !< Number of points in nimp_bg profile
+  integer             :: nimp_bg_profile_type(n_imp_max)   !< Select profile for each impurity (0: uniform, 1: profile1, 2: profile2)
+  real*8, allocatable :: num_nimp_bg_x(:)                  !< Psi_N values of nimp_bg profile points
+  real*8, allocatable :: num_nimp_bg_prof1(:)              !< Density values of nimp_bg profile, (in \f$m^{-3}\f$)
+  real*8, allocatable :: num_nimp_bg_prof2(:)              !< Density values of nimp_bg profile, (in \f$m^{-3}\f$)
+
   
 #ifdef USE_GPU
   !$omp declare target (using_spi, spi_tor_rot, spi_num_vol, n_spi, n_spi_tot, ns_radius_ratio, ns_radius_min, n_inj, n_adas)
@@ -559,6 +577,7 @@ module phys_module
   real*8, allocatable  :: xtime_spi_ablation_rate(:,:)    !< The time history of SPI ablation rate
   real*8, allocatable  :: xtime_spi_ablation_bg(:,:)      !< The time history of SPI ablation for background species
   real*8, allocatable  :: xtime_spi_ablation_bg_rate(:,:) ! <The time history of SPI ablation rate for bg species
+  logical              :: spi_abl_history_old        !< If this is .t., convert the old spi_abl_history format to the new one upon restart.
 
   real*8, allocatable  :: xtime_radiation(:)         !< The time history of radiated energy in SI unit
   real*8, allocatable  :: xtime_rad_power(:)         !< The time history of radiated power in SI unit
@@ -671,7 +690,8 @@ module phys_module
   integer :: n_up_leg_out      !< Number of 'poloidal' grid points along the divertor legs on the top on the LFS (upper Xpoint or double-null)
   integer :: n_ext             !< Number of 'radial' grid points from the outermost flux surface to wall)
   logical :: n_tht_equidistant !< switch on to get an equidistant poloidal distribution of elements in the core of the grid (psi<0.5)
-  real*8  :: SIG_closed        !< Width with grid accumulation (for flux-aligned grid)
+  real*8  :: xr_closed(3)      !< Location for grid accumulation (for flux-aligned grid)
+  real*8  :: SIG_closed(3)     !< Width with grid accumulation (for flux-aligned grid)
   real*8  :: SIG_open          !< Width with grid accumulation (for flux-aligned grid)
   real*8  :: SIG_outer         !< Width with grid accumulation (for flux-aligned grid)
   real*8  :: SIG_inner         !< Width with grid accumulation (for flux-aligned grid)
@@ -695,10 +715,21 @@ module phys_module
 
   !> @name Analytical heat, particle and neutral particles diffusivity parameters
   real*8  :: D_perp(10)    = 0.d0 !< Coefficients for perpendicular particle diffusion profile
+  real*8  :: D_perp_pri(2)        !< Perpendicular particle diffusion below/above the LOWER/UPPER x-point
+  real*8  :: D_perp_pri_z0(2)     !< Z location for D_perp_pri tanh to act
+  real*8  :: D_perp_pri_width(2)  !< Width (in m) of D_perp_pri. + values for (1)/(2) mean below/above D_perp_pri_z0(1)/(2)
   real*8  :: D_par                !< Parallel particle diffusion (usually not useful)
+  real*8  :: V_pinch_gauss = 0.d0 !< Amplitude of Gaussian inward pinch velocity profile for background fluid (rho only).
+                                  !< Profile: V_pinch_gauss * exp(-(psin - V_pinch_psin)^2 / V_pinch_sig^2).
+                                  !< Positive = inward (toward magnetic axis). Units: JOREK velocity = V_SI[m/s] * sqrt(mu0*rho0).
+  real*8  :: V_pinch_psin  = 0.d0 !< Centre of V_pinch Gaussian in normalised poloidal flux (psin).
+  real*8  :: V_pinch_sig   = 1.d0 !< Width (sigma) of V_pinch Gaussian in psin units.
   real*8  :: D_perp_imp(10)= 0.d0 !< Coefficients for perpendicular imp particle diffusion profile
   real*8  :: D_par_imp            !< Parallel impurity particle diffusion (usually not useful)
   real*8  :: ZK_perp(10)   = 0.d0 !< Coefficients for perpendicular heat diffusion profile
+  real*8  :: ZK_perp_pri(2)       !< Perpendicular heat diffusion below/above the LOWER/UPPER x-point
+  real*8  :: ZK_perp_pri_z0(2)    !< Z location for ZK_perp_pri tanh to act
+  real*8  :: ZK_perp_pri_width(2) !< Width (in m) of ZK_perp_pri. + values for (1)/(2) mean below/above ZK_perp_pri_z0(1)/(2)
   real*8  :: ZK_par               !< Parallel heat diffusion value in the plasma center
   real*8  :: ZK_par_max           !< Do not use larger parallel heat diffusion values for numerical reasons
   real*8  :: T_min_ZKpar          !< Do not use smaller parallel heat diffusion values below this MHD temperature (Ti+Te); JOREK units
@@ -707,6 +738,12 @@ module phys_module
   real*8  :: ZK_par_SpitzerHaerm  !< Spitzer-Haerm parallel heat diffusion value in the plasma center (assuming a Z=1 plasma with Te=Ti)
   real*8  :: ZK_i_perp(10) = 0.d0 !< Coefficients for perpendicular ion heat diffusion profile
   real*8  :: ZK_e_perp(10) = 0.d0 !< Coefficients for perpendicular electron heat diffusion profile
+  real*8  :: ZK_i_perp_pri(2)      !< Perpendicular ion heat diffusion below/above the LOWER/UPPER x-point
+  real*8  :: ZK_i_perp_pri_z0(2)   !< Z location for ZK_i_perp_pri tanh to act
+  real*8  :: ZK_i_perp_pri_width(2)!< Width (in m) of ZK_i_perp_pri. + values for (1)/(2) mean below/above ZK_i_perp_pri_z0(1)/(2)
+  real*8  :: ZK_e_perp_pri(2)      !< Perpendicular electron heat diffusion below/above the LOWER/UPPER x-point
+  real*8  :: ZK_e_perp_pri_z0(2)   !< Z location for ZK_e_perp_pri tanh to act
+  real*8  :: ZK_e_perp_pri_width(2)!< Width (in m) of ZK_e_perp_pri. + values for (1)/(2) mean below/above ZK_e_perp_pri_z0(1)/(2)
   real*8  :: ZK_i_par             !< Ion parallel heat diffusion coefficient in the plasma center
   real*8  :: ZK_e_par             !< Electron parallel heat diffusion coefficient in the plasma center
   real*8  :: ZK_i_par_SpitzerHaerm!< Spitzer-Haerm ion parallel heat diffusion value in the plasma center (assuming a Z=1 plasma)
@@ -723,16 +760,19 @@ module phys_module
   character(len=512)  :: zk_perp_file       !< ASCII file with perpendicular heat diffusion profile
   character(len=512)  :: zk_e_perp_file     !< ASCII file with perpendicular electron heat diffusion profile
   character(len=512)  :: zk_i_perp_file     !< ASCII file wtih perpendicular ion heat diffusion profile
+  character(len=512)  :: v_pinch_file       !< ASCII file with inward pinch velocity profile (psin, V_pinch columns)
   logical             :: num_d_perp         !< automatically set true if d_perp_file /= 'none'
   logical             :: num_d_perp_imp     !< automatically set true if d_perp_file /= 'none'
   logical             :: num_zk_perp        !< automatically set true if zk_perp_file /= 'none'
   logical             :: num_zk_e_perp      !< automatically set true if zk_e_perp_file /= 'none'
   logical             :: num_zk_i_perp      !< automatically set true if zk_i_perp_file /= 'none'
+  logical             :: num_v_pinch        !< automatically set true if v_pinch_file /= 'none'
   integer             :: num_d_perp_len     !< Number of datapoints in d_perp profile
   integer             :: num_d_perp_len_imp !< Number of datapoints in d_perp profile for impurity
   integer             :: num_zk_perp_len    !< Number of datapoints in zk_perp profile
   integer             :: num_zk_e_perp_len  !< Number of datapoints in zk_e_perp profile
   integer             :: num_zk_i_perp_len  !< Number of datapoints in zk_i_perp profile
+  integer             :: num_v_pinch_len    !< Number of datapoints in v_pinch profile
   real*8, allocatable :: num_d_perp_x(:)    !< Psi_N values of d_perp  profile
   real*8, allocatable :: num_d_perp_y(:)    !< D_perp values of d_perp profile
   real*8, allocatable :: num_d_perp_x_imp(:)!< Psi_N values of d_perp  profile for impurity
@@ -743,6 +783,8 @@ module phys_module
   real*8, allocatable :: num_zk_e_perp_y(:) !< ZK_perp values of zk_e_perp profile
   real*8, allocatable :: num_zk_i_perp_x(:) !< Psi_N values of zk_i_perp profile
   real*8, allocatable :: num_zk_i_perp_y(:) !< ZK_perp values of zk_i_perp profile
+  real*8, allocatable :: num_v_pinch_x(:)   !< Psi_N values of v_pinch profile
+  real*8, allocatable :: num_v_pinch_y(:)   !< V_pinch values of v_pinch profile
   
 #ifdef USE_GPU
   !$omp declare target (rho_0, rho_1, rho_coef)
@@ -991,6 +1033,10 @@ module phys_module
 
   !> @name Flag to determine whether or not we keep current source term  
   logical             :: keep_current_prof !< Artificial current source to approximately keep the initial current profile, i.e., \f$\eta(j-j0)\f$?
+  logical             :: keep_current_prof_open !< Allow the keep_current_prof source to the open field line region region via smooth tanh masks (suppressed in SOL and private flux region)
+  real*8              :: keep_current_psin_cutoff   !< Center of the tanh mask in psi_N for keep_current_prof_open
+  real*8              :: keep_current_psin_sig      !< Width of the tanh mask in psi_N for keep_current_prof_open
+  real*8              :: keep_current_z_sig         !< Width of the tanh mask in Z beyond the X-point(s) for keep_current_prof_open (masks the private flux region where psi_N < 1)
   logical             :: init_current_prof !< Initialize the current source from the current profile present
   logical             :: current_prof_initialized !< Flag that is automatically set to true once the current source has been initialized to prevent accidental reinitialization when restarting
 
@@ -1065,13 +1111,14 @@ module phys_module
   real*8, allocatable :: re_current_t(:), Ipre_tot_t(:)
 
   !> @name Particles-related input parameters
+  logical :: use_particles        !< Flag if simulation contains particles
   integer :: n_aux_var            !< number of variables in aux_node_list
   integer :: n_diag_var = n_var   !< number of variables in diag_node_list (= n_var is temporary)
   logical :: restart_particles    !< Load in previously simulated particles from a the part_restart.h5 restart file?
   logical :: use_marker           !< This flag determines whether to use marker particles to treat impurity (Placeholder)
   real*8  :: tstep_particles      !< the time step for the particles
-  integer :: nstep_particles      !< the number of particle time steps
-  integer :: nsubstep_particles   !< the number of particles substeps (without projection)
+  integer :: nstep_particles      !< the number of particle time steps (not used in kinetic_main)
+  integer :: nsubstep_particles   !< the number of particles substeps (without projection) (not used in kinetic_main)
   real*8  :: filter_perp          !< particle projection smoothing parameter, poloidal plane
   real*8  :: filter_hyper         !< particle projection smoothing parameter, poloidal plane
   real*8  :: filter_par           !< particle projection smoothing parameter, parallel direction
@@ -1080,6 +1127,8 @@ module phys_module
   real*8  :: filter_par_n0        !< particle projection smoothing parameter, parallel direction (n=0)
   logical :: apply_dirichlet_proj !< use dirichlet boundary conditions for the particle feedback projections
   logical :: init_particles_only  !< only initialise particles, and produce part_restart files, do not run the simulation (only relevant when restart_particles=.f.)
+  integer :: find_RZ_nearby_iter  !< the maximum newton iterations used in find_RZ_nearby 
+  real*8  :: find_RZ_nearby_tol   !< the squared element tolerance used in find_RZ_nearby for finding a position inside an element (unit: element size)
 
   ! -----------------------------------------------
   ! --- Structures for particle valves 
@@ -1116,6 +1165,8 @@ module phys_module
 
     real*8  :: times(n_puff_segment_max)  !< array of time checkpoints (SI, in seconds) for which the puffing rate is specified (requires a defined puff_ctrl(i)%rates of the same length)   
     real*8  :: rates(n_puff_segment_max)  !< array of specified puff rates (atoms/second) at given time checkpoints (requires a defined puff_ctrl(i)%times of the same length)
+
+    character(len=512) :: from_file       !< file to read the puffrate from
   end type type_puff_ctrl
 
   ! ------------------------------------------------
@@ -1147,7 +1198,9 @@ module phys_module
   ! ------------------------------------------------
   !> @name Particle group settings
   integer            :: n_part_groups                !< number of particle groups being used
-  integer, parameter :: n_part_groups_max = 20       !< maximum number of particle groups     
+  integer, parameter :: n_part_groups_max = 20       !< maximum number of particle groups
+  integer            :: proj_collection_period       !< projections collected every proj_collection_period steps - only impletemeted for coupling scheme epf
+                                                     !< speed-up scheme - eg proj_collection_period=10 then projections collected every 10th particle step
   
   !> Contains configuration and settings relating to a particle group
   type :: type_part_group_config
@@ -1159,6 +1212,7 @@ module phys_module
     character(len=3)   :: id                       !< unique identifer for the particle group (mainly used in in/export)
     character(len=50)  :: init_function            !< name of the function to use for creating the initial distribution of in particles in the group
     character(len=50)  :: init_pdf                 !< the pdf to be used by the init_function to sample the initial distribution of particles in the group 
+    logical            :: do_conservation_checks   !< whether to write conservation checks every interaction in the output file (i.e. the change in particles/momentum/energy etc.)
 
     ! ================ for neutrals and impurities ('ncs' and 'ics' coupling schemes) particles ===============
 
@@ -1179,6 +1233,8 @@ module phys_module
                                                    !  *cross collisions between different neutrals species is not yet supported
                                                    !   For more information on the neutral neutral collisions, see https://jorek.eu/wiki/doku.php?id=particles:neutral_neutral_collisions
     real*8              :: neutral_coll_dTw(3)     !< the reference diameter d_ref [m], reference temperatrue T_ref [K] and viscosity index omega [-] of the variable hard sphere model for this neutral species
+    integer             :: ncoll_each_nstep_part   !< run neutral self collisions action at every i_inner_loop = ncoll_each_nstep_part. Default (-9999991*) interpreted as nstep_inner_loop (i.e. each fluid timestep)
+                                                   ! * -9999991 was chosen as default because it is the negative of a big prime, so it will produce strange results if the gcd or lcm of it and another number will be calculated, making it easier to debug if something is wrong
 
     ! ---- impurities (ics) specific
     logical             :: use_kin_bg_collisions   !< switch on collisions with the background plasma
@@ -1197,13 +1253,25 @@ module phys_module
 
     !> --- the settings to define the wall_action objects for this particle group. Index is arbitrary
     type(type_wall_act_config), dimension(n_part_groups_max) :: wall_act_configs
+    integer                                                  :: wall_act_each_nstep_part    !< run this group's particle-particle wall_actions every i_inner_loop = wall_act_each_nstep_part. Default (-9999991*) interpreted as nstep_inner_loop (i.e. each fluid timestep)
+                                                                                            ! * -9999991 was chosen as default because it is the negative of a big prime, so it will produce strange results if the gcd or lcm of it and another number will be calculated, making it easier to debug if something is wrong
 
     ! ================ for runaway electrons ('rep' coupling scheme) particles ===============
 
-    real*8              :: num_re                  !< number of runaway electrons in the group
     real*8              :: re_energy               !< energy [eV] of the runaway electrons in the group
     real*8              :: re_std_energy           !< standard deviation of the energy [eV] of the runaway electrons in the group
     real*8              :: re_pitch                !< pitch between RE momentum and magnetic field line (i.e. p_re_par/p_re_tot)
+
+    ! =============== for energetic particles ('epc', 'epp', 'epf' coupling schemes) ==========
+    real*8              :: T_maxwell               !< Maxwellian temperature [eV] for the energetic particles
+    integer             :: n_phi_planes            !< number of times to copy initialised particles around phi.
+                                                   !< for example n_phi_planes=4, n_particles=1e4 then only 250 particles are initialised
+                                                   !< each particle is then copied multiple (3) times around the torus with angle 2pi/n_phi_planes (= pi/2)
+                                                   !< if n_phi_planes=int*n_period then projected particle quantities are initialised as 0 for n_tor>1
+
+    ! =============== for rep and epf ===================
+    real*8              :: n_particles_total       !< Total number of particles to simulate (ie sum(weights)) !!NOT n_particles - total number of super/numeric-particles
+
 
   end type type_part_group_config
 

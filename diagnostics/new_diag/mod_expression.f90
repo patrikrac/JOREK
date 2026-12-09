@@ -24,7 +24,7 @@ module mod_expression
   use mod_basisfunctions
   use mod_bootstrap_functions
   use mod_poloidal_currents
-  use mod_impurity, only: radiation_function, radiation_function_linear
+  use mod_impurity, only: radiation_function, radiation_function_linear, nimp_bg_density
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
   use mod_plasma_functions
 
@@ -126,6 +126,9 @@ module mod_expression
     call add(exprs_all, 'u           ', 'Velocity Stream Function                              ')
     call add(exprs_all, 'Phi         ', 'Electric Potential Phi                                ')
     call add(exprs_all, 'qpar_tot    ', 'Total parallel heat-flux (conduc + convec + kin)      ')
+    call add(exprs_all, 'qpar_e      ', 'Electron parallel heat-flux (conduction + enthalpy)   ')
+    call add(exprs_all, 'qpar_i      ', 'Ion parallel heat-flux (conduction + enthalpy + kin)  ')
+    call add(exprs_all, 'partF_par   ', 'Ambipolar main-plasma particle flux parallel to B     ')
     call add(exprs_all, 'zj          ', 'Toroidal Current Density Multiplied by 1/R            ')
     call add(exprs_all, 'currdens    ', 'Physical Toroidal Current Density (== zj/R)           ')
     call add(exprs_all, 'JR          ', 'Physical current density (R component)                ')
@@ -241,12 +244,11 @@ module mod_expression
 #endif
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
     call add(exprs_all, 'radiation   ', 'Radiation terms for bolometry diagnostic              ')
-    call add(exprs_all, 'radiation_bg', 'Radiation terms from background impurities for bolometry diagnostic ')
 #endif
+    call add(exprs_all, 'radiation_bg', 'Radiation terms from background impurities for bolometry diagnostic ')
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
-    call add(exprs_all, 'brem        ', 'Brem terms for bolometry diagnostic                   ')
     call add(exprs_all, 'line_rad    ', 'D neutral line radiation                              ')
-    call add(exprs_all, 'bg_imp_rad  ', 'Background impurity radiation                          ')
+    call add(exprs_all, 'brem        ', 'Brem terms for bolometry diagnostic                   ')
 #endif
     ! --- List of volume and boundary integrals
     call add(exprs_all_int, 'Time        ', 'Time                                                  ')
@@ -587,7 +589,7 @@ module mod_expression
     type(type_element)       :: element
     type(type_node)          :: nodes(n_vertex_max)
     type(type_node)          :: aux_nodes(n_vertex_max)
-    integer :: ipolpos, jpolpos, itorpos, iexpr, ielm, i, j, k, i_tor, n
+    integer :: ipolpos, jpolpos, itorpos, iexpr, ielm, i, j, k, i_tor, n, n_aux
     real*8  :: xjac, xjac_R, xjac_Z, R, R_s, R_t, R_st, R_ss, R_tt, Z, Z_s, Z_t, Z_st, Z_ss, Z_tt, &
       s, t, H(n_vertex_max,n_degrees), H_s(n_vertex_max,n_degrees), H_t(n_vertex_max,n_degrees),   &
       H_st(n_vertex_max,n_degrees), H_ss(n_vertex_max,n_degrees), H_tt(n_vertex_max,n_degrees),    &
@@ -626,8 +628,8 @@ module mod_expression
     real*8  ::  ZKpar_flux, ZKipar_flux, ZKepar_flux, ZKpar_flux_norm, ZKipar_flux_norm, ZKepar_flux_norm,   &
                 ZKperp_flux_norm, ZKiperp_flux_norm, ZKeperp_flux_norm,                                      &
                 pres_flux_par, kin_flux_par, pres_flux_par_norm, kin_flux_par_norm,                          &
-                pres_flux_tot_norm, kin_flux_tot_norm, Dpar_flux_norm, Dperp_flux_norm, neut_part_flux_norm, &
-                partF_cnv_par_norm, partF_cnv_tot_norm, ExB_norm 
+                pres_flux_tot_norm, kin_flux_tot_norm, Dpar_flux, Dpar_flux_norm, Dperp_flux_norm,            &
+                neut_part_flux_norm, partF_cnv_par, partF_cnv_par_norm, partF_cnv_tot_norm, ExB_norm
     
     ! --- Normalization factors
     real*8  :: rho_norm, fact_time, fact_mu_zero, fact_ne, fact_rho, fact_T, fact_vpar,            &
@@ -636,15 +638,13 @@ module mod_expression
     real*8  :: rimp0, rimp0_s, rimp0_t, rimp0_ss, rimp0_tt, rimp0_st, rimp0_p, rimp0_pp, rimp0_R, rimp0_Z
     real*8  :: flux_av_fact
 
-#if (defined WITH_Neutrals) || (defined WITH_Impurities)
     real*8  :: Te_corr_eV, Te_eV
-    real*8  :: LradDrays_T, LradDcont_T, LradDcont_corr, Sion_T, Srec_T
-    real*8  :: dLradDrays_dT, dLradDcont_dT, dLradDcont_dT_corr, dSion_dT, dSrec_dT
     real*8  :: ne_SI, ne_JOREK                              ! Electron density used in radiation rate
     real*8  :: Lrad_imp, r_imp_bg, frad_bg
     integer :: i_imp
-#endif
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
+    real*8  :: LradDrays_T, LradDcont_T, LradDcont_corr, Sion_T, Srec_T
+    real*8  :: dLradDrays_dT, dLradDcont_dT, dLradDcont_dT_corr, dSion_dT, dSrec_dT
     real*8  :: Arad_bg, Brad_bg, Crad_bg
 #endif
     !   -Effective charge of all species
@@ -852,11 +852,15 @@ module mod_expression
                 hhz    = HZ   (i_tor)
                 hhz_p  = HZ_p (i_tor)
                 hhz_pp = HZ_pp(i_tor)
-                vv(:)  = 0.d0
-                vv(:)  = nodes(i)%values(i_tor,j,:)
-		            va(:)  = 0.d0
-              if(export_aux_node_list .and. allocated(aux_node_list%node)) then
-                   va(:)  = aux_nodes(i)%values(i_tor,j,:)
+                vv(:) = 0.d0
+                vv(1:n_var) = nodes(i)%values(i_tor,j,:)
+                va(:) = 0.d0
+                n_aux = 0
+                if (export_aux_node_list .and. allocated(aux_node_list%node)) then
+                  if (allocated(aux_nodes(i)%values)) then
+                    n_aux = min(n_var, size(aux_nodes(i)%values, 3))
+                    if (n_aux > 0) va(1:n_aux) = aux_nodes(i)%values(i_tor,j,1:n_aux)
+                  endif
                 endif
                 
                 ! --- Poloidal Flux
@@ -970,8 +974,8 @@ module mod_expression
                 rimp0_pp  = rimp0_pp    + vv(var_rhoimp) * sz * hh    * hhz_pp
 
                 ! --- Particle projections
-                do n = 1, n_var
-                   aux(n) = aux(n) + va(n) * sz * hh    * hhz
+                do n = 1, n_aux
+                  aux(n) = aux(n) + va(n) * sz * hh * hhz
                 end do
 
                 ! --- AR
@@ -1021,6 +1025,17 @@ module mod_expression
               end do
             end do
           end do
+
+          if (.not. with_rho) then
+            r0       = 1.d0
+            r0_s     = 0.d0
+            r0_t     = 0.d0
+            r0_ss    = 0.d0
+            r0_tt    = 0.d0
+            r0_st    = 0.d0
+            r0_p     = 0.d0
+            r0_pp    = 0.d0
+          endif
           
           ! --- Construct Cartesian Derivatives of Variables.
           ps0_R    = (   Z_t * ps0_s - Z_s * ps0_t ) / xjac
@@ -1384,11 +1399,20 @@ module mod_expression
           
           D_prof  = get_dperp (psi_norm)
           if ( with_TiTe ) then
-            ZKi_prof = get_zk_iperp(psi_norm)
-            ZKe_prof = get_zk_eperp(psi_norm)
+            if (use_zkperp_times_density) then
+              ZKi_prof = get_zk_iperp(psi_norm) * max(r0,zkperp_density_floor)
+              ZKe_prof = get_zk_eperp(psi_norm) * max(r0,zkperp_density_floor)
+            else
+              ZKi_prof = get_zk_iperp(psi_norm)
+              ZKe_prof = get_zk_eperp(psi_norm)
+            endif
             ZK_prof  = 0.d0
           else
-            ZK_prof  = get_zkperp(psi_norm)
+            if (use_zkperp_times_density) then
+              ZK_prof  = get_zkperp(psi_norm) * max(r0,zkperp_density_floor)
+            else
+              ZK_prof  = get_zkperp(psi_norm)
+            endif
             ZKi_prof = ZK_prof
             ZKe_prof = ZK_prof
           end if
@@ -1429,11 +1453,13 @@ module mod_expression
           end if
 
    
-          Dpar_flux_norm   = - D_par  * (BR*r0_R + BZ*T0_Z + Btor*T0_p/R) * Bnorm / BB2
-          Dperp_flux_norm  = - D_prof * ( r0_R*nmlR + T0_Z*nmlZ)                       &                              
-                             + D_prof * (BR*r0_R + BZ*T0_Z + Btor*T0_p/R) * Bnorm / BB2 
+          Dpar_flux        = - D_par * (BR*r0_R + BZ*r0_Z + Btor*r0_p/R) / Btot
+          Dpar_flux_norm   = Dpar_flux * Bnorm / Btot
+          Dperp_flux_norm  = - D_prof * ( r0_R*nmlR + r0_Z*nmlZ)                       &                              
+                             + D_prof * (BR*r0_R + BZ*r0_Z + Btor*r0_p/R) * Bnorm / BB2 
     
-          partF_cnv_par_norm =   r0 * Vpar_tot * Bnorm / Btot                           !  p v_par·n
+          partF_cnv_par      =   r0 * Vpar_tot                                           !  n v_par
+          partF_cnv_par_norm =   partF_cnv_par * Bnorm / Btot                            !  n v_par·n
           partF_cnv_tot_norm =   r0 * ( VR * nmlR + VZ * nmlZ )                         !  n v·n
     
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
@@ -1519,6 +1545,39 @@ module mod_expression
           J_boot = 0.d0
 #endif
 
+#if (!defined WITH_Neutrals) && (!defined WITH_Impurities)
+          ! Match the no-neutrals/no-impurities radiation calculation in mod_integrals3D.
+          ne_SI = corr_neg_dens(r0) * 1.d20 * central_density
+#ifdef WITH_TiTe
+          Te_corr_eV = Te0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
+          Te_eV      = Te0      / (EL_CHG * MU_ZERO * central_density * 1.d20)
+#else
+          Te_corr_eV = 0.5d0 * T0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
+          Te_eV      = 0.5d0 * T0      / (EL_CHG * MU_ZERO * central_density * 1.d20)
+#endif
+    !--------------------------------------------------------
+    ! --- Radiation from background impurity for WITH_Neutrals=WithImpurities=.fals.e
+    !--------------------------------------------------------
+          frad_bg = 0.d0
+          if (use_imp_adas) then
+            do i_imp = 1, n_adas
+              Lrad_imp = 0.d0
+              if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. &
+                  nimp_bg_density(i_imp, psi_norm) > 0.d0) then
+                if (units == SI_UNITS) then
+                  call radiation_function_linear(imp_adas(i_imp), imp_cor(i_imp), &
+                       log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), .false., Lrad_imp)
+                  frad_bg = frad_bg + nimp_bg_density(i_imp, psi_norm) * Lrad_imp
+                else if (units == JOREK_UNITS) then
+                  call radiation_function_linear(imp_adas(i_imp), imp_cor(i_imp), &
+                       log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), .true., Lrad_imp)
+                  r_imp_bg = nimp_bg_density(i_imp, psi_norm) / (1.d20 * central_density)
+                  frad_bg = frad_bg + r_imp_bg * Lrad_imp
+                endif
+              endif
+            enddo
+          endif
+#endif
 #if (defined WITH_Neutrals) && (!defined WITH_Impurities)
 
    Te_corr_eV = Te0_corr/(EL_CHG*MU_ZERO*central_density * 1.d20)
@@ -1535,13 +1594,13 @@ module mod_expression
       ne_SI = corr_neg_dens(r0) * 1.d20 * central_density !electron density (SI)    
       frad_bg = 0.
       do i_imp = 1, n_adas
-        r_imp_bg = nimp_bg(i_imp) / (1.d20 * central_density)  ! Background impurity density in JU
+        r_imp_bg = nimp_bg_density(i_imp, psi_norm) / (1.d20 * central_density)  ! Background impurity density in JU
         if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
           Lrad_imp = 0.0
           if ( units == SI_UNITS ) then
             call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),   &
                                            log10(Te_corr_eV*EL_CHG/K_BOLTZ),.false.,Lrad_imp)
-            frad_bg = frad_bg + nimp_bg(i_imp) * Lrad_imp
+            frad_bg = frad_bg + nimp_bg_density(i_imp, psi_norm) * Lrad_imp
           else if ( units == JOREK_UNITS ) then
             call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),   &
                                            log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp)
@@ -1736,6 +1795,15 @@ module mod_expression
 
               case ( 'qpar_tot' )
                 res = (ZKpar_flux + kin_flux_par + pres_flux_par) * fact_flux
+
+              case ( 'qpar_e' )
+                res = (ZKepar_flux + gamma/(gamma-1.d0) * Pe0 * Vpar_tot) * fact_flux
+
+              case ( 'qpar_i' )
+                res = (ZKipar_flux + gamma/(gamma-1.d0) * Pi0 * Vpar_tot + kin_flux_par) * fact_flux
+
+              case ( 'partF_par' )
+                res = (Dpar_flux + partF_cnv_par) * fact_ne / fact_time
  
               case ( 'zj' )
                 res = zj0 / fact_mu_zero
@@ -2092,7 +2160,7 @@ module mod_expression
 
                 if (rn0 .lt. 0.d0) then
                   res = r0 * r0 * LradDcont_T * fact_rad &
-                       + r0 * fact_ne * frad_bg ! Conversion of units for frad_bg already done above for WITH_Neutrals 
+                       + r0 * fact_ne * frad_bg ! Conversion of units for frad_bg already done above for WITH_Neutrals
                 else
                   res = r0 * rn0 * LradDrays_T * fact_rad &
                        + r0 * r0 * LradDcont_T * fact_rad &
@@ -2102,20 +2170,19 @@ module mod_expression
               case ( 'brem' ) !< outputs radiation power (i.e. what a bolometer would measure), rather than the radiative cooling
                 res = r0 * r0 * LradDcont_T * fact_rad
 
-              case ('line_rad')
+              case ( 'line_rad' )
                 res = r0 * max(rn0,0.d0) * LradDrays_T * fact_rad
-
-              case ('bg_imp_rad')
-                res = r0 * fact_ne * frad_bg
+#endif
+              case ( 'radiation_bg' )
+#ifdef WITH_Impurities
+                res = (r0_corr + beta_imp*rimp0_corr) * frad_bg * fact_rad
+#else
+                res = r0_corr * fact_ne * frad_bg
 #endif
 #ifdef WITH_Impurities
               case ( 'radiation' )
                 res = (r0_corr + beta_imp*rimp0_corr) * (rimp0_corr * Lrad + frad_bg) * fact_rad
-
-              case ( 'radiation_bg' )
-                res = (r0_corr + beta_imp*rimp0_corr) * frad_bg * fact_rad
 #endif
-
               case default
                 write(*,*) 'ERROR in '//trim(THIS_ROUTINE_NAME)//': Illegal expression ("' //      &
                   trim(expr_list%expr(iexpr)%name) // '")'

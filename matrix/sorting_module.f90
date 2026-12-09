@@ -7,7 +7,6 @@ module sorting_module
   implicit none
   private
   public remove_duplicates, convert2csr, convert_sorting, set_block_csr_permutations
-  public remove_duplicates, convert2csr, convert_sorting, set_block_csr_permutations
 
 #define INTSIZE 8
 #define CINT c_int64_t
@@ -333,7 +332,7 @@ subroutine set_block_csr_permutations(a_mat)
     !write(*,*) "Row number base :", irn0
     nloc = maxval(a_mat%irn(1:nnz)) - irn0 + 1
     if (a_mat%nr.ne.nloc) then
-      write(*,*) "ERROR in matrix strucutre"
+      write(*,*) "ERROR in matrix structure: a_mat%nr != nloc"
       call exit(1)
     endif
     !a_mat%irn(1:nnz) = a_mat%irn(1:nnz) - irn0 + 1  ! adjust irn to be one-based
@@ -385,13 +384,13 @@ subroutine set_block_csr_permutations(a_mat)
     enddo
 
     if ((a_mat%iblockptr(nblockloc+1)-1) /= nnz_blocks) then
-      write(*,*) "ERROR in matrix strucutre: iblockptr(nblockloc+1) != nnz_blocks", a_mat%iblockptr(nblockloc+1) - 1
+      write(*,*) "ERROR in matrix structure: iblockptr(nblockloc+1) != nnz_blocks", a_mat%iblockptr(nblockloc+1) - 1, nnz_blocks
       call exit(1)
     endif
 
     call system_clock(count=cc, count_rate=cr)
     t1 = real(cc) / cr
-    write(*,*) "set_csr_permutation time (s) =", t1 - t0
+    write(*,*) "set_block_csr_permutation time (s) =", t1 - t0
 
 #ifdef USE_GPU
     !$omp target update to(a_mat%iblockptr(1:nblockloc+1), a_mat%jcn_block(1:nnz_blocks))

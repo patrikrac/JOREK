@@ -192,6 +192,12 @@ USE_DOMM ?= 1
 ifeq ($(USE_DOMM), 1)
   DEFINES := $(DEFINES) -DUSE_DOMM              # Use Dommaschk potentials, without FE correction of n.B on boundary 
 endif
+USE_EXT_FIELD ?= 0
+ifeq ($(USE_EXT_FIELD), 1)
+  ifeq ($(USE_DOMM), 0)                         # Should only be set if USE_DOMM=0
+    DEFINES := $(DEFINES) -DUSE_EXT_FIELD       # Use external magnetic field from gvec2jorek file
+  endif
+endif
 ifeq (model180, $(MODEL))
   DEFINES := $(DEFINES) -DSEMIANALYTICAL -DSTELLARATOR_MODEL
   FFLAGS  := $(FFLAGS) -heap-arrays
@@ -210,6 +216,10 @@ endif
 
 ifeq (.true., $(shell ./util/config.sh -p with_neutrals))
   DEFINES  := $(DEFINES) -DWITH_Neutrals
+endif
+
+ifeq (.true., $(shell ./util/config.sh -p with_rho))
+  DEFINES  := $(DEFINES) -DWITH_Rho
 endif
 
 ifeq (.true., $(shell ./util/config.sh -p with_impurities))

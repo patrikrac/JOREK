@@ -49,7 +49,8 @@ contains
 
     use mod_solve_sparse_projection, only: solve_sparse_projection_system
     use mod_particle_sim, only: particle_sim
-    use mod_parameters, only: n_tor, n_vertex_max, n_degrees
+#include "mod_parameters.h"
+    !use mod_parameters, only: n_tor, n_vertex_max, n_degrees
     use phys_module, only: n_aux_var
     use data_structure, only: init_node
 
@@ -91,6 +92,7 @@ contains
     end if
 
     ! reinitialise the storage node_list to ensure all projections fit
+    this%node_list%n_values = n_rhs_f+n_rhs
     do i=1, this%node_list%n_nodes
       call init_node(this%node_list%node(i), n_rhs_f+n_rhs)
     enddo
@@ -103,6 +105,9 @@ contains
       write(*,*) this%n_dof,  this%rhs_vec%n
     endif
 
+    if (associated(this%rhs_vec%val)) then
+      deallocate(this%rhs_vec%val); this%rhs_vec%val => Null()
+    endif
     allocate(this%rhs_vec%val(this%rhs_vec%n * this%rhs_vec%nrhs * n_tor))
     this%rhs_vec%val = 0.d0
 
@@ -169,13 +174,14 @@ contains
             index = this%node_list%node(i)%index(k)
             
             do i_tor=1,n_tor
+              this%node_list%node(i)%deltas(i_tor, k, i_var) = this%rhs_vec%val(n_tor*(index - 1) + i_tor + this%rhs_vec%n * (i_var - 1)) - this%node_list%node(i)%values(i_tor, k, i_var)
               this%node_list%node(i)%values(i_tor, k, i_var) = this%rhs_vec%val(n_tor*(index - 1) + i_tor + this%rhs_vec%n * (i_var - 1))
             end do
           
           enddo    ! order
           
           ! Check for NaNs in the projection
-          if (any(ieee_is_nan(this%node_list%node(i)%values(:,:,i_var)))) then
+          if (any(ieee_is_nan(this%node_list%node(i)%values(:,:,i_var))) .or. any(ieee_is_nan(this%node_list%node(i)%deltas(:,:,i_var)))) then
             found_nan = .true.
           end if
         
@@ -211,7 +217,8 @@ contains
                               apply_dirichlet_condition_in)
   use data_structure, only: type_element, type_element_list, type_node, type_node_list, make_deep_copy_node, dealloc_node
   use mod_sparse_matrix, only: type_SP_MATRIX
-  use mod_parameters, only: n_tor, n_vertex_max, n_degrees, n_coord_tor, n_plane
+#include "mod_parameters.h"
+  !use mod_parameters, only: n_tor, n_vertex_max, n_degrees, n_coord_tor, n_plane
   use phys_module, only : F0, TWOPI, fix_axis_nodes, mode, n_tor_fft_thresh
   use iso_c_binding
 

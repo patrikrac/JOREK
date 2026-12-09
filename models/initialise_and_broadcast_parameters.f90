@@ -1,5 +1,5 @@
 !> Initialize parameters and broadcast them to all MPI procs.
-subroutine initialise_and_broadcast_parameters(my_id, filename, use_particles)
+subroutine initialise_and_broadcast_parameters(my_id, filename, init_particles)
   
   use constants, only: mu_zero
 #include "mod_parameters.h"
@@ -13,13 +13,13 @@ subroutine initialise_and_broadcast_parameters(my_id, filename, use_particles)
   ! --- Routine parameters
   integer,                      intent(in) :: my_id
   character(len=*),             intent(in) :: filename
-  logical,                      intent(in) :: use_particles
+  logical,                      intent(in) :: init_particles
   
   call initialise_parameters(my_id, filename)
 
   ! Determine coupling parameters
   if (my_id .eq. 0) then
-    if (use_particles) then
+    if (init_particles) then
 
       ! --- Initialize part_groups_in_use and determine n_part_groups
       if (part_groups_in_use(1) == 'non') then !< part_groups_in_use not manually defined
@@ -82,7 +82,7 @@ subroutine initialise_and_broadcast_parameters(my_id, filename, use_particles)
   ! -----------------------------------
   ! -- Set projection solver if not defined by user --
   if ((.not.use_mumps_prj).and.(.not.use_pastix_prj).and.(.not.use_strumpack_prj)) then
-    write(*,*) 'WARNING: No projection solver defined. Using fluid solver by default.'
+    if (my_id .eq. 0) write(*,*) 'WARNING: No projection solver defined. Using fluid solver by default.'
     use_mumps_prj     = use_mumps
     use_pastix_prj    = use_pastix
     use_strumpack_prj = use_strumpack

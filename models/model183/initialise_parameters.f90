@@ -23,12 +23,13 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 visco, visco_par, visco_par_par,                    &
                 restart, rst_format, regrid, bootstrap, write_ps,   &
                 bootstrap_psin_cutoff,                              &
-                force_horizontal_Xline,                             &
+                regrid_from_rz, force_horizontal_Xline,             &
                 n_R, n_Z, n_radial, n_pol, n_tht, n_flux,           &
                 n_open, n_private, n_leg, n_ext, i_plane_rtree,     &
                 n_outer, n_inner, n_up_priv, n_up_leg,              &
                 SDN_threshold,                                      &
                 psi_axis_init, XR_r, SIG_r, XR_tht, SIG_tht,        &
+                xr_closed,                                          &
                 SIG_closed, SIG_open, SIG_private, SIG_theta,       &
                 SIG_leg_0, SIG_leg_1, dPSI_open, dPSI_private,      &
                 SIG_up_leg_0, SIG_up_leg_1, SIG_up_priv,            &
@@ -41,7 +42,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 R_boundary, Z_boundary, psi_boundary, n_boundary,   &
                 n_pfc, n_tor_fft_thresh, manipulate_psi_map,        &
                 Rmin_pfc, Rmax_pfc, Zmin_pfc, Zmax_pfc, current_pfc,&
-                tokamak_device, gvec_grid_import,                   &
+                tokamak_device, gvec_grid_import,bloating_factor,   &
                 F0, gamma_sheath, density_reflection,               &
                 zjz_0, zjz_1, zj_coef,                              &
                 rho_0, rho_1, rho_coef,                             &
@@ -55,6 +56,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 maintain_profiles,                                  &
                 particlesource, heatsource,                         &
                 heatsource_i, heatsource_e, tauIC,                  &
+                loop_voltage,                                       &
                 eta_num, visco_num, visco_par_num, D_perp_num,      &
                 ZK_perp_num,                                        &
                 pellet_amplitude, pellet_R, pellet_Z, pellet_phi,   &
@@ -73,7 +75,8 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 freeboundary_equil, freeboundary,  freeb_change_indices, &
                 resistive_wall,                                     &
                 wall_resistivity, wall_resistivity_fact,            &
-                bc_natural_open,                                    &
+                bc_natural_open, bcs, min_sheath_angle,             &
+                vpar_smoothing, vpar_smoothing_coef,                &
                 use_mumps_eq, use_pastix_eq, use_strumpack_eq,      &
                 use_mumps_prj, use_pastix_prj, use_strumpack_prj,   &
                 use_mumps, mumps_ordering,                          &
@@ -110,6 +113,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 time_evol_scheme, corr_neg_temp_coef,               &
                 corr_neg_dens_coef, D_prof_neg, ZK_prof_neg,        &
                 D_prof_neg_thresh, ZK_prof_neg_thresh, T_min,       &
+                T_min_neg, rho_min_neg,                             &
                 amix, amix_freeb, equil_accuracy,                   &
                 equil_accuracy_freeb, current_ref, FB_Ip_position,  &
                 FB_Ip_integral, Z_axis_ref, FB_Zaxis_position,      &
@@ -121,8 +125,9 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 psi_offset_freeb, diag_coils, rmp_coils,            &
                 voltage_coils, vert_FB_amp, find_pf_coil_currents,  &
                 pastix_maxthrd, eta_ohmic, centralize_harm_mat,     &
-                vert_FB_amp_ts, vert_FB_gain, vert_pos_file,        & 
-                vert_FB_tact, start_VFB_ts, I_coils_max,            &
+                vert_FB_amp_ts, vert_FB_gain, axis_pos_file,        & 
+                rad_FB_amp_ts, rad_FB_gain,                         &
+                pos_FB_tact,  start_PFB_ts, I_coils_max,            &
                 autodistribute_modes, modes_per_family,             &
                 mode_families_modes, n_mode_families,               &
                 weights_per_family, autodistribute_ranks,           &
@@ -144,7 +149,12 @@ if (my_id .eq. 0) then
   
   ! Set false because temperature profiles are not valid in stellarator models
   write_ps = .false.
-  
+
+  ! Smooth the Mach-1 sign flip of v_par by default: on stellarator walls b.n changes sign along long lines,
+  ! and a step Fourier-decomposed in phi rings. coef(1) = b.n/|B| at the transition = sin(5 deg); coef(2) = 0 selects tanh(b.n/coef(1)), coef(2) > 0 the model-600 profile.
+  vpar_smoothing      = .true.
+  vpar_smoothing_coef = (/ sin(5.d0*PI/180.d0), 0.d0, 0.d0 /)
+
   ! --- Read input parameters from namelist.
   if (trim(filename) .ne. "__NO_FILENAME__" ) then
      open(42, file=filename, status='old', action='read', iostat=ierr)
@@ -240,6 +250,24 @@ if (domm .and. my_id .eq. 0 ) then
     stop
   end if
 end if
+
+#ifdef USE_DOMM
+! Runtime check: If compiled with USE_DOMM, vacuum field representation uses ONLY Dommaschk potentials (no FE correction)
+! This requires domm_file to provide dcoef array. Without it, dcoef=0 causes NaN in field calculations.
+if (.not. domm .and. my_id .eq. 0) then
+  write(*,*) '**************************************************************************'
+  write(*,*) 'WARNING: Compiled with USE_DOMM=1 (Dommaschk-only vacuum field)'
+  write(*,*) '         but domm_file="', trim(domm_file), '"'
+  write(*,*) '         Vacuum field will be ZERO (dcoef array uninitialized)!'
+  write(*,*) '         This will cause NaN in field line tracing and Poincare plots.'
+  write(*,*) ''
+  write(*,*) 'SOLUTION: Either:'
+  write(*,*) '  1. Provide domm_file with Dommaschk coefficients in namelist'
+  write(*,*) '  2. Recompile with USE_DOMM=0 to use GVEC import + FE correction'
+  write(*,*) '**************************************************************************'
+  stop
+end if
+#endif
   
 return
 end subroutine initialise_parameters

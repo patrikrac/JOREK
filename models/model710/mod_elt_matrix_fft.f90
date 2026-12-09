@@ -47,10 +47,10 @@ real*8, dimension(DIM1, DIM2, DIM2), intent(inout) :: ELM_kn
 real*8, dimension(DIM1, DIM2),       intent(inout) :: RHS_p
 real*8, dimension(DIM1, DIM2),       intent(inout) :: RHS_k
 
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss), intent(inout) :: eq_g, eq_s, eq_t
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss), intent(inout) :: eq_p
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss), intent(inout) :: eq_ss, eq_st, eq_tt
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss), intent(inout) :: delta_g, delta_s, delta_t
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss), intent(inout) :: eq_g, eq_s, eq_t
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss), intent(inout) :: eq_p
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss), intent(inout) :: eq_ss, eq_st, eq_tt
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss), intent(inout) :: delta_g, delta_s, delta_t
 real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
 
 ! --- Variables outside the OMP loop
@@ -345,7 +345,7 @@ real*8, dimension(n_var,n_var)   :: amat, Pjac, Qjac_p, Qjac_k, Qjac_n, Qjac_kn
 ! --- Ohmic heating, for details please see:
 ! https://www.jorek.eu/wiki/doku.php?id=ohmic_heating
 real*8, dimension(DIM1, DIM2, DIM2), intent(inout) :: ELM_pnn
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_pp, eq_sp, eq_tp
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss) :: eq_pp, eq_sp, eq_tp
 real*8, dimension(n_var,n_var)   :: Qjac_pnn
 real*8     :: AR0_Rp, AR0_Zp, AR0_sp, AR0_tp
 real*8     :: AZ0_Rp, AZ0_Zp, AZ0_sp, AZ0_tp
@@ -538,11 +538,10 @@ do i=1,n_vertex_max
 
     do ms=1, n_gauss
       do mt=1, n_gauss
-
-        do k=1,n_var
-
+        do k=1, n_eq_var
           do in=1,n_tor
             do mp=1,n_plane
+
               ! --- store variables
               eq_g(mp,k,ms,mt) = eq_g(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ(in,mp)
               eq_s(mp,k,ms,mt) = eq_s(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
@@ -557,26 +556,30 @@ do i=1,n_vertex_max
               eq_sp(mp,k,ms,mt) = eq_sp(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)* HZ_p(in,mp)
               eq_tp(mp,k,ms,mt) = eq_tp(mp,k,ms,mt) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)* HZ_p(in,mp)
 
-              if (present(aux_nodes)) then
+              delta_g(mp,k,ms,mt) = delta_g(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
+              delta_s(mp,k,ms,mt) = delta_s(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
+              delta_t(mp,k,ms,mt) = delta_t(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
+            enddo !> n_plane      - mp
+          enddo   !> n_tor        - in
+        enddo     !> n_var        - k
+
+        !> kinetic extension
+        if (present(aux_nodes)) then
+          do k=1,n_aux_var
+            do in=1,n_tor
+              do mp=1,n_plane
                 eq_aux_g(mp,k,ms,mt) =  eq_aux_g(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
                 eq_aux_s(mp,k,ms,mt) =  eq_aux_s(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
                 eq_aux_t(mp,k,ms,mt) =  eq_aux_t(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
                 eq_aux_p(mp,k,ms,mt) =  eq_aux_p(mp,k,ms,mt) + aux_nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ_p(in,mp)
-              endif
-
-              delta_g(mp,k,ms,mt) = delta_g(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-              delta_s(mp,k,ms,mt) = delta_s(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-              delta_t(mp,k,ms,mt) = delta_t(mp,k,ms,mt) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-            enddo
-
-          enddo
-
-        enddo
-
-      enddo
-    enddo
-  enddo
-enddo
+              enddo !> n_plane       - mp
+            enddo   !> n_tor         - in
+          enddo     !> n_aux_var     - k
+        endif       !> kinetic variables
+      enddo         !> n_gauss       - mt
+    enddo           !> n_gauss       - ms
+  enddo             !> n_degrees     - j
+enddo               !> n_vertex_max  - i
 
 ! --- Sources
 ! --- Note about the current sources:

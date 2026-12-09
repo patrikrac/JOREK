@@ -28,11 +28,10 @@ module mod_sparse
 #ifdef USE_BICGSTAB
     use mod_bicgstab, only: bicgstab_driver
 #else
-    !use mod_gmres, only: gmres_driver
+    !use mod_gmres, only: gmres_driver !< Legacy gmres_driver
     use mod_gmres2, only: gmres2_driver
 #endif
     use matio_module, only: save_mat_h5
-    use sorting_module, only : convert_sorting, set_block_csr_permutations
     use sorting_module, only : convert_sorting, set_block_csr_permutations
     use mpi_mod
 #ifdef USE_GPU
@@ -95,11 +94,13 @@ module mod_sparse
 
       if (verbose) tag = 0
 
+      if (verbose) write(*,*) '****************************************'
       if (solver%equilibrium) then
-        if (verbose) write(*,*) "Solving MHD equilibrium system"
+        if (verbose) write(*,*) '*    Solving MHD equilibrium system    *'
       else
-        if (verbose) write(*,*) "Solving MHD system using direct solver"
+        if (verbose) write(*,*) '*Solving MHD system using direct solver*'
       endif
+      if (verbose) write(*,*) '****************************************'
 
 #ifdef USE_GPU
       if (solver%gpu) write(*,*) "WARNING: Direct solution on the GPU not supported. Proceeding on CPU..."
@@ -149,7 +150,11 @@ module mod_sparse
 
     elseif (solver%iterative) then
 
-      if (verbose) write(*,*) "Solving MHD system using iterative solver"
+      if (verbose) then
+            write(*,*) '*********************************************'
+            write(*,*) '* Solving MHD system using iterative solver *'
+            write(*,*) '*********************************************'
+      endif
 
       if (solver%verbose) tag = my_id
 
@@ -164,6 +169,10 @@ module mod_sparse
         endif
       endif
       solver%solve_only = (solver%solve_only).or.(solver%newton%it.gt.1) ! no PC update within Newton loop
+
+      if (.not. a_mat%bcsr_mapped) then
+        call set_block_csr_permutations(a_mat)
+      endif
 
       if (.not.solver%pc%initialized) then
         call initialize_preconditioner(solver%pc,a_mat%comm)
@@ -182,7 +191,11 @@ module mod_sparse
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_extract_0)
 #endif 
+#ifdef DIRECT_CONSTRUCTION
+        call update_pc_mat(solver%pc,mhd_sim)
+#else
         call update_pc_mat(solver%pc,a_mat,mhd_sim)
+#endif
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_extract_1); call clck_ldiff(t_pc_extract_0, t_pc_extract_1, t_pc_extract)
 #endif 
@@ -225,6 +238,8 @@ module mod_sparse
 ! iterative part
       solver%iter_prev  = solver%iter_gmres
       solver%iter_gmres = solver%iter_max
+
+      call clck_time_barrier(t0)
 
 #ifdef USE_BICGSTAB
       call bicgstab_driver(a_mat, rhs_vec, sol_vec, solver)
@@ -272,6 +287,10 @@ module mod_sparse
       t_solve_it = t_solve_tot / solver%iter_gmres
       write(1011, '(4F12.6)', ADVANCE='NO') t_pc_extract, t_pc_factor, t_solve_tot, t_solve_it
 #endif
+      call clck_time_barrier(t1)
+      call clck_ldiff(t0,t1,tsecond)
+      if (my_id .eq. 0) write(*,FMT_TIMING)  my_id, '#  Elapsed time Solve :',tsecond
+
       if (verbose) write(*,'(A32,I5)') 'Number of iterations: ', solver%iter_gmres
 
       solver%step_success = (solver%iter_gmres .lt. solver%iter_max)

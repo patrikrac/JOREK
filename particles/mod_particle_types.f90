@@ -853,16 +853,16 @@ Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr,dAstar_k_arr,particle_type_str)
 
   select type (p=>particle_list)
     type is (particle_fieldline)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(v_1d_arr,B_hat_prev_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(v_1d_arr,B_hat_prev_arr)
       do ii=1,n_particles
         v_1d_arr(ii)         = p(ii)%v
         B_hat_prev_arr(:,ii) = p(ii)%B_hat_prev
       enddo
       !$omp end parallel do
     type is (particle_gc)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(E_arr,mu_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(E_arr,mu_arr,q_arr)
       do ii=1,n_particles
         E_arr(ii)  = p(ii)%E
         mu_arr(ii) = p(ii)%mu
@@ -870,8 +870,8 @@ Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr,dAstar_k_arr,particle_type_str)
       enddo
       !$omp end parallel do
     type is (particle_gc_vpar)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(vpar_arr,mu_arr,B_norm_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(vpar_arr,mu_arr,B_norm_arr,q_arr)
       do ii=1,n_particles
         vpar_arr(ii)   = p(ii)%vpar
         mu_arr(ii)     = p(ii)%mu
@@ -880,8 +880,8 @@ Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr,dAstar_k_arr,particle_type_str)
       enddo
       !$omp end parallel do
     type is (particle_gc_Qin)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(vpar_arr,mu_arr,B_norm_arr,q_arr,x_m_arr,vpar_m_arr,Astar_m_arr,Astar_k_arr,dAstar_k_arr,Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(vpar_arr,mu_arr,B_norm_arr,q_arr,x_m_arr,vpar_m_arr,Astar_m_arr,Astar_k_arr,dAstar_k_arr,Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr)
       do ii=1,n_particles
         vpar_arr(ii)      = p(ii)%vpar
         mu_arr(ii)        = p(ii)%mu
@@ -899,32 +899,32 @@ Bn_k_arr,dBn_k_arr,Bnorm_k_arr,E_k_arr,dAstar_k_arr,particle_type_str)
       enddo
       !$omp end parallel do
     type is (particle_kinetic)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(v_2d_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(v_2d_arr,q_arr)
       do ii=1,n_particles
         v_2d_arr(:,ii) = p(ii)%v
         q_arr(ii)      = int(p(ii)%q)
       enddo
       !$omp end parallel do
     type is (particle_kinetic_leapfrog)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(v_2d_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(v_2d_arr,q_arr)
       do ii=1,n_particles
         v_2d_arr(:,ii) = p(ii)%v
         q_arr(ii)      = int(p(ii)%q)
       enddo
       !$omp end parallel do
     type is (particle_kinetic_relativistic)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(v_2d_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(v_2d_arr,q_arr)
       do ii=1,n_particles
         v_2d_arr(:,ii) = p(ii)%p
         q_arr(ii)      = int(p(ii)%q)
       enddo
       !$omp end parallel do
     type is (particle_gc_relativistic)
-      !$omp parallel do default(none) private(ii) firstprivate(n_particles) &
-      !$omp shared(v_2d_arr,q_arr,p)
+      !$omp parallel do default(shared) private(ii) firstprivate(n_particles) &
+      !$omp shared(v_2d_arr,q_arr)
       do ii=1,n_particles
         v_2d_arr(:,ii) = p(ii)%p
         q_arr(ii)      = int(p(ii)%q)
@@ -1038,8 +1038,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
 
   select type (p=>particle_list)
     type is (particle_fieldline)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(v_1d_arr, B_hat_prev_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(v_1d_arr, B_hat_prev_arr)
     do ii=1, n_particles
       if(present(v_1d_arr))       then; if(allocated(v_1d_arr))       p(ii)%v          = v_1d_arr(ii);          endif;
       if(present(B_hat_prev_arr)) then; if(allocated(B_hat_prev_arr)) p(ii)%B_hat_prev = B_hat_prev_arr(:,ii);  endif;
@@ -1047,8 +1047,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_gc)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(E_arr, mu_arr, q_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(E_arr, mu_arr, q_arr)
     do ii=1, n_particles
       if(present(E_arr))          then; if(allocated(E_arr))          p(ii)%E          = E_arr(ii);             endif;
       if(present(mu_arr))         then; if(allocated(mu_arr))         p(ii)%mu         = mu_arr(ii);            endif;
@@ -1057,8 +1057,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_gc_vpar)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(vpar_arr, mu_arr, q_arr, B_norm_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(vpar_arr, mu_arr, q_arr, B_norm_arr)
     do ii=1, n_particles
       if(present(vpar_arr))       then; if(allocated(vpar_arr))       p(ii)%vpar       = vpar_arr(ii);          endif;
       if(present(mu_arr))         then; if(allocated(mu_arr))         p(ii)%mu         = mu_arr(ii);            endif;
@@ -1068,10 +1068,10 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_gc_Qin)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles)     & 
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles)   & 
     !$omp shared(vpar_arr, mu_arr, q_arr, B_norm_arr, x_m_arr, vpar_m_arr,    &
     !$omp        Astar_m_arr, Astar_k_arr, dAstar_k_arr, Bn_k_arr, dBn_k_arr, &
-    !$omp        Bnorm_k_arr, E_k_arr, p)
+    !$omp        Bnorm_k_arr, E_k_arr)
     do ii=1, n_particles
       if(present(vpar_arr))       then; if(allocated(vpar_arr))       p(ii)%vpar       = vpar_arr(ii);          endif;
       if(present(mu_arr))         then; if(allocated(mu_arr))         p(ii)%mu         = mu_arr(ii);            endif;
@@ -1090,8 +1090,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_kinetic)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(v_2d_arr, q_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(v_2d_arr, q_arr)
     do ii=1, n_particles
       if(present(v_2d_arr))       then; if(allocated(v_2d_arr))       p(ii)%v          = v_2d_arr(:,ii);        endif;
       if(present(q_arr))          then; if(allocated(q_arr))          p(ii)%q          = int(q_arr(ii),kind=1); endif;
@@ -1099,8 +1099,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_kinetic_leapfrog) 
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(v_2d_arr, q_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(v_2d_arr, q_arr)
     do ii=1, n_particles
       if(present(v_2d_arr))       then; if(allocated(v_2d_arr))       p(ii)%v          = v_2d_arr(:,ii);        endif;
       if(present(q_arr))          then; if(allocated(q_arr))          p(ii)%q          = int(q_arr(ii),kind=1); endif;
@@ -1108,8 +1108,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
 
     type is (particle_kinetic_relativistic)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(v_2d_arr, q_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(v_2d_arr, q_arr)
     do ii=1, n_particles
       if(present(v_2d_arr))       then; if(allocated(v_2d_arr))       p(ii)%p          = v_2d_arr(:,ii);        endif;
       if(present(q_arr))          then; if(allocated(q_arr))          p(ii)%q          = int(q_arr(ii),kind=1); endif;
@@ -1117,8 +1117,8 @@ Bnorm_k_arr,E_k_arr,dAstar_k_arr)
     !$omp end parallel do
       
     type is (particle_gc_relativistic)
-    !$omp parallel do default(none) private(ii) firstprivate(n_particles) & 
-    !$omp shared(v_2d_arr, q_arr, p)
+    !$omp parallel do default(shared) private(ii) firstprivate(n_particles) & 
+    !$omp shared(v_2d_arr, q_arr)
     do ii=1, n_particles
       if(present(v_2d_arr))       then; if(allocated(v_2d_arr))       p(ii)%p          = v_2d_arr(:,ii);        endif;
       if(present(q_arr))          then; if(allocated(q_arr))          p(ii)%q          = int(q_arr(ii),kind=1); endif;

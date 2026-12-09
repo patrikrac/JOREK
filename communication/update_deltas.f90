@@ -5,7 +5,7 @@ subroutine update_deltas(node_list, deltas)
 use tr_module
 use data_structure, only: type_node_list, type_RHS
 #include "mod_parameters.h"
-use mod_parameters, only: n_var
+use mod_parameters, only: n_var, var_index
 !use global_distributed_matrix
 
 implicit none
@@ -31,7 +31,7 @@ do i = 1, node_list%n_nodes
 
         index = n_tor*n_var * (index_node - 1) + n_tor*(k-1) + in
 
-        deltas%val(index) = node_list%node(i)%deltas(in,j,k)
+        deltas%val(index) = node_list%node(i)%deltas(in,j,var_index(k))
 
       enddo
 

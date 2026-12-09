@@ -46,6 +46,7 @@ integer           :: used_segs !< used for write out of puff ctrls
 integer           :: n_wall_actions, n_poly
 character(len=10) :: mode_num
 logical           :: short2
+logical           :: from_file !< whether a file has been specified for this input (used in puff ctrls)
 
 ! --- Text out format
 200 format(' ',79('*'))
@@ -187,12 +188,21 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
   write(*,*) 'off'
 #endif
 
+write(*,'(1x,a)',advance='no') ' USE_DOMM            : '
+#ifdef USE_DOMM
+  write(*,*) 'on  (Dommaschk-only vacuum field, no FE correction)'
+#else
+  write(*,*) 'off (GVEC import + FE correction for vacuum field)'
+#endif
+
   write(*,*)
   write(*,200)
   write(*,*) '* Hard-Coded Parameters:                                                      *'
   write(*,200)
   write(*,  112) ' jorek_model    =  ', jorek_model       
   write(*,  112) ' n_var          =  ', n_var             
+  write(*,  112) ' n_eq_var       =  ', n_eq_var
+  write(*,'(A,*(i12))') ' var_index      =  ', var_index
   write(*,112, advance='no') ' variable_names ='
   do i = 1, n_var
     write(*,'(" ",a)', advance='no') trim(variable_names(i))
@@ -299,6 +309,7 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     write(*,INTG_FMT) 'n_up_priv             ', n_up_priv
     write(*,INTG_FMT) 'n_up_leg              ', n_up_leg
     write(*,INTG_FMT) 'n_up_leg_out          ', n_up_leg_out
+    write(*,REAL_FMT) 'xr_closed             ', xr_closed
     write(*,REAL_FMT) 'SIG_closed            ', SIG_closed
     write(*,REAL_FMT) 'SIG_open              ', SIG_open
     write(*,REAL_FMT) 'SIG_private           ', SIG_private
@@ -429,6 +440,7 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
   write(*,LOGI_FMT) 'extended_boundary     ', extended_boundary
   write(*,REAL_FMT) 'j_cutoff_rcoord       ', j_cutoff_rcoord
   write(*,REAL_FMT) 'j_cutoff_sig          ', j_cutoff_sig
+  write(*,REAL_FMT) 'bloating_factor       ', bloating_factor
 
   if ( (abs(V_0) .ge. 1.d-19) .or. (num_rot) ) then
      write(*,LOGI_FMT) 'normalized_velocity_profile', normalized_velocity_profile
@@ -467,6 +479,12 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     else
       write(*,CHAR_FMT) 'ZK_i_perp_file        ', trim(ZK_i_perp_file)
     end if
+    write(*,REAL_FMT) 'ZK_i_perp_pri          ', ZK_i_perp_pri(1:2)
+    write(*,REAL_FMT) 'ZK_i_perp_pri_z0       ', ZK_i_perp_pri_z0(1:2)
+    write(*,REAL_FMT) 'ZK_i_perp_pri_width    ', ZK_i_perp_pri_width(1:2)
+    write(*,REAL_FMT) 'ZK_e_perp_pri          ', ZK_e_perp_pri(1:2)
+    write(*,REAL_FMT) 'ZK_e_perp_pri_z0       ', ZK_e_perp_pri_z0(1:2)
+    write(*,REAL_FMT) 'ZK_e_perp_pri_width    ', ZK_e_perp_pri_width(1:2)
     write(*,REAL_FMT) 'heatsource_e           ', heatsource_e
     write(*,REAL_FMT) 'heatsource_e_psin      ', heatsource_e_psin
     write(*,REAL_FMT) 'heatsource_e_sig       ', heatsource_e_sig
@@ -503,6 +521,9 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     else
       write(*,CHAR_FMT) 'ZK_perp_file          ', trim(ZK_perp_file)
     end if
+    write(*,REAL_FMT) 'ZK_perp_pri            ', ZK_perp_pri(1:2)
+    write(*,REAL_FMT) 'ZK_perp_pri_z0         ', ZK_perp_pri_z0(1:2)
+    write(*,REAL_FMT) 'ZK_perp_pri_width      ', ZK_perp_pri_width(1:2)
     write(*,REAL_FMT) 'ZK_par                ', ZK_par
     write(*,REAL_FMT) 'ZK_par_max            ', ZK_par_max
     write(*,REAL_FMT) 'ZK_par_SpitzerHaerm (not input parameter; printed for reference in JOREK units)', ZK_par_SpitzerHaerm
@@ -520,6 +541,9 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
   else
     write(*,CHAR_FMT) 'D_perp_file           ', trim(D_perp_file)
   end if
+  write(*,REAL_FMT) 'D_perp_pri              ', D_perp_pri(1:2)
+  write(*,REAL_FMT) 'D_perp_pri_z0           ', D_perp_pri_z0(1:2)
+  write(*,REAL_FMT) 'D_perp_pri_width        ', D_perp_pri_width(1:2)
 #ifdef WITH_Impurities
   write(*,REAL_FMT) 'D_par_imp               ', D_par_imp
   if ( .not. num_d_perp_imp ) then
@@ -528,12 +552,22 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     write(*,CHAR_FMT) 'D_perp_imp_file       ', trim(D_perp_imp_file)
   end if
 #endif
+  if ( num_v_pinch ) then
+    write(*,CHAR_FMT) 'v_pinch_file          ', trim(v_pinch_file)
+  else
+    write(*,REAL_FMT) 'V_pinch_gauss         ', V_pinch_gauss
+    write(*,REAL_FMT) 'V_pinch_psin          ', V_pinch_psin
+    write(*,REAL_FMT) 'V_pinch_sig           ', V_pinch_sig
+  end if
   write(*,REAL_FMT) 'particlesource        ', particlesource
   write(*,REAL_FMT) 'particlesource_psin   ', particlesource_psin
   write(*,REAL_FMT) 'particlesource_sig    ', particlesource_sig
   write(*,REAL_FMT) 'edgeparticlesource    ', edgeparticlesource
   write(*,REAL_FMT) 'edgeparticlesource_psin', edgeparticlesource_psin
   write(*,REAL_FMT) 'edgeparticlesource_sig', edgeparticlesource_sig
+  write(*,REAL_FMT) 'privparticlesource    ', privparticlesource
+  write(*,REAL_FMT) 'privparticlesource_z0 ', privparticlesource_z0
+  write(*,REAL_FMT) 'privparticlesource_width', privparticlesource_width
   write(*,REAL_FMT) 'particlesource_gauss  ', particlesource_gauss
   write(*,REAL_FMT) 'particlesource_gauss_psin', particlesource_gauss_psin
   write(*,REAL_FMT) 'particlesource_gauss_sig ', particlesource_gauss_sig
@@ -630,6 +664,10 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
 
 
   write(*,LOGI_FMT) 'keep_current_prof     ', keep_current_prof
+  write(*,LOGI_FMT) 'keep_current_prof_open', keep_current_prof_open
+  write(*,REAL_FMT) 'keep_current_psin_cutoff', keep_current_psin_cutoff
+  write(*,REAL_FMT) 'keep_current_psin_sig ', keep_current_psin_sig
+  write(*,REAL_FMT) 'keep_current_z_sig    ', keep_current_z_sig
   write(*,LOGI_FMT) 'init_current_prof     ', init_current_prof
   write(*,LOGI_FMT) 'current_prof_initialized', current_prof_initialized
   write(*,LOGI_FMT) 'linear_run            ', linear_run
@@ -652,6 +690,8 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     write(*,REAL_FMT) 'ZK_prof_neg_thresh    ', ZK_prof_neg_thresh
     write(*,REAL_FMT) 'ZK_par_neg_thresh     ', ZK_par_neg_thresh
   endif
+  write(*,LOGI_FMT) 'use_zkperp_times_density', use_zkperp_times_density
+  write(*,REAL_FMT) 'zkperp_density_floor    ', zkperp_density_floor
   write(*,REAL_FMT) 'D_imp_extra_R         ', D_imp_extra_R
   write(*,REAL_FMT) 'D_imp_extra_Z         ', D_imp_extra_Z
   write(*,REAL_FMT) 'D_imp_extra_p         ', D_imp_extra_p
@@ -727,11 +767,11 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
       write(*,REAL_FMT2) 'wall_resistivity      ', wall_resistivity, ' (used only if STARWALL response file_version==1)'
       write(*,REAL_FMT2) 'wall_resistivity_fact ', wall_resistivity_fact, ' (used only if STARWALL response file_version>=2)'
     end if
-    write(*,REAL_FMT) 'start_VFB_ts          ', start_VFB_ts
+    write(*,REAL_FMT) 'start_PFB_ts          ', start_PFB_ts
     write(*,REAL_FMT) 'vert_FB_gain          ', vert_FB_gain(:)
     write(*,REAL_FMT) 'vert_FB_amp_ts        ', vert_FB_amp_ts(1:n_pf_coils)
-    write(*,REAL_FMT) 'vert_FB_tact          ', vert_FB_tact
-    write(*,CHAR_FMT) 'vert_pos_file         ', trim(vert_pos_file)
+    write(*,REAL_FMT) 'pos_FB_tact           ', pos_FB_tact
+    write(*,CHAR_FMT) 'axis_pos_file         ', trim(axis_pos_file)
     write(*,REAL_FMT) 'I_coils_max           ', I_coils_max(1:n_pf_coils)
 
     
@@ -1016,6 +1056,8 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
   write(*,REAL_FMT) 'filter_par_n0,        ',filter_par_n0   
   write(*,LOGI_FMT) 'apply_dirichlet_proj, ',apply_dirichlet_proj     
   write(*,LOGI_FMT) 'init_particles_only,  ',init_particles_only     
+  write(*,INTG_FMT) 'find_RZ_nearby_iter,  ',find_RZ_nearby_iter    
+  write(*,REAL_FMT) 'find_RZ_nearby_tol,   ',find_RZ_nearby_tol    
 
 
   
@@ -1045,6 +1087,7 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
     write(*,*) "  use_ncs               = ", use_ncs
     write(*,*) "  use_ics               = ", use_ics
     write(*,*) "  use_rep               = ", use_rep
+    write(*,*) "  use_epf               = ", use_epf
     write(*,*) "  use_kin_recomb_global = ", use_kin_recomb_global
 
     write(*,HEADER_FMT) '=========== Particle Groups ============'
@@ -1066,6 +1109,8 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
       if (trim(part_group_configs(group_num)%init_function) /= 'none') then
         write(*,CHAR_FMT) 'init_pdf                ',trim(part_group_configs(group_num)%init_pdf)
       endif
+      write(*,LOGI_FMT) 'do_conservation_checks  ',sim%groups(group_num)%do_conservation_checks
+      
 
       ! ncs and ics -----
       if (sim%groups(group_num)%coupling_scheme .eq. 'ncs' .or. sim%groups(group_num)%coupling_scheme .eq. 'ics') then     
@@ -1078,7 +1123,10 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
           write(*,LOGI_FMT) 'use_kin_cx,             ',sim%groups(group_num)%use_kin_cx
           write(*,LOGI_FMT) 'use_kin_recombination,  ',sim%groups(group_num)%use_kin_recombination
           write(*,LOGI_FMT) 'use_kin_neutral_coll,   ',sim%groups(group_num)%use_kin_neutral_coll
-          if(sim%groups(group_num)%use_kin_neutral_coll) write(*,REAL_FMT) 'neutral_coll_dTw,       ',part_group_configs(group_num)%neutral_coll_dTw
+          if(sim%groups(group_num)%use_kin_neutral_coll) then
+            write(*,REAL_FMT) 'neutral_coll_dTw,       ',part_group_configs(group_num)%neutral_coll_dTw
+            write(*,INTG_FMT) 'ncoll_each_nstep_part,  ',part_group_configs(group_num)%ncoll_each_nstep_part
+          endif
         endif
 
         ! ics specific
@@ -1094,8 +1142,9 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
           write(*,*) "Puff ctrls: "
 
           do i=1, n_valves_max
-            used_segs = count(part_group_configs(group_num)%puff_ctrl(i)%rates > 0)
-            if (used_segs > 0) then
+            used_segs = count(part_group_configs(group_num)%puff_ctrl(i)%rates /= -1)
+            from_file = trim(part_group_configs(group_num)%puff_ctrl(i)%from_file) /= "none"
+            if (used_segs > 0 .or. from_file) then
               write(*,"(3X,A,' = ',100I12)")    'Puff valve            ', i
 
               !> config of the number of supers to create per event
@@ -1106,22 +1155,30 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
               else
                 write(*,"(3X,A,' = ',99ES12.4)")    'supers_ratio_puff     ', part_group_configs(group_num)%puff_ctrl(i)%supers_ratio_puff
               endif
-
-              write(*,"(3X,A,' = ',99ES10.3)")  'rates                 ', part_group_configs(group_num)%puff_ctrl(i)%rates(1:used_segs)
-              write(*,"(3X,A,' = ',99ES10.3)")  'times                 ', part_group_configs(group_num)%puff_ctrl(i)%times(1:used_segs)
+              if(used_segs > 0) then
+                write(*,"(3X,A,' = ',99ES10.3)")  'rates                 ', part_group_configs(group_num)%puff_ctrl(i)%rates(1:used_segs)
+                write(*,"(3X,A,' = ',99ES10.3)")  'times                 ', part_group_configs(group_num)%puff_ctrl(i)%times(1:used_segs)
+              end if
+              if(from_file) then
+                write(*,"(3X,A,' = ',99A)")  'from_file             ', part_group_configs(group_num)%puff_ctrl(i)%from_file
+              end if
             endif
           enddo
         endif ! puffing
 
       endif ! 'ncs' or 'ics'
 
-      ! rep (runaway electrons, only pressure coupling for now) -----
-      if (sim%groups(group_num)%coupling_scheme .eq. 'rep') then
-        write(*,REAL_FMT) 'n_re,                   ',part_group_configs(group_num)%num_re
+      ! rep and epf (runaway electrons, energetic particles), a few common params e.g. n_particles_total for weight setting
+      if (sim%groups(group_num)%coupling_scheme .eq. 'rep' .or. &
+          sim%groups(group_num)%coupling_scheme .eq. 'epf') then
+        write(*,REAL_FMT) 'n_particles_total,      ',part_group_configs(group_num)%n_particles_total
         write(*,REAL_FMT) 're_energy,              ',part_group_configs(group_num)%re_energy
         write(*,REAL_FMT) 're_std_energy,          ',part_group_configs(group_num)%re_std_energy
         write(*,REAL_FMT) 're_pitch,               ',part_group_configs(group_num)%re_pitch
-      endif     
+        write(*,REAL_FMT) 'T_maxwell,              ',part_group_configs(group_num)%T_maxwell
+        write(*,INTG_FMT) 'n_phi_planes,           ',part_group_configs(group_num)%n_phi_planes
+        write(*,INTG_FMT) 'proj_collection_period, ',proj_collection_period
+      endif
 
 
       ! wall interactions
@@ -1131,6 +1188,7 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
       end do
       write(*,INTG_FMT) "n_wall_actions          ",n_wall_actions
       if(n_wall_actions > 0) then
+        write(*,INTG_FMT) "wall_act_each_nstep_part",part_group_configs(group_num)%wall_act_each_nstep_part
         do i=1,n_part_groups_max
           if (trim(part_group_configs(group_num)%wall_act_configs(i)%type) == "none") cycle
           
@@ -1154,7 +1212,6 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
           else
             write(*,"(3X,A,' = ',99ES12.4)")    'supers_ratio_wall     ', part_group_configs(group_num)%wall_act_configs(i)%supers_ratio_wall
           endif
-
         end do
       end if !wall actions
 
@@ -1206,7 +1263,6 @@ write(*,'(1x,a)',advance='no') ' USE_CATALYST : '
           else
             write(*,"(3X,A,' = ',99ES12.4)")    'supers_ratio_wall     ', fluid_configs(group_num)%wall_act_configs(i)%supers_ratio_wall
           endif
-
         end do
       end if !wall actions
 

@@ -63,6 +63,7 @@ module mod_sparse_matrix
     if (with_data) then
       mat_a%irn            => self%irn; self%irn => null()
       mat_a%jcn            => self%jcn; self%jcn => null()
+      mat_a%jcn_block      => self%jcn_block; self%jcn_block => null()
       mat_a%val            => self%val; self%val => null()
 
       mat_a%ijA_size       => self%ijA_size
@@ -73,6 +74,7 @@ module mod_sparse_matrix
       mat_a%index_min      => self%index_min
       mat_a%index_max      => self%index_max
       mat_a%iblockptr      => self%iblockptr; self%iblockptr => null()
+      mat_a%iptr            => self%iptr; self%iptr => null()
     endif
 
     mat_a%indexing        = self%indexing
@@ -93,7 +95,6 @@ module mod_sparse_matrix
     mat_a%row_distributed = self%row_distributed
     mat_a%col_distributed = self%col_distributed
     mat_a%reduced         = self%reduced
-
     return
   end subroutine move_to
 
@@ -113,6 +114,10 @@ module mod_sparse_matrix
     if (associated(self%jcn)) then
       allocate(mat_a%jcn(mat_a%nnz))
       mat_a%jcn(1:mat_a%nnz) = self%jcn(1:self%nnz)
+    endif
+    if (associated(self%jcn_block)) then
+      allocate(mat_a%jcn_block(size(self%jcn_block)))
+      mat_a%jcn_block(:) = self%jcn_block(:)
     endif
     if (associated(self%val)) then
       allocate(mat_a%val(mat_a%nnz))
@@ -145,6 +150,10 @@ module mod_sparse_matrix
     if (associated(self%iblockptr)) then
       allocate(mat_a%iblockptr(mat_a%nr+1))
       mat_a%iblockptr(1:mat_a%nr+1) = self%iblockptr(1:self%nr+1)
+    endif
+    if (associated(self%iptr)) then
+      allocate(mat_a%iptr(mat_a%nr+1))
+      mat_a%iptr(1:mat_a%nr+1) = self%iptr(1:self%nr+1)
     endif    
 
     return
@@ -158,6 +167,9 @@ module mod_sparse_matrix
     endif
     if (associated(self%jcn)) then
       deallocate(self%jcn); self%jcn => Null()
+    endif
+    if (associated(self%jcn_block)) then
+      deallocate(self%jcn_block); self%jcn_block => Null()
     endif
     if (associated(self%val)) then
       deallocate(self%val); self%val => Null()
@@ -182,6 +194,9 @@ module mod_sparse_matrix
     endif
     if (associated(self%iblockptr)) then
       deallocate(self%iblockptr); self%iblockptr => Null()
+    endif    
+    if (associated(self%iptr)) then
+      deallocate(self%iptr); self%iptr => Null()
     endif    
 
     self%indexing = 1
