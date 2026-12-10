@@ -6,13 +6,264 @@ module mod_elt_matrix_fft
   
 #include "corr_neg_include.f90"
   
+  !> Element matrices and right-hand sides of model 600, for a batch of elements (device path: one
+  !! GPU group, local_elms(batch_start+1 : batch_start+n_batch_elms)) or for one element (host path:
+  !! ielm_opt, one call per OpenMP thread):
+  !!  1. geometry, fields on all toroidal planes and the profile/source functions at the Gauss points,
+  !!  2. for each toroidal plane: the weak-form coefficients at every Gauss point (point_coefficients,
+  !!     which holds all the physics of the model) and their contraction with the basis functions into
+  !!     the plane matrices ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn and RHS_p, RHS_k (contract_plane),
+  !!  3. projection of the plane matrices onto the toroidal harmonics: FFT projection (ELM_apply_fft)
+  !!     for the global matrix, direct summation (project_harmonics) for few harmonics and for the
+  !!     harmonic matrices of the preconditioner (i_tor_min..i_tor_max).
+  !! See mod_elt_matrix_contract for the coefficient form.
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                    ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
-                                    eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                    i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
-  !---------------------------------------------------------------
-  ! calculates the matrix contribution of one element
-  !---------------------------------------------------------------
+                                ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
+                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
+                                i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
+#include "mod_parameters.h"
+    use mod_parameters,          only: n_var
+    use gauss,                   only: n_gauss
+    use phys_module,             only: tstep, tstep_prev, time_evol_theta, time_evol_zeta, n_tor_fft_thresh, &
+                                       keep_current_prof, V_0, num_rot, NEO, num_neo_file, amu_neo_const,     &
+                                       aki_neo_const, n_aux_var
+    use mod_model_settings,      only: var_psi
+    use mod_sources
+    use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, gauss_point_data, contract_plane, project_harmonics
+#ifdef USE_GPU
+    use mod_elm_apply_fft_gpu,   only: ELM_apply_fft
+#else
+    use mod_elm_apply_fft,       only: ELM_apply_fft
+#endif
+    implicit none
+
+    integer, parameter :: n_basis = n_vertex_max*n_degrees   !< basis functions of an element
+    integer, parameter :: nb      = n_basis*n_var            !< rows of a plane matrix
+
+    integer, dimension(:), pointer      :: local_elms
+    integer,                intent(in)  :: max_batch_size, n_batch_elms, batch_start
+    logical,                intent(in)  :: xpoint2
+    integer,                intent(in)  :: xcase2
+    real*8,                 intent(in)  :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
+    real*8, dimension(n_tor*nb, n_tor*nb, max_batch_size) :: ELM
+    real*8, dimension(n_tor*nb, max_batch_size)           :: RHS
+    real*8, dimension(n_plane, nb, nb, max_batch_size)    :: ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn
+    real*8, dimension(n_plane, nb, max_batch_size)        :: RHS_p, RHS_k
+    real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
+    real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: delta_g, delta_s, delta_t
+    integer,                intent(in)  :: i_tor_min, i_tor_max
+    logical,                intent(in)  :: harmonic_matrix
+    integer, optional,      intent(in)  :: ielm_opt
+
+    ! --- Gauss-point data of the batch
+    integer :: ielm_batch(n_batch_elms)
+    real*8, allocatable, dimension(:,:)       :: basis_size
+    real*8, allocatable, dimension(:)         :: h_e
+    real*8, allocatable, dimension(:,:,:)     :: x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt
+    real*8, allocatable, dimension(:,:,:,:,:) :: eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
+    real*8, allocatable, dimension(:,:,:)     :: current_source, particle_source, heat_source, heat_source_i, heat_source_e
+    real*8, allocatable, dimension(:,:,:)     :: V_source, dV_dpsi_source, dV_dz_source, eq_zne, eq_zT, eq_zTi, eq_zTe
+    real*8, allocatable, dimension(:,:,:)     :: dn_dpsi, dT_dpsi, dTi_dpsi, dTe_dpsi, amu_neo_prof, aki_neo_prof
+    ! --- Weak-form coefficients of one plane
+    real*8, allocatable :: coef(:,:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
+
+    integer :: ife, ms, mt, mp, ia, n_aux
+    logical :: use_fft
+    real*8  :: theta, zeta
+    ! (derivatives returned by the profile functions that are not used)
+    real*8  :: dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz
+    real*8  :: dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3, dn_dpsi_dz2, dn_dpsi2_dz
+    real*8  :: dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2, dT_dpsi2_dz
+    real*8  :: dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz
+    real*8  :: dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz
+
+#ifdef USE_GPU
+    do ife = 1, n_batch_elms
+      ielm_batch(ife) = local_elms(batch_start + ife)
+    end do
+#else
+    ielm_batch(1) = ielm_opt
+#endif
+    n_aux = n_aux_var
+
+    ! --- Time integration (theta scheme; zeta corrected for a variable time step)
+    theta = time_evol_theta
+    zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
+
+    allocate(basis_size(n_basis, n_batch_elms), h_e(n_batch_elms))
+    allocate(x_g (n_gauss, n_gauss, n_batch_elms), x_s (n_gauss, n_gauss, n_batch_elms), x_t (n_gauss, n_gauss, n_batch_elms), &
+             x_ss(n_gauss, n_gauss, n_batch_elms), x_st(n_gauss, n_gauss, n_batch_elms), x_tt(n_gauss, n_gauss, n_batch_elms), &
+             y_g (n_gauss, n_gauss, n_batch_elms), y_s (n_gauss, n_gauss, n_batch_elms), y_t (n_gauss, n_gauss, n_batch_elms), &
+             y_ss(n_gauss, n_gauss, n_batch_elms), y_st(n_gauss, n_gauss, n_batch_elms), y_tt(n_gauss, n_gauss, n_batch_elms))
+    allocate(eq_spp  (n_plane, n_var, n_gauss, n_gauss, n_batch_elms), eq_tpp  (n_plane, n_var, n_gauss, n_gauss, n_batch_elms), &
+             eq_aux_g(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), &
+             eq_aux_t(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms))
+    allocate(current_source(n_gauss, n_gauss, n_batch_elms), particle_source(n_gauss, n_gauss, n_batch_elms), &
+             heat_source   (n_gauss, n_gauss, n_batch_elms), heat_source_i  (n_gauss, n_gauss, n_batch_elms), &
+             heat_source_e (n_gauss, n_gauss, n_batch_elms), V_source       (n_gauss, n_gauss, n_batch_elms), &
+             dV_dpsi_source(n_gauss, n_gauss, n_batch_elms), dV_dz_source   (n_gauss, n_gauss, n_batch_elms), &
+             eq_zne        (n_gauss, n_gauss, n_batch_elms), eq_zT          (n_gauss, n_gauss, n_batch_elms), &
+             eq_zTi        (n_gauss, n_gauss, n_batch_elms), eq_zTe         (n_gauss, n_gauss, n_batch_elms), &
+             dn_dpsi       (n_gauss, n_gauss, n_batch_elms), dT_dpsi        (n_gauss, n_gauss, n_batch_elms), &
+             dTi_dpsi      (n_gauss, n_gauss, n_batch_elms), dTe_dpsi       (n_gauss, n_gauss, n_batch_elms), &
+             amu_neo_prof  (n_gauss, n_gauss, n_batch_elms), aki_neo_prof   (n_gauss, n_gauss, n_batch_elms))
+    allocate(coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms), &
+             coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms))
+
+#ifdef USE_GPU
+    !$omp target data map(to: ielm_batch) &
+    !$omp   map(alloc: basis_size, h_e, x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,       &
+    !$omp              eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,                                    &
+    !$omp              current_source, particle_source, heat_source, heat_source_i, heat_source_e, V_source,      &
+    !$omp              dV_dpsi_source, dV_dz_source, eq_zne, eq_zT, eq_zTi, eq_zTe, dn_dpsi, dT_dpsi, dTi_dpsi,   &
+    !$omp              dTe_dpsi, amu_neo_prof, aki_neo_prof, coef, coef_rhs)
+#endif
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 1. Gauss-point data: geometry, fields (with the kinetic-coupling fields), profiles and sources
+    ! ------------------------------------------------------------------------------------------------
+    call gauss_point_data(n_batch_elms, max_batch_size, n_aux, ielm_batch, basis_size, h_e,      &
+                          x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,     &
+                          eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,          &
+                          delta_g, delta_s, delta_t, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p)
+
+    ! --- Profile and source functions of psi (on the first plane)
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do collapse(3) &
+    !$omp   private(dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz,                      &
+    !$omp           dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3, dn_dpsi_dz2, dn_dpsi2_dz,               &
+    !$omp           dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2, dT_dpsi2_dz,               &
+    !$omp           dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz,        &
+    !$omp           dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz)
+#endif
+    do ife = 1, n_batch_elms
+      do mt = 1, n_gauss
+        do ms = 1, n_gauss
+          current_source(ms,mt,ife) = 0.d0;  particle_source(ms,mt,ife) = 0.d0
+          heat_source   (ms,mt,ife) = 0.d0;  heat_source_i  (ms,mt,ife) = 0.d0;  heat_source_e(ms,mt,ife) = 0.d0
+          V_source      (ms,mt,ife) = 0.d0;  dV_dpsi_source (ms,mt,ife) = 0.d0;  dV_dz_source (ms,mt,ife) = 0.d0
+          eq_zT         (ms,mt,ife) = 0.d0;  eq_zTi         (ms,mt,ife) = 0.d0;  eq_zTe       (ms,mt,ife) = 0.d0
+          dT_dpsi       (ms,mt,ife) = 0.d0;  dTi_dpsi       (ms,mt,ife) = 0.d0;  dTe_dpsi     (ms,mt,ife) = 0.d0
+          amu_neo_prof  (ms,mt,ife) = 0.d0;  aki_neo_prof   (ms,mt,ife) = 0.d0
+
+          if (keep_current_prof) &
+            call current(xpoint2, xcase2, x_g(ms,mt,ife), y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                         current_source(ms,mt,ife))
+#ifdef WITH_TiTe
+          call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                       particle_source(ms,mt,ife), heat_source_i(ms,mt,ife), heat_source_e(ms,mt,ife))
+#else
+          call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                       particle_source(ms,mt,ife), heat_source(ms,mt,ife))
+#endif
+          ! --- Source of parallel velocity
+          if ( (abs(V_0) .ge. 1.e-12) .or. num_rot ) &
+            call velocity(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd,  &
+                          V_source(ms,mt,ife), dV_dpsi_source(ms,mt,ife), dV_dz_source(ms,mt,ife),                &
+                          dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz)
+
+          call density(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd,     &
+                       eq_zne(ms,mt,ife), dn_dpsi(ms,mt,ife), dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3,         &
+                       dn_dpsi_dz2, dn_dpsi2_dz)
+#ifdef WITH_TiTe
+          call temperature_i(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                             eq_zTi(ms,mt,ife), dTi_dpsi(ms,mt,ife), dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz,        &
+                             dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz)
+          call temperature_e(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                             eq_zTe(ms,mt,ife), dTe_dpsi(ms,mt,ife), dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz,        &
+                             dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz)
+#else
+          call temperature(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd,   &
+                           eq_zT(ms,mt,ife), dT_dpsi(ms,mt,ife), dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3,       &
+                           dT_dpsi_dz2, dT_dpsi2_dz)
+#endif
+          if (NEO) then
+            if (num_neo_file) then
+              call neo_coef(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, &
+                            amu_neo_prof(ms,mt,ife), aki_neo_prof(ms,mt,ife))
+            else
+              amu_neo_prof(ms,mt,ife) = amu_neo_const
+              aki_neo_prof(ms,mt,ife) = aki_neo_const
+            end if
+          end if
+        end do
+      end do
+    end do
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 2. Plane matrices: weak-form coefficients at the Gauss points, contracted with the basis functions
+    ! ------------------------------------------------------------------------------------------------
+    do mp = 1, n_plane
+#ifdef USE_GPU
+      !$omp target teams distribute parallel do collapse(4)
+#endif
+      do ife = 1, n_batch_elms
+        do mt = 1, n_gauss
+          do ms = 1, n_gauss
+            do ia = 1, n_ref
+              call point_coefficients(ife, ielm_batch(ife), ms, mt, mp, ia, n_batch_elms, max_batch_size, n_aux,      &
+                                      theta, zeta, h_e(ife), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,     &
+                                      R_xpoint, Z_xpoint,                                                            &
+                                      x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,              &
+                                      eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,                   &
+                                      delta_g, delta_s, delta_t, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,             &
+                                      current_source, particle_source, heat_source, heat_source_i, heat_source_e,    &
+                                      V_source, dV_dpsi_source, dV_dz_source, eq_zne, eq_zT, eq_zTi, eq_zTe,         &
+                                      dn_dpsi, dT_dpsi, dTi_dpsi, dTe_dpsi, amu_neo_prof, aki_neo_prof,              &
+                                      coef, coef_rhs)
+            end do
+          end do
+        end do
+      end do
+#ifdef USE_GPU
+      !$omp end target teams distribute parallel do
+#endif
+      call contract_plane(mp, n_batch_elms, max_batch_size, n_kind, basis_size, coef, coef_rhs, &
+                          ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k)
+    end do
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 3. Projection onto the toroidal harmonics
+    ! ------------------------------------------------------------------------------------------------
+    use_fft = (i_tor_min == 1) .and. (i_tor_max == n_tor) .and. (n_tor > n_tor_fft_thresh)
+    if (use_fft) then
+#ifdef USE_GPU
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
+                         with_pnn=.true.)
+#else
+      ELM(:,:,1:n_batch_elms) = 0.d0   ! (the host projection adds)
+      RHS(:,1:n_batch_elms)   = 0.d0
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
+#endif
+    else
+      call project_harmonics(n_batch_elms, max_batch_size, i_tor_min, i_tor_max, n_kind, &
+                             ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, ELM, RHS)
+    end if
+
+#ifdef USE_GPU
+    !$omp end target data
+#endif
+
+  end subroutine element_matrix_fft
+
+
+  !> The physics of model 600: the coefficients of the linearised weak form at the Gauss point (ms, mt)
+  !! of batch element ife on toroidal plane mp, for the test reference value ia and all trial reference
+  !! values (see mod_elt_matrix_contract):
+  !!   coef(ib, ia, ms, mt, :, :, kind, ife)  from amat, amat_n, amat_k, amat_kn, amat_nn
+  !!   coef_rhs(ia, ms, mt, :, kind, ife)     from rhs_ij, rhs_ij_k
+  !! The test and trial functions are probed with unit reference values, everything else is the weak
+  !! form as written. Shared by the host and the device path.
+  subroutine point_coefficients(ife, ielm, ms, mt, mp, ia, n_batch_elms, max_batch_size, n_aux,           &
+                                theta, zeta, h_e, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,    &
+                                R_xpoint, Z_xpoint,                                                      &
+                                x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,        &
+                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,             &
+                                delta_g, delta_s, delta_t, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,       &
+                                current_source, particle_source, heat_source, heat_source_i, heat_source_e, &
+                                V_source, dV_dpsi_source, dV_dz_source, eq_zne, eq_zT, eq_zTi, eq_zTe,   &
+                                dn_dpsi, dT_dpsi, dTi_dpsi, dTe_dpsi, amu_neo_prof, aki_neo_prof,        &
+                                coef, coef_rhs)
 #include "mod_parameters.h"
   use constants
   use mod_parameters
@@ -35,41 +286,24 @@ use corr_neg
   use mod_sources
   use mod_model_settings
   use mod_plasma_functions
+  use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, ref_g, ref_s, ref_t, ref_ss, ref_st, ref_tt
+  implicit none
 #ifdef USE_GPU
-  use mod_elm_apply_fft_gpu, only: ELM_apply_fft
-#else
-  use mod_elm_apply_fft, only: ELM_apply_fft
+  !$omp declare target
 #endif
 
-  use omp_lib
-  
-  implicit none
+  ! --- Point, probe and batch layout
+  integer, intent(in) :: ife, ielm          !< batch entry and its element
+  integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
+  integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
+  integer, intent(in) :: n_batch_elms, max_batch_size, n_aux
+  real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms)
+  real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
 
-  ! Input parameters 
-  integer, optional, intent(in)       :: ielm_opt
-
-  integer, dimension(:), pointer      :: local_elms
-  integer                             :: max_batch_size, n_batch_elms
-  integer                             :: batch_start 
-  
-#define DIM0 n_tor*n_vertex_max*n_degrees*n_var
-  
-  real*8, dimension (DIM0,DIM0, max_batch_size)  :: ELM
-  real*8, dimension (DIM0, max_batch_size)       :: RHS
-  integer                , intent(in) :: i_tor_min, i_tor_max
-  logical                 , intent(in) :: harmonic_matrix
-  
-  ! Local parameters
-  type (type_element)       :: element
-  type (type_node)          :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
-  type (type_element)               :: element_father
-  type (type_node)                  :: nodes_father(n_vertex_max)
-  integer    :: ielm, i_father, inode, inode_father, inode1, inode2, inode3, inode4
-  
-  integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
-  integer    :: n_tor_start, n_tor_end, n_tor_local, n_tor_loop
-  integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, ij7, ij8, kl1, kl2, kl3, kl4, kl5, kl6, kl7, kl8, ij, kl
-  real*8     :: wst, xjac, xjac_s, xjac_t, xjac_x, xjac_y, BigR, r2, phi, delta_phi
+  ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
+  real*8     :: hv(n_ref), hp(n_ref)
+  integer    :: ib, k, ij, kl, xcase2
+  real*8     :: xjac, xjac_s, xjac_t, xjac_x, xjac_y, BigR, r2, phi, delta_phi
   real*8     :: current_source(n_gauss,n_gauss,n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms),heat_source_i(n_gauss,n_gauss,n_batch_elms),heat_source_e(n_gauss,n_gauss,n_batch_elms)
   real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2), dj_dpsi, dj_dz, source_pellet, source_volume
   real*8     :: Bgrad_rho_star,  Bgrad_rho,  Bgrad_vpar,  Bgrad_T_star,  Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2
@@ -139,7 +373,7 @@ use corr_neg
   real*8     :: dTi_dpsi(n_gauss,n_gauss,n_batch_elms),dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz
   real*8     :: dTe_dpsi(n_gauss,n_gauss,n_batch_elms),dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz
   
-  logical    :: xpoint2, use_fft
+  logical    :: xpoint2
   real*8     :: Btheta2, epsil, Btheta2_psi
   real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: amu_neo_prof, aki_neo_prof
   
@@ -216,7 +450,7 @@ integer    :: i_v, i_loc, j_loc
   real*8     :: T_or_Te, T_or_Te_corr, T_or_Te_0, dT_or_Te_corr_dT
   
   ! --- Factor to use the conservative form or not of the momentum equation
-  real*8     :: fact_conservative_u = 1.d0
+  real*8     :: fact_conservative_u
   
   ! --- Factor to use old viscosity model
   real*8     :: visco_fact_old, visco_fact_new
@@ -240,126 +474,29 @@ real*8     :: aux_BdivPI,aux_BB2
 ! --- Using zkperp density dependence
 real*8     :: dZK_prof_drho, dZKe_prof_drho, dZKi_prof_drho
 
-#define DIM1 n_plane
-#define DIM2 1:n_vertex_max*n_var*n_degrees
-  
-  real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_p
-  real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_n
-  real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_k
-  real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_kn
-  real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_p
-  real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_k
-  real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_pnn
-  
+  ! --- Gauss-point data of the batch (see element_matrix_fft)
   real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_g, x_s, x_t, x_ss, x_st, x_tt
   real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: y_g, y_s, y_t, y_ss, y_st, y_tt
-  
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: eq_spp, eq_tpp
-  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size)     :: delta_g, delta_s, delta_t
-  real*8, dimension(n_plane,n_aux_var,n_gauss,n_gauss,max_batch_size) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p 
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
+  real*8, dimension(n_plane,n_var,n_gauss,n_gauss,n_batch_elms)   :: eq_spp, eq_tpp
+  real*8, dimension(n_plane,n_aux,n_gauss,n_gauss,n_batch_elms)   :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
 
-real*8, dimension(n_tor,n_plane) :: HHZ, HHZ_p, HHZ_pp
-
-!  --- For shock capturing stabilization
-  real*8     :: midp_edge1(1:2), midp_edge2(1:2), midp_edge3(1:2), midp_edge4(1:2)
-  real*8     :: len1, len2, h_e
+  ! --- For shock capturing stabilization
+  real*8     :: h_e   !< element length
   real*8     :: Ptot, Ptot_x,  Ptot_y,  Ptot_p, Ptot_corr
   real*8     :: f_p, d_p, tau_sc, R_rho, R_Ti, R_Te, R_T, R_rhon, R_rhoimp
   real*8     :: s_p, src_p, src_pi, src_pe, rho_eff, rhoi_eff, rhoe_eff
   real*8     :: divU
 
-  real*8  :: wgauss_copy(n_gauss) ! wgauss copy for GPU
-
-  ! Querry the device number
-  integer :: device_num
-  integer :: i_device_num
-  
-  if (present(ielm_opt)) ielm = ielm_opt
-
-  wgauss_copy = Wgauss
-
-#ifdef USE_GPU
-      i_device_num = omp_get_initial_device()
-      device_num = omp_get_default_device()
-#endif
-
-  ! if (present(get_terms)) then
-  !   max_terms_loop = max_terms
-  ! else
-  !   max_terms_loop = 1
-  ! endif
   max_terms_loop = 1
-  
-  epsil=1.d-3
-  
-  ! --- Decide whether or not use the conservative form of the momentum equation
-  ! --- (conservative form not ready yet with diamagnetic flows)
+  epsil = 1.d-3
+
+  ! --- Conservative form of the momentum equation (not ready yet with diamagnetic flows)
+  fact_conservative_u = 1.d0
   if (tauIC /= 0.d0) fact_conservative_u = 0.d0
-  
-  ! --- Take time evolution parameters from phys_module
-  theta = time_evol_theta
-  !zeta  = time_evol_zeta
-  ! change zeta for variable dt
-  zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
-  
-  ! --- Do we need to use the FFT or non-FFT version?
-  if ( (i_tor_min == 1) .and. (i_tor_max == n_tor) ) then
-    ! In case of global matrix construction:
-    use_fft = n_tor > n_tor_fft_thresh
-  else
-    ! In case of "direct construction" of harmonic matrix never FFT:
-    use_fft = .false.
-  end if 
 
-#ifdef USE_GPU
-  use_fft = .true. ! => GPU version always runs with FFT (TODO: This might lead to issues...)
-#endif
-  
-  if ( use_fft ) then
-    ! In case of FFT, don't loop over toroidal harmonics:
-    n_tor_start = 1
-    n_tor_end   = 1
-  else
-    n_tor_start = i_tor_min
-    n_tor_end   = i_tor_max
-  end if
-  
-  n_tor_local = n_tor_end - n_tor_start + 1
-  
-  ! --- Toroidal functions            
-  if (use_fft) then
-    HHZ    = 1.d0
-    HHZ_p  = 1.d0
-    HHZ_pp = 1.d0
-  else
-    do in = 1,n_tor
-      do mp=1,n_plane
-        HHZ   (in,mp) = HZ   (in,mp)
-        HHZ_p (in,mp) = HZ_p (in,mp)
-        HHZ_pp(in,mp) = HZ_pp(in,mp)
-      enddo
-    enddo
-  endif
-  
-  rhs_ij  = 0.d0; rhs_ij_k  = 0.d0; 
-  amat    = 0.d0; amat_k    = 0.d0; amat_n = 0.d0; amat_kn = 0.d0; amat_nn = 0.d0
-
-  eq_spp = 0.d0; eq_tpp = 0.d0
-  eq_aux_g = 0.d0; eq_aux_s = 0.d0; eq_aux_t = 0.d0; eq_aux_p = 0.d0;
-  
-  current_source  = 0.d0
-  particle_source = 0.d0
-  heat_source_i   = 0.d0
-  heat_source_e   = 0.d0
-  heat_source     = 0.d0
-  V_source        = 0.d0
-  dV_dpsi_source  = 0.d0
-  dV_dz_source    = 0.d0
-  eq_zne          = 0.d0
-  eq_zTi          = 0.d0         
-  eq_zTe          = 0.d0
-  eq_zT           = 0.d0
+  rhs_ij  = 0.d0; rhs_ij_k  = 0.d0
 
 aux_rho0  = 0.d0; aux_E0    = 0.d0; aux_mom_par0 = 0.d0
 aux_E0_Ti = 0.d0; aux_E0_Te = 0.d0;
@@ -376,387 +513,15 @@ aux_divPIR_perp = 0.d0; aux_divPIZ_perp = 0.d0; aux_divPIp_perp = 0.d0
 aux_divPIR = 0.d0;      aux_divPIZ = 0.d0;      aux_divPIp = 0.d0
 aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
 
-  amu_neo_prof   = 0.d0
-  aki_neo_prof   = 0.d0
-
-#ifdef WITH_Impurities
-    if (allocated(P_imp)) deallocate(P_imp)
-    if (allocated(dP_imp_dT)) deallocate(dP_imp_dT)
-    
-    allocate(P_imp(0:imp_adas(1)%n_Z))
-    allocate(dP_imp_dT(0:imp_adas(1)%n_Z))
+#if defined(WITH_Impurities) && !defined(USE_GPU)
+  ! (charge state distribution, see construct_imp_charge_states; the GPU path does not support impurities)
+  allocate(P_imp(0:imp_adas(1)%n_Z), dP_imp_dT(0:imp_adas(1)%n_Z))
 #endif
 
-#ifdef USE_GPU
-  !$omp target data map(to: wgauss_copy(:n_gauss), rhs_ij(:), rhs_ij_k(:), amat(:,:), amat_k(:,:), amat_n(:,:), amat_kn(:,:), amat_nn(:,:), &
-  !$omp                     eq_spp(:,:,:,:,:), eq_tpp(:,:,:,:,:), eq_aux_g(:,:,:,:,:), eq_aux_s(:,:,:,:,:), eq_aux_t(:,:,:,:,:), eq_aux_p(:,:,:,:,:),  &
-  !$omp                     current_source(:,:,:), particle_source(:,:,:), heat_source(:,:,:), &
-  !$omp                     heat_source_i(:,:,:),  heat_source_e(:,:,:),  V_source(:,:,:),  &
-  !$omp                     dV_dpsi_source(:,:,:), dV_dz_source(:,:,:), &
-  !$omp                     eq_zne(:,:,:), eq_zTi(:,:,:), eq_zTe(:,:,:), eq_zT(:,:,:), &
-  !$omp                     HHZ(:,:), HHZ_p(:,:), HHZ_pp(:,:), amu_neo_prof(:,:,:), aki_neo_prof(:,:,:), &
-  !$omp                     aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
-  !$omp                     max_terms_loop, epsil, fact_conservative_u, gamma, theta, zeta, tstep, tstep_prev, use_fft, n_tor_start, n_tor_end, n_tor_local) &
-  !$omp             map(alloc: nodes, aux_nodes, nodes_father,  &
-  !$omp                     midp_edge1, midp_edge2, midp_edge3, midp_edge4, &
-  !$omp                     x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-  !$omp                     y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:), &
-  !$omp                     dn_dpsi(:,:,:), dT_dpsi(:,:,:), dTi_dpsi(:,:,:), dTe_dpsi(:,:,:))
-#endif
 
-#ifndef USE_GPU
-  ! (On the GPU, ELM_apply_fft writes every entry of ELM and RHS: no zeroing pass needed.)
-  do ife = 1,n_batch_elms
-    do i = 1, n_tor*n_vertex_max*n_degrees*n_var
-      RHS(i,ife) = 0.d0
-      do j = 1, n_tor*n_vertex_max*n_degrees*n_var
-        ELM(i, j,ife) = 0.d0
-      enddo
-    enddo
-  enddo
-#endif
 
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(3) &
-  !$omp map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:))
-#endif
-  do ife = 1,n_batch_elms
-    do mp = 1, n_plane
-      do i=1,n_vertex_max*n_var*n_degrees
-        RHS_p(mp,i,ife) = 0.d0
-        RHS_k(mp,i,ife) = 0.d0
-        do j=1, n_vertex_max*n_var*n_degrees
-          ELM_p(mp,i,j,ife) = 0.d0
-          ELM_n(mp,i,j,ife) = 0.d0
-          ELM_k(mp,i,j,ife) = 0.d0
-          ELM_kn(mp,i,j,ife) = 0.d0
-          ELM_pnn(mp,i,j,ife) = 0.d0
-        enddo
-      enddo
-    enddo
-  enddo
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do simd
-#endif
-
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(5)
-#endif
-  do ife = 1,n_batch_elms
-    do ms=1, n_gauss
-      do mt=1, n_gauss
-        do mp=1,n_plane
-          do k=1,n_var
-            x_g(ms,mt,ife)  = 0.d0; x_s(ms,mt,ife)  = 0.d0; x_t(ms,mt,ife)  = 0.d0; x_st(ms,mt,ife)  = 0.d0; x_ss(ms,mt,ife)  = 0.d0; x_tt(ms,mt,ife)  = 0.d0;
-            y_g(ms,mt,ife)  = 0.d0; y_s(ms,mt,ife)  = 0.d0; y_t(ms,mt,ife)  = 0.d0; y_st(ms,mt,ife)  = 0.d0; y_ss(ms,mt,ife)  = 0.d0; y_tt(ms,mt,ife)  = 0.d0;
-
-            eq_g(mp,k,ms,mt,ife) = 0.d0; eq_s(mp,k,ms,mt,ife) = 0.d0; eq_t(mp,k,ms,mt,ife) = 0.d0; eq_st(mp,k,ms,mt,ife) = 0.d0; eq_ss(mp,k,ms,mt,ife) = 0.d0; eq_tt(mp,k,ms,mt,ife) = 0.d0; eq_p(mp,k,ms,mt,ife) = 0.d0;
-            delta_g(mp,k,ms,mt,ife) = 0.d0; delta_s(mp,k,ms,mt,ife) = 0.d0; delta_t(mp,k,ms,mt,ife) = 0.d0
-          enddo
-        enddo
-      enddo
-    enddo
-  enddo
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do simd
-#endif
-!element_list_soa%vertex, element_list_soa%size, node_list_soa%x, node_list_soa%values, node_list_soa%deltas, aux_node_list_soa%values
-#ifdef USE_GPU
-  !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, i, j, ms, mt, mp, k, in) &
-  !$omp                         map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-  !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
-  !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:))
-#endif
-  do ife = 1, n_batch_elms
-
-#ifdef USE_GPU
-    ! --- Get element
-    ielm = local_elms(batch_start + ife)
-#endif
-
-    do i=1,n_vertex_max
-      inode = element_list_SoA%vertex(ielm, i)
-      do j=1,n_degrees
-#ifdef USE_GPU
-        !$omp parallel do simd collapse(2)
-#endif
-        do ms=1, n_gauss
-            do mt=1, n_gauss
-    
-            x_g(ms,mt,ife)  = x_g(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
-            x_s(ms,mt,ife)  = x_s(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
-            x_t(ms,mt,ife)  = x_t(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
-    
-            x_ss(ms,mt,ife) = x_ss(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
-            x_st(ms,mt,ife) = x_st(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
-            x_tt(ms,mt,ife) = x_tt(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
-    
-            y_g(ms,mt,ife)  = y_g(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
-            y_s(ms,mt,ife)  = y_s(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
-            y_t(ms,mt,ife)  = y_t(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
-    
-            y_ss(ms,mt,ife) = y_ss(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
-            y_st(ms,mt,ife) = y_st(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
-            y_tt(ms,mt,ife) = y_tt(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
-    
-            do k=1,n_var
-                do mp=1,n_plane
-                  do in=1,n_tor
-                      eq_g(mp,k,ms,mt,ife) = eq_g(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ(in,mp)
-                      eq_s(mp,k,ms,mt,ife) = eq_s(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
-                      eq_t(mp,k,ms,mt,ife) = eq_t(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
-                      eq_p(mp,k,ms,mt,ife) = eq_p(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
-      
-                      eq_ss(mp,k,ms,mt,ife) = eq_ss(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
-                      eq_st(mp,k,ms,mt,ife) = eq_st(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
-                      eq_tt(mp,k,ms,mt,ife) = eq_tt(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
-      
-                      eq_spp(mp,k,ms,mt,ife) = eq_spp(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)*HZ_pp(in,mp)
-                      eq_tpp(mp,k,ms,mt,ife) = eq_tpp(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)*HZ_pp(in,mp)
-      
-                      delta_g(mp,k,ms,mt,ife) = delta_g(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                      delta_s(mp,k,ms,mt,ife) = delta_s(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                      delta_t(mp,k,ms,mt,ife) = delta_t(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-                  enddo
-    
-                enddo
-            enddo
-
-            do k=1,n_aux_var
-              do mp=1,n_plane
-                do in=1,n_tor
-                  eq_aux_g(mp,k,ms,mt,ife) =  eq_aux_g(mp,k,ms,mt,ife) + aux_node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                  eq_aux_s(mp,k,ms,mt,ife) =  eq_aux_s(mp,k,ms,mt,ife) + aux_node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                  eq_aux_t(mp,k,ms,mt,ife) =  eq_aux_t(mp,k,ms,mt,ife) + aux_node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-                  eq_aux_p(mp,k,ms,mt,ife) =  eq_aux_p(mp,k,ms,mt,ife) + aux_node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)   * HZ_p(in,mp)
-                enddo
-              enddo
-            enddo
-
-          enddo ! ms
-        enddo ! mt
-      enddo
-    enddo
-  enddo ! Element loop
-#ifdef USE_GPU
-  !$omp end target teams distribute
-#endif
- 
-!changes deltas for variable time steps
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(5) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
-#endif
-  do ife = 1,n_batch_elms
-    do i = 1,n_plane
-      do j= 1,n_var
-        do ms = 1,n_gauss
-          do mt = 1,n_gauss
-                delta_g(i,j,ms,mt,ife) = delta_g(i,j,ms,mt,ife) * tstep / tstep_prev
-                delta_s(i,j,ms,mt,ife) = delta_s(i,j,ms,mt,ife) * tstep / tstep_prev
-                delta_t(i,j,ms,mt,ife) = delta_t(i,j,ms,mt,ife) * tstep / tstep_prev
-          enddo
-        enddo
-      enddo
-    enddo
-  enddo
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do
-#endif
-
-#ifdef USE_GPU
-  !$omp target teams distribute
-#endif
-  do ife = 1, n_batch_elms
-
-#ifdef USE_GPU
-    ! (the scalar derivatives returned by velocity/density/temperature are not used, but are written)
-    !$omp parallel do collapse(2) private(dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz, &
-    !$omp   dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3, dn_dpsi_dz2, dn_dpsi2_dz, &
-    !$omp   dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2, dT_dpsi2_dz, &
-    !$omp   dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz, &
-    !$omp   dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz)
-#endif
-    do ms=1, n_gauss
-        do mt=1, n_gauss
-        if (keep_current_prof) &
-            call current(xpoint2, xcase2, x_g(ms,mt,ife), y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, current_source(ms,mt,ife))
-        
-#ifdef WITH_TiTe
-            call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, &
-                        particle_source(ms,mt,ife),heat_source_i(ms,mt,ife),heat_source_e(ms,mt,ife))
-#else
-            call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, &
-                        particle_source(ms,mt,ife),heat_source(ms,mt,ife))
-#endif
-
-        ! Source of parallel velocity
-        if ( ( abs(V_0) .ge. 1.e-12 ) .or. ( num_rot ) ) then
-            call velocity(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife), psi_axis, psi_bnd, V_source(ms,mt,ife), &
-                        dV_dpsi_source(ms,mt,ife),dV_dz_source(ms,mt,ife),dV_dpsi2,dV_dz2,dV_dpsi_dz,dV_dpsi3,dV_dpsi_dz2, dV_dpsi2_dz)
-        endif
-    
-        call density(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zne(ms,mt,ife), &
-                    dn_dpsi(ms,mt,ife),dn_dz,dn_dpsi2,dn_dz2,dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dpsi2_dz)
-
-#ifdef WITH_TiTe
-            call temperature_i(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, eq_zTi(ms,mt,ife), &
-                            dTi_dpsi(ms,mt,ife),dTi_dz,dTi_dpsi2,dTi_dz2,dTi_dpsi_dz,dTi_dpsi3,dTi_dpsi_dz2, dTi_dpsi2_dz)
-        
-            call temperature_e(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zTe(ms,mt,ife), &
-                            dTe_dpsi(ms,mt,ife),dTe_dz,dTe_dpsi2,dTe_dz2,dTe_dpsi_dz,dTe_dpsi3,dTe_dpsi_dz2, dTe_dpsi2_dz)
-#else
-            call temperature(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd,eq_zT(ms,mt,ife), &
-                            dT_dpsi(ms,mt,ife),dT_dz,dT_dpsi2,dT_dz2,dT_dpsi_dz,dT_dpsi3,dT_dpsi_dz2, dT_dpsi2_dz)
-#endif
-    
-        if ( NEO ) then 
-            if (num_neo_file) then
-            call neo_coef( xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,var_psi,ms,mt,ife),psi_axis,psi_bnd, amu_neo_prof(ms,mt,ife), aki_neo_prof(ms,mt,ife))
-            else
-            amu_neo_prof(ms,mt,ife) = amu_neo_const
-            aki_neo_prof(ms,mt,ife) = aki_neo_const
-            endif
-        endif
-    
-        enddo
-    enddo
-  enddo
-#ifdef USE_GPU
-  !$omp end target teams distribute
-#endif
-  
-#ifdef USE_GPU 
-  !$omp target teams distribute parallel do collapse(4) &
-  !$omp                         map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), ELM_pnn(:,:,:,:), &
-  !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-  !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
-  !$omp                         private(ife, ielm, element, i_father, element_father, inode, inode1, inode2, inode3, inode4, iv, &
-  !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
-  !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_vpar, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
-  !$omp                               aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
-  !$omp                               aux_PIRR, aux_PIRR_s, aux_PIRR_t, aux_PIRR_R, aux_PIRR_Z, aux_PIRR_p, &
-  !$omp                               aux_PIZZ, aux_PIZZ_s, aux_PIZZ_t, aux_PIZZ_R, aux_PIZZ_Z, aux_PIZZ_p, &
-  !$omp                               aux_PIPP, aux_PIPP_s, aux_PIPP_t, aux_PIPP_R, aux_PIPP_Z, aux_PIPP_p, &
-  !$omp                               aux_PIZR, aux_PIZR_s, aux_PIZR_t, aux_PIZR_R, aux_PIZR_Z, aux_PIZR_p, &
-  !$omp                               aux_PIRP, aux_PIRP_s, aux_PIRP_t, aux_PIRP_R, aux_PIRP_Z, aux_PIRP_p, &
-  !$omp                               aux_PIZP, aux_PIZP_s, aux_PIZP_t, aux_PIZP_R, aux_PIZP_Z, aux_PIZP_p, &
-  !$omp                               aux_divPIR_perp, aux_divPIZ_perp, aux_divPIp_perp, aux_divPIR, aux_divPIZ, aux_divPIp, &
-  !$omp                               aux_BdivPI, aux_BB2, phi, delta_phi, &
-  !$omp                               Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_vpar_vpar, Bgrad_vpar_psi, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi, &
-  !$omp                               Bgrad_rho_k_star, Bgrad_T_k_star, Bgrad_Ti_Ti_n, Bgrad_Te_Te_n, Bgrad_T_T_n, Bgrad_rho_rho_n, &
-  !$omp                               Bgrad_rhoimp, Bgrad_rhoimp_psi, Bgrad_rhoimp_rhoimp, Bgrad_rhoimp_rhoimp_n, ZK_par_T, dZK_par_dT, ZKi_par_T, dZKi_par_dT, ZKe_par_T, dZKe_par_dT, &
-  !$omp                               D_prof, D_par_local, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y, D_prof_imp, D_par_local_imp, &
-  !$omp                               rhs_ij, rhs_ij_k, amat, amat_k, amat_n, amat_kn, amat_nn, &
-  !$omp                               v, v_x, v_y, v_s, v_t, v_p, v_ss, v_st, v_tt, v_xx, v_xy, v_yy, &
-  !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, ps0_ss, ps0_tt, ps0_st, ps0_xx, ps0_yy, ps0_xy, &
-  !$omp                               zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, &
-  !$omp                               u0, u0_x, u0_y, u0_p, u0_s, u0_t, u0_ss, u0_tt, u0_st, u0_xx, u0_xy, u0_yy, u0_xpp, u0_ypp, &
-  !$omp                               w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, w0_xx, w0_xy, w0_yy, &
-  !$omp                               delta_rho_g, delta_rho_s, delta_rho_t, V_prof_pinch, psi_grad2,&
-  !$omp                               aux_E0_Te, aux_E0_Ti, dZKi_prof_drho, dZKe_prof_drho, dZK_prof_drho,&
-  !$omp                               r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_ss, r0_st, r0_tt, r0_xx, r0_xy, r0_yy, r0_hat, r0_x_hat, r0_y_hat, r0_corr,&
-  !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, T0_ss, T0_st, T0_tt, T0_xx, T0_xy, T0_yy, T0_corr, dT0_corr_dT, d2T0_corr_dT2, &
-  !$omp                               Ti0, Ti0_x, Ti0_y, Ti0_p, Ti0_s, Ti0_t, Ti0_ss, Ti0_st, Ti0_tt, Ti0_xx, Ti0_xy, Ti0_yy, Ti0_corr, dTi0_corr_dT, &
-  !$omp                               Te0, Te0_x, Te0_y, Te0_p, Te0_s, Te0_t, Te0_ss, Te0_st, Te0_tt, Te0_xx, Te0_xy, Te0_yy, Te0_corr, dTe0_corr_dT, d2Te0_corr_dT2, &
-  !$omp                               Tie_min_neg, &
-  !$omp                               psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_st, psi_tt, psi_xx, psi_xy, psi_yy, psi_xpp, psi_ypp, &
-  !$omp                               zj, zj_x, zj_y, zj_p, zj_s, zj_t, zj_ss, zj_st, zj_tt, &
-  !$omp                               u, u_x, u_y, u_p, u_s, u_t, u_ss, u_st, u_tt, u_xx, u_xy, u_yy, u_xpp, u_ypp, &
-  !$omp                               w, w_x, w_y, w_p, w_s, w_t, w_ss, w_st, w_tt, w_xx, w_xy, w_yy, &
-  !$omp                               rho, rho_x, rho_y, rho_s, rho_t, rho_p, rho_hat, rho_x_hat, rho_y_hat, rho_ss, rho_st, rho_tt, rho_xx, rho_xy, rho_yy, &
-  !$omp                               rhoimp_hat, rhoimp_x_hat, rhoimp_y_hat, &
-  !$omp                               T , T_x, T_y, T_s, T_t, T_p, T_ss, T_st, T_tt, T_xx, T_xy, T_yy, &
-  !$omp                               Ti, Ti_x, Ti_y, Ti_s, Ti_t, Ti_p, Ti_ss, Ti_st, Ti_tt, Ti_xx, Ti_xy, Ti_yy, &
-  !$omp                               Te, Te_x, Te_y, Te_s, Te_t, Te_p, Te_ss, Te_st, Te_tt, Te_xx, Te_xy, Te_yy, &
-  !$omp                               zTi, zTi_x, zTi_y, zTe, zTe_x, zTe_y, zn_x, zn_y, Jb_0, Jb, &
-  !$omp                               Vpar, Vpar_x, Vpar_y, Vpar_p, Vpar_s, Vpar_t, Vpar_ss, Vpar_st, Vpar_tt, Vpar_xx, Vpar_yy, Vpar_xy, &
-  !$omp                               rn0, rn0_s, rn0_t, rn0_x, rn0_y, rn0_p, rn0_ss, rn0_st, rn0_tt, rn0_xx, rn0_yy, &
-  !$omp                               rn0_hat, rn0_x_hat, rn0_y_hat, rn0_corr, &
-  !$omp                               rhon, rhon_s, rhon_t, rhon_p, rhon_x, rhon_y, rhon_ss, rhon_tt, rhon_st, rhon_xx, rhon_yy, rhon_xy, &
-  !$omp                               rimp0, rimp0_s, rimp0_t, rimp0_x, rimp0_y, rimp0_p, rimp0_ss, rimp0_st, rimp0_tt, &
-  !$omp                               rimp0_xx, rimp0_yy, rimp0_xy, &
-  !$omp                               rimp0_hat, rimp0_x_hat, rimp0_y_hat, rimp0_corr, drimp0_corr_dn, &
-  !$omp                               rhoimp, rhoimp_s, rhoimp_t, rhoimp_p, rhoimp_x, rhoimp_y, &
-  !$omp                               rhoimp_ss, rhoimp_tt, rhoimp_st, rhoimp_xx, rhoimp_yy, rhoimp_xy, &
-  !$omp                               dn0x, dn0y, dn0p, &
-  !$omp                               P0,  P0_s,  P0_t,  P0_x,  P0_y,  P0_p, P0_ss, P0_st, P0_tt, P0_xx, P0_xy, P0_yy, &
-  !$omp                               Pi0, Pi0_s, Pi0_t, Pi0_x, Pi0_y, Pi0_p, Pi0_ss, Pi0_st, Pi0_tt, Pi0_xx, Pi0_xy, Pi0_yy, &
-  !$omp                               Pi0_x_rho, Pi0_xx_rho, Pi0_y_rho, Pi0_yy_rho, Pi0_xy_rho, &
-  !$omp                               Pi0_x_Ti,  Pi0_xx_Ti,  Pi0_y_Ti,  Pi0_yy_Ti,  Pi0_xy_Ti, &
-  !$omp                               Pe0, Pe0_s, Pe0_t, Pe0_x, Pe0_y, Pe0_p, Pe0_ss, Pe0_st, Pe0_tt, Pe0_xx, Pe0_xy, Pe0_yy, &
-  !$omp                               Vpar0, Vpar0_s, Vpar0_t, Vpar0_p, Vpar0_x, Vpar0_y, Vpar0_ss, Vpar0_st, Vpar0_tt, Vpar0_xx, Vpar0_yy,Vpar0_xy, &
-  !$omp                               vv2, eta_T, visco_T, deta_dT, d2eta_d2T, dvisco_dT, d2visco_dT2, visco_num_T, eta_num_T, W_dia, W_dia_rho, W_dia_Ti, &
-  !$omp                               visco_T_heating, dvisco_dT_heating, d2visco_dT2_heating, &
-  !$omp                               eta_T_ohm, deta_dT_ohm, d2eta_d2T_ohm, deta_num_dT,  dvisco_num_dT, D_perp_num_psin, ZK_perp_num_psin, ZK_i_perp_num_psin, ZK_e_perp_num_psin, &
-  !$omp                               deta_dr0, deta_drimp0, deta_dr0_ohm, deta_drimp0_ohm, &
-  !$omp                               lnA, dlnA_dT, d2lnA_dT2, dlnA_dr0, dlnA_drimp0, &
-  !$omp                               Ti0_ps0_x, Ti_ps0_x, Ti0_psi_x, Ti0_ps0_y, Ti_ps0_y, Ti0_psi_y, v_ps0_x, v_psi_x, v_ps0_y, v_psi_y, &
-  !$omp                               Te0_ps0_x, Te_ps0_x, Te0_psi_x, Te0_ps0_y, Te_ps0_y, Te0_psi_y, &
-  !$omp                               Vt0,Omega_tor0_x,Omega_tor0_y,Vt0_x,Vt0_y, &
-  !$omp                               Vt_x_psi, Vt_y_psi, Omega_tor_x_psi, Omega_tor_y_psi, &
-  !$omp                               Btheta2, Btheta2_psi, &
-  !$omp                               i_inj, source_neutral, source_neutral_arr, &
-  !$omp                               source_neutral_drift, source_neutral_drift_arr, &
-  !$omp                               power_dens_teleport_ju, power_dens_teleport_ju_arr, &
-  !$omp                               source_imp, source_imp_arr, &
-  !$omp                               source_bg, source_bg_arr, &
-  !$omp                               source_imp_drift, source_imp_drift_arr, &
-  !$omp                               source_bg_drift, source_bg_drift_arr, &
-  !$omp                               t_norm, Sion_T, dSion_dT, coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss, ksi_ion_norm, Srec_T, dSrec_dT, coef_rec_1, &
-  !$omp                               LradDrays_T, dLradDrays_dT, LradDcont_T, dLradDcont_dT, LradDcont_corr, dLradDcont_dT_corr, Arad_bg, Brad_bg, Crad_bg, frad_bg, dfrad_bg_dT, Lrad_imp_bg, dLrad_imp_bg_dT, r_imp_bg, i_imp, &
-  !$omp                               m_i_over_m_imp, m_imp, Z_imp, dZ_imp_dT, d2Z_imp_dT2, T0_Zimp, alpha_Zimp, Z_eff, dZ_eff_dT, eta_coef, deta_coef_dZeff, dZ_eff_dr0, dZ_eff_drimp0, Z_eff_imp, dZ_eff_imp_dT, &
-  !$omp                               alpha_i, dalpha_i_dT, d2alpha_i_dT2, alpha_e, dalpha_e_dT, d2alpha_e_dT2, alpha_e_bis, alpha_e_tri, alpha_imp, dalpha_imp_dT, d2alpha_imp_dT2, alpha_imp_bis, alpha_imp_tri, &
-  !$omp                               Lrad, dLrad_dT, Te_corr_eV, dTe_corr_eV_dT, Te_eV, ne_SI, ne_JOREK, &
-  !$omp                               i_term, factor, nu_e_imp, nu_e_bg, lambda_e_imp, lambda_e_bg, dTi_e, dTe_i, dnu_e_imp_dTi, dnu_e_imp_dTe, dnu_e_bg_dTi, dnu_e_bg_dTe, &
-  !$omp                               dnu_e_imp_drho, dnu_e_imp_drhoimp, dnu_e_bg_drho, dnu_e_bg_drhoimp, ddTi_e_dTi, ddTi_e_dTe, ddTi_e_drho, ddTi_e_drhoimp, ddTe_i_dTi, ddTe_i_dTe, ddTe_i_drho, ddTe_i_drhoimp, &
-  !$omp                               dr0_corr_dn, E_ion, dE_ion_dT, E_ion_bg, ion_i, ion_k, T_or_Te, T_or_Te_corr, T_or_Te_0, dT_or_Te_corr_dT, visco_fact_old, visco_fact_new, &
-  !$omp                               Ptot, Ptot_x,  Ptot_y,  Ptot_p, Ptot_corr, f_p, d_p, tau_sc, R_rho, R_Ti, R_Te, R_T, R_rhon, R_rhoimp, s_p, src_p, src_pi, src_pe, rho_eff, rhoi_eff, rhoe_eff, divU, &
-  !$omp                               index_ij, index_kl, k, l, in, ij, kl)
-
-#endif
-  do ife = 1,n_batch_elms
-    do mp = 1, n_plane
-      do i=1,n_vertex_max
-        do j=1,n_degrees
-
-#ifdef USE_GPU
-    ! --- Get element
-    ielm = local_elms(batch_start + ife)
-#endif
-    inode  = element_list_SoA%vertex(ielm, i)
-    inode1 = element_list_SoA%vertex(ielm, 1)
-    inode2 = element_list_SoA%vertex(ielm, 2)
-    inode3 = element_list_SoA%vertex(ielm, 3)
-    inode4 = element_list_SoA%vertex(ielm, 4)
-    ! approximate estimate of the element length h_e
-    ! needed for shock capturing stabilization
-    midp_edge1(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode1) + node_list_SoA%x(1,1,:,inode2))
-    midp_edge2(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode2) + node_list_SoA%x(1,1,:,inode3) )
-    midp_edge3(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode3) + node_list_SoA%x(1,1,:,inode4) )
-    midp_edge4(:) =  0.5d0 * ( node_list_SoA%x(1,1,:,inode4) + node_list_SoA%x(1,1,:,inode1) )
-    
-    len1 = sqrt( (midp_edge1(1)-midp_edge3(1))**2 + (midp_edge1(2)-midp_edge3(2))**2 )
-    len2 = sqrt( (midp_edge2(1)-midp_edge4(1))**2 + (midp_edge2(2)-midp_edge4(2))**2 )
-    h_e = dmin1(len1, len2)
-
-    !--------------------------------------------------- sum over the Gaussian integration points
-    
-    ! if (.not. present(get_terms)) then
-    !   ELM_p(:,:,1:n_var)  = 0
-    !   ELM_n(:,:,1:n_var)  = 0
-    !   ELM_k(:,:,1:n_var)  = 0
-    !   ELM_kn(:,:,1:n_var) = 0
-    !   ELM_pnn(:,:,1:n_var)= 0
-    ! endif
-    
-    do ms=1, n_gauss
-      do mt=1, n_gauss
-
-        wst =  wgauss_copy(ms)*wgauss_copy(mt)
-
-        xjac    = x_s(ms,mt,ife)*y_t(ms,mt,ife) - x_t(ms,mt,ife)*y_s(ms,mt,ife)
+  ! --- Geometry at the Gauss point
+        xjac    =x_s(ms,mt,ife)*y_t(ms,mt,ife) - x_t(ms,mt,ife)*y_s(ms,mt,ife)
 
         xjac_x  = (x_ss(ms,mt,ife)*y_t(ms,mt,ife)**2 - y_ss(ms,mt,ife)*x_t(ms,mt,ife)*y_t(ms,mt,ife) - 2.d0*x_st(ms,mt,ife)*y_s(ms,mt,ife)*y_t(ms,mt,ife)   &
                 + y_st(ms,mt,ife)*(x_s(ms,mt,ife)*y_t(ms,mt,ife) + x_t(ms,mt,ife)*y_s(ms,mt,ife))                                               &
@@ -1336,7 +1101,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                               
                 ! --- Ion-electron energy transfer
                 if (thermalization) then
-                  !call construct_thermalization_terms() --> Forcefully inlined
+                  ! --- Thermalization terms
                   ne_SI = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density
                   if (ne_SI < 1.d16) ne_SI = 1.d16 ! To prevent absurd numbers in the Coulomb log.
                 
@@ -1467,7 +1232,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                      ddTi_e_dTe      = -ddTe_i_dTe
                      ddTi_e_drho     = -ddTe_i_drho
 # endif
-                  ! end subroutine inline construct_thermalization_terms
+                  ! --- (end of thermalization terms)
                 else
                   dTe_i = 0.
                   dTi_e = 0.
@@ -1481,7 +1246,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   ddTi_e_drhoimp = 0.
                 endif
     
-                !call construct_pressure() --> Forcefully inlined
+                ! --- Pressure and its derivatives
 # ifdef WITH_Impurities
                   
                   Pi0    = (r0+rimp0*alpha_i) * Ti0
@@ -1573,7 +1338,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   P0_xy  = Pi0_xy + Pe0_xy
             
 # endif
-              !end subroutine inline construct_pressure
+              ! --- (end of pressure)
     
                 ! ---Temperature parameters used for general T-dependent functions (eta, visco, etc)
                 T_or_Te          = Te0
@@ -1592,7 +1357,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 if (with_impurities) call construct_imp_charge_states()
 #endif
                   
-                !call construct_pressure() --> Forcefully inlined                   
+                ! --- Pressure and its derivatives
 #ifdef WITH_Impurities
                   
                   Pi0    = (r0+rimp0*alpha_i) * Ti0
@@ -1684,7 +1449,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   P0_xy  = Pi0_xy + Pe0_xy
             
 #endif
-              !end subroutine inline construct_pressure
+              ! --- (end of pressure)
               
                 ! --- Temperature parameters used for general T-dependent functions (eta, visco, etc)
                 T_or_Te          = T0
@@ -2044,7 +1809,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
               source_imp_drift = source_imp_drift + constant_imp_source
     
               ! --- Construction of radiative terms, using ADAS (by default)
-              !call construct_radiation_parameters() --> Forcefully inlined
+              ! --- Radiation parameters
               ne_SI       = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density 
               Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)
               Te_corr_eV  = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
@@ -2116,12 +1881,12 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 end if
 #endif
               end if
-              ! end subroutine inline construct_radiation_parameters !TODO: Add back features regarding impurities
+              ! --- (end of radiation parameters) TODO: add back features regarding impurities
     
               ! For shock capturing stabilization
               tau_sc = 0.d0
               if (use_sc) then 
-                !call calculate_sc_quantities() --> Forcefully inlined
+                ! --- Shock-capturing stabilisation
                 f_p = 0.d0 ; d_p = 0.d0 ; s_p = 0.d0
   
                 ! step 1: construct total pressure to construct shock detector (f_p)
@@ -2335,25 +2100,28 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 Dn0y        = Dn0y        + Dn_pol_sc_num     * tau_sc
                 Dn0p        = Dn0p        + Dn_p_sc_num       * tau_sc
                 D_prof_imp  = D_prof_imp  + D_perp_imp_sc_num * tau_sc
-                ! end subroutine inline calculate_sc_quantities
+                ! --- (end of shock-capturing stabilisation)
               endif
                 
     
     !--------------------------------------------------------
     
-              do im=n_tor_start, n_tor_end
-    
-                v   =  H(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
-                v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac * HHZ(im,mp)
-                v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac * HHZ(im,mp)
-    
-                v_s = h_s(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
-                v_t = h_t(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
-                v_p = H(i,j,ms,mt)   * element_list_SoA%size(ielm,i,j) * HHZ_p(im,mp)
-    
-                v_ss = h_ss(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
-                v_tt = h_tt(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
-                v_st = h_st(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) * HHZ(im,mp)
+              ! --- Test function: reference value ia set to one, the others zero. The toroidal
+              ! --- derivative v_p enters through the kind (amat_k, amat_kn, rhs_ij_k).
+                hv(:)  = 0.d0
+                hv(ia) = 1.d0
+
+                v   = hv(ref_g)
+                v_x = (  y_t(ms,mt,ife) * hv(ref_s) - y_s(ms,mt,ife) * hv(ref_t) ) / xjac
+                v_y = (- x_t(ms,mt,ife) * hv(ref_s) + x_s(ms,mt,ife) * hv(ref_t) ) / xjac
+
+                v_s = hv(ref_s)
+                v_t = hv(ref_t)
+                v_p = hv(ref_g)
+
+                v_ss = hv(ref_ss)
+                v_tt = hv(ref_tt)
+                v_st = hv(ref_st)
     
                 v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2    &
                       + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
@@ -3067,68 +2835,31 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 !#  RHS equations end                                                                              #
                 !###################################################################################################
     
-                if (use_fft) then
-                  index_ij = n_var*n_degrees*(i-1) +       n_var*(j-1) + 1
-                else
-                  index_ij = n_tor_local*n_var*n_degrees*(i-1) + n_tor_local*n_var*(j-1) + im - n_tor_start +1 
-                endif
-    
-    
-                ! --- Fill up the rhs
-                if (use_fft) then
-    
-                  do ij = 1, n_var
-                    RHS_p(mp,index_ij+ij-1,ife) = RHS_p(mp,index_ij+ij-1,ife) + rhs_ij(ij)   * wst
-                    RHS_k(mp,index_ij+ij-1,ife) = RHS_k(mp,index_ij+ij-1,ife) + rhs_ij_k(ij) * wst
-                  enddo
-    
-                  !--- THIS IS ONLY USED FOR DIAGNOSTIC PURPOSES-------------------------
-                  !--- ELM structures are re-used to plot separate terms in vtk ---------
-                  ! if ( present(get_terms) ) then
-                  !   do ij = 1, n_var
-                  !     ELM_p(mp,i_term,index_ij+ij-1) = ELM_p(mp,i_term,index_ij+ij-1) + rhs_ij(ij)   * wst
-                  !     ELM_k(mp,i_term,index_ij+ij-1) = ELM_k(mp,i_term,index_ij+ij-1) + rhs_ij_k(ij) * wst
-                  !   enddo
-                  ! endif 
-    
-                else
-    
-                  do ij = 1, n_var
-                    RHS(index_ij+(ij-1)*(n_tor_local),ife) = RHS(index_ij+(ij-1)*(n_tor_local),ife) &
-                                                      + (rhs_ij(ij) + rhs_ij_k(ij)) * wst
-                  enddo
-                  !--- THIS IS ONLY USED FOR DIAGNOSTIC PURPOSES-------------------------
-                  !--- ELM structures are re-used to plot separate terms in vtk ---------
-                  ! if ( present(get_terms) ) then
-                  !   do ij = 1, n_var
-                  !     ELM(i_term,index_ij+(ij-1)*(n_tor_local)) = ELM(i_term,index_ij+(ij-1)*(n_tor_local)) &
-                  !                                               + (rhs_ij(ij) + rhs_ij_k(ij)) * wst
-                  !   enddo
-                  ! endif 
-    
-                endif ! --- FFT
-    
+                ! --- Right-hand side coefficients of test reference value ia
+                coef_rhs(ia, ms, mt, :, 1, ife) = rhs_ij  (1:n_var)
+                coef_rhs(ia, ms, mt, :, 2, ife) = rhs_ij_k(1:n_var)
+
                 enddo ! max_terms_loop for diagnostic purposes
+
+                ! --- Trial function: reference value ib set to one, the others zero. The toroidal
+                ! --- derivatives psi_p, psi_xpp, psi_ypp enter through the kind (amat_n, amat_kn, amat_nn).
+                do ib = 1, n_ref
+
+                      amat = 0.d0; amat_k = 0.d0; amat_n = 0.d0; amat_kn = 0.d0; amat_nn = 0.d0
+                      hp(:)  = 0.d0
+                      hp(ib) = 1.d0
     
-                !if ( present(get_terms) ) cycle
-    
-                do k=1,n_vertex_max
-    
-                  do l=1,n_degrees
-    
-                    do in = n_tor_start, n_tor_end
-    
-                      psi   = H(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-    
-                      psi_x = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-                      psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-    
-                      psi_p  = H(k,l,ms,mt)   * element_list_SoA%size(ielm,k,l) * HHZ_p(in,mp)
-                      psi_s  = h_s(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-                      psi_t  = h_t(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-                      psi_ss = h_ss(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-                      psi_tt = h_tt(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
-                      psi_st = h_st(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) * HHZ(in,mp)
+                      psi   = hp(ref_g)
+
+                      psi_x = (   y_t(ms,mt,ife) * hp(ref_s) - y_s(ms,mt,ife) * hp(ref_t) ) / xjac
+                      psi_y = ( - x_t(ms,mt,ife) * hp(ref_s) + x_s(ms,mt,ife) * hp(ref_t) ) / xjac
+
+                      psi_p  = hp(ref_g)
+                      psi_s  = hp(ref_s)
+                      psi_t  = hp(ref_t)
+                      psi_ss = hp(ref_ss)
+                      psi_tt = hp(ref_tt)
+                      psi_st = hp(ref_st)
     
                       psi_xx = (psi_ss * y_t(ms,mt,ife)**2 - 2.d0*psi_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + psi_tt * y_s(ms,mt,ife)**2  &
                             + psi_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                              &
@@ -3146,8 +2877,8 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                             - psi_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) )  )  / xjac**2               & 
                             - xjac_x * (- psi_s * x_t(ms,mt,ife) + psi_t * x_s(ms,mt,ife) )   / xjac**2
     
-                      psi_xpp = (   y_t(ms,mt,ife) * h_s(k,l,ms,mt) - y_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ_pp(in,mp)
-                      psi_ypp = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l) * HHZ_pp(in,mp)
+                      psi_xpp = psi_x
+                      psi_ypp = psi_y
     
                       u    = psi    ;  zj    = psi    ;  w    = psi    ; rho    = psi    ;  Ti    = psi    ; vpar    = psi   ; Te   = psi    ; T   = psi    ;  rhoimp    = psi    ;
                       u_x  = psi_x  ;  zj_x  = psi_x  ;  w_x  = psi_x  ; rho_x  = psi_x  ;  Ti_x  = psi_x  ; vpar_x  = psi_x ; Te_x = psi_x  ; T_x = psi_x  ;  rhoimp_x  = psi_x  ;
@@ -5523,302 +5254,20 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                       !# end equations                                                                                   #
                       !###################################################################################################
     
-                      if (use_fft) then
-                        index_kl = n_var*n_degrees*(k-1) + n_var*(l-1) + 1
-                      else
-                        index_kl = n_tor_local*n_var*n_degrees*(k-1) + n_tor_local*n_var*(l-1) + in - n_tor_start +1
-                      endif
-    
-                      ! --- Fill up the matrix
-                      if (use_fft) then
-                        
-                        do kl = 1, n_var
-                          do ij = 1, n_var
-    
-                            ELM_p(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_p(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat(ij,kl)
-                            ELM_n(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_n(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_n(ij,kl)
-                            ELM_k(mp,index_ij+ij-1,index_kl+kl-1,ife)  =  ELM_k(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_k(ij,kl)
-                            ELM_kn(mp,index_ij+ij-1,index_kl+kl-1,ife) =  ELM_kn(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_kn(ij,kl)
-                            ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1,ife)=  ELM_pnn(mp,index_ij+ij-1,index_kl+kl-1,ife) + wst * amat_nn(ij,kl)
-                          
-                          enddo
-                        enddo
-    
-                      else
-    
-                        do kl = 1, n_var
-                          do ij = 1, n_var
-    
-                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local),ife) = &
-                            ELM(index_ij+(ij-1)*(n_tor_local),index_kl+(kl-1)*(n_tor_local),ife)   &
-                              + (amat(ij,kl) + amat_k(ij,kl) + amat_n(ij,kl) + amat_kn(ij,kl) + amat_nn(ij,kl)) * wst
-                          
-                          enddo
-                        enddo
-    
-                      endif
-    
-                    enddo ! in loop (n_tor, or not...)
-    
-                  enddo ! l loop n_degrees
-                enddo ! k loop (n_vertex)
-    
-              enddo ! im loop (n_tor, or not...)
+                      ! --- Matrix coefficients of test reference value ia and trial reference value ib,
+                      ! --- by kind (see mod_elt_matrix_contract)
+                      coef(ib, ia, ms, mt, :, :, 1, ife) = amat   (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, 2, ife) = amat_n (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, 3, ife) = amat_k (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, 4, ife) = amat_kn(1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, 5, ife) = amat_nn(1:n_var, 1:n_var)
 
-            enddo ! j loop n_degrees
-          enddo ! i loop (n_vertex)
-    
-        enddo ! mp loop (n_plane)
+                enddo ! ib: trial reference values
 
-      enddo ! ms loop
-    enddo ! mt loop
-
-  enddo ! ife -- element batch loop
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do
-#endif
-
-  
-  if (use_fft) then
-#ifdef USE_GPU
-    call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
-                       with_pnn=.true.)
-#else
-    call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
-#endif
-  endif
-
-#ifdef USE_GPU
-  !$omp end target data
-#endif
-
-  
-  
-  
-  return
-  
-  ! ---------------------------------------------------------------------------------------------------------------
+#ifndef USE_GPU
+  ! (host only: the ADAS interpolation in construct_imp_charge_states is not device code)
   CONTAINS
-  
-  ! subroutine that calculates shock-capturing stabilization related terms
-  subroutine calculate_sc_quantities()
-  ! initialize variables
-  f_p = 0.d0 ; d_p = 0.d0 ; s_p = 0.d0
-  
-  ! step 1: construct total pressure to construct shock detector (f_p)
-  Ptot     = P0
-  Ptot_p   = P0_p
-  Ptot_x   = P0_x
-  Ptot_y   = P0_y
-  
-  ! approximate residuals
-  R_rho    = 0.d0
-  R_Ti     = 0.d0
-  R_Te     = 0.d0
-  R_T      = 0.d0
-  R_rhon   = 0.d0
-  R_rhoimp = 0.d0
-  
-  ! step 2: construct modulation term d_p 
-  ! divU = [vpar,\psi] / R + F*vpar0_p / R**2 - 2 * u_y
-  divU = (vpar0_x * ps0_y - vpar0_y * ps0_x) / BigR  &
-         +  F0 * vpar0_p / BigR**2 - 2.d0 * u0_y
-  
-  ! construct d_p using R_rho, R_Ti, R_Te, R_T, R_rhon, R_rhoimp
-  ! approximate residual in the density equation: \nabla \cdot (\rho \boldsymbol{v})
-  R_rho = r0 * divU &
-        + Vpar0 * (r0_x * ps0_y - r0_y * ps0_x) / BigR &
-        - BigR  * (r0_x * u0_y  - r0_y * u0_x)         &
-        + F0    * Vpar0 * r0_p / BigR**2
-  
-#ifdef WITH_Neutrals
-    ! approximate residual in the neutrals density equation: \nabla \cdot (\rho_n  \boldsymbol{v})
-    R_rhon =  delta_n_convection * ( rn0 * divU &
-           + Vpar0 * (rn0_x * ps0_y - rn0_y * ps0_x) / BigR &
-           - BigR  * (rn0_x * u0_y  - rn0_y * u0_x)         &
-           + F0    * Vpar0 * rn0_p / BigR**2 )
-  
-#endif
-  
-#ifdef WITH_Impurities
-    ! approximate residual in the impurities density equation: \nabla \cdot (\rho_imp \boldsymbol{v})
-    R_rhoimp =  rimp0 * divU &
-             + Vpar0 * (rimp0_x * ps0_y - rimp0_y * ps0_x) / BigR &
-             - BigR  * (rimp0_x * u0_y  - rimp0_y * u0_x)         &
-             + F0    * Vpar0 * rimp0_p / BigR**2
-#endif
-  
-  ! approximate residual in the pressure equations: \boldsymbol{v} \cdot \nabla p + \gamma p \nabla \boldsymbol{v}
-#ifdef WITH_TiTe 
-  
-    Ptot_corr = r0_corr * Ti0_corr + r0_corr * Te0_corr
-  
-    rhoi_eff = r0_corr
-    rhoe_eff = r0_corr
-  
-#ifdef WITH_Neutrals 
-      ! Define total pressure as (assuming neutrals are at same temperature as ions)
-      Ptot     = Ptot      + rn0 * Ti0
-      Ptot_corr= Ptot_corr + rn0_corr * Ti0_corr
-      Ptot_p   = Ptot_p    + rn0 * Ti0_p + rn0_p * Ti0
-      Ptot_x   = Ptot_x    + rn0 * Ti0_x + rn0_x * Ti0
-      Ptot_y   = Ptot_y    + rn0 * Ti0_y + rn0_y * Ti0
-  
-      ! R_Ti = (\boldsymbol{v} \cdot \nabla Ti) + (GAMMA-1.d0) * Ti0 * divU
-      R_Ti = (GAMMA-1.d0) * Ti0 * divU &
-           + Vpar0 * (Ti0_x * ps0_y - Ti0_y * ps0_x) / BigR &
-           - BigR  * (Ti0_x * u0_y  - Ti0_y * u0_x)         &
-           + F0    * Vpar0 * Ti0_p / BigR**2
-  
-      ! R_Te = (\boldsymbol{v} \cdot \nabla Te) + (GAMMA-1.d0) * Te0 * divU
-      R_Te = (GAMMA-1.d0) * Te0 * divU &
-           + Vpar0 * (Te0_x * ps0_y - Te0_y * ps0_x) / BigR &
-           - BigR  * (Te0_x * u0_y  - Te0_y * u0_x)         &
-           + F0    * Vpar0 * Te0_p / BigR**2
-  
-      d_p = (Ti0+Te0)*R_rho + (r0+rn0)*R_Ti + r0*R_Te + Ti0*R_rhon
-#endif
-  
-# ifdef WITH_Impurities
-      ! Define 'total' pressure by including impurities and Ionization potential
-      ! P_tot = P0 + (GAMMA-1.d0) * rimp0 * E_ion
-      Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
-      Ptot_corr= Ptot_corr + rimp0_corr * alpha_i * Ti0_corr + rimp0_corr * alpha_e * Te0_corr &
-                           + (GAMMA-1.d0) * rimp0_corr * E_ion
-      Ptot_p   = Ptot_p    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_p + rimp0_p * E_ion)
-      Ptot_x   = Ptot_x    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_x + rimp0_x * E_ion)
-      Ptot_y   = Ptot_y    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_y + rimp0_y * E_ion)
-  
-      rhoi_eff = r0_corr + alpha_i*rimp0 + rimp0*Ti0*dalpha_i_dT
-      rhoe_eff = r0_corr + alpha_e*rimp0 + rimp0*Te0*dalpha_e_dT + (GAMMA-1.d0)*rimp0*dE_ion_dT
-  
-      ! R_Ti = (\boldsymbol{v} \cdot \nabla Ti) + (GAMMA-1.d0) * (r0 + alpha_i*rimp0)*Ti0 / rhoi_eff * divU
-      R_Ti = (GAMMA-1.d0) * (r0 + alpha_i*rimp0)*Ti0 / rhoi_eff * divU &
-           + Vpar0 * (Ti0_x * ps0_y - Ti0_y * ps0_x) / BigR &
-           - BigR  * (Ti0_x * u0_y  - Ti0_y * u0_x)         &
-           + F0    * Vpar0 * Ti0_p / BigR**2
-  
-      ! R_Te = (\boldsymbol{v} \cdot \nabla Te) + (GAMMA-1.d0) * (r0 + alpha_e*rimp0)*Te0 / rhoe_eff * divU
-      R_Te = (GAMMA-1.d0) * (r0 + alpha_e*rimp0)*Te0 / rhoe_eff * divU &
-           + Vpar0 * (Te0_x * ps0_y - Te0_y * ps0_x) / BigR &
-           - BigR  * (Te0_x * u0_y  - Te0_y * u0_x)         &
-           + F0    * Vpar0 * Te0_p / BigR**2
-  
-      d_p = (Ti0+Te0)*R_rho + rhoi_eff*R_Ti + rhoe_eff*R_Te + Ti0*R_rhon &
-          + (alpha_i*Ti0 + alpha_e*Te0 + (GAMMA-1.d0)*E_ion)*R_rhoimp
-# endif
-#else
-  
-    Ptot_corr = r0_corr * T0_corr
-    rho_eff   = r0_corr
-  
-# ifdef WITH_Neutrals
-      Ptot     = Ptot      + 0.5d0 * rn0 * T0
-      Ptot_corr= Ptot_corr + 0.5d0 * rn0_corr * T0_corr
-      Ptot_p   = Ptot_p    + 0.5d0 * (rn0 * T0_p + rn0_p * T0)
-      Ptot_x   = Ptot_x    + 0.5d0 * (rn0 * T0_x + rn0_x * T0)
-      Ptot_y   = Ptot_y    + 0.5d0 * (rn0 * T0_y + rn0_y * T0)
-  
-      ! R_T = (\boldsymbol{v} \cdot \nabla T) + (GAMMA-1.d0) * T0 * divU
-      R_T  = (GAMMA-1.d0) * T0 * divU &
-           + Vpar0 * (T0_x * ps0_y - T0_y * ps0_x) / BigR &
-           - BigR  * (T0_x * u0_y  - T0_y * u0_x)         &
-           + F0    * Vpar0 * T0_p / BigR**2
-  
-      d_p = T0*R_rho + (r0+0.5d0*rn0)*R_T + 0.5d0*T0*R_rhon 
-# endif
-  
-# ifdef WITH_Impurities
-      Ptot     = Ptot      + (GAMMA-1.d0) * rimp0 * E_ion
-      Ptot_corr= Ptot_corr + rimp0_corr * alpha_e * T0_corr + (GAMMA-1.d0) * rimp0_corr * E_ion
-      Ptot_p   = Ptot_p    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * T0_p + rimp0_p * E_ion)
-      Ptot_x   = Ptot_x    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * T0_x + rimp0_x * E_ion)
-      Ptot_y   = Ptot_y    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * T0_y + rimp0_y * E_ion)
-  
-      rho_eff  = r0_corr + alpha_imp*rimp0 + rimp0*dalpha_imp_dT*T0 + (GAMMA-1.d0)*rimp0*dE_ion_dT
-               
-      ! R_T = (\boldsymbol{v} \cdot \nabla T) + (GAMMA-1.d0) * (r0 + alpha_imp*rimp0)*T0 / rho_eff * divU
-      R_T  = (GAMMA-1.d0) * (r0 + alpha_imp*rimp0)*T0 / rho_eff * divU &
-           + Vpar0 * (T0_x * ps0_y - T0_y * ps0_x) / BigR &
-           - BigR  * (T0_x * u0_y  - T0_y * u0_x)         &
-           + F0    * Vpar0 * T0_p / BigR**2
-  
-      d_p = T0*R_rho +  rho_eff*R_T + T0*R_rhon + (alpha_imp*T0+(GAMMA-1.d0)*E_ion)*R_rhoimp
-# endif
-#endif
-  
-  ! step 2.1: update modulation term by including sources (s_p)
-  s_p        = 0.d0
-  src_pi     = 0.d0
-  src_pe     = 0.d0
-  src_p      = 0.d0
-  
-  if(add_sources_in_sc)then
-#ifdef WITH_TiTe
-      src_pi = heat_source_i(ms,mt,ife)
-      src_pe = heat_source_e(ms,mt,ife)
-# ifdef WITH_Neutrals
-        src_pi = src_pi                                                    &
-               + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (r0_corr*rn0*Sion_T) &
-               + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))
-        src_pe = src_pe                                        &
-               - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
-               - r0_corr * rn0_corr * LradDrays_T              &
-               - r0_corr * r0_corr  * LradDcont_T
-# endif
-# ifdef WITH_Impurities
-        src_pi = src_pi                                                        &
-               + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
-               + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)
-        src_pe = src_pe                                                 &
-               - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg             &
-               - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad  
-# endif
-      s_p = src_pi + src_pe
-#else 
-      src_p = heat_source(ms,mt,ife)
-# ifdef WITH_Neutrals
-        src_p = src_p                                                      &
-              + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
-              - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
-              - r0_corr * rn0_corr * LradDrays_T                           &
-              - r0_corr * r0_corr  * LradDcont_T                           &
-              - r0_corr * frad_bg
-# endif
-# ifdef WITH_Impurities
-        src_p = src_p                                                         &
-              + ((GAMMA - 1.)/2.) * vpar0**2 * BB2 * (source_bg_drift + source_imp_drift) &
-              + ((GAMMA - 1.)/2.) * vv2 * (source_bg_drift + source_imp_drift)            & 
-              - v * (r0_corr+alpha_e*rimp0_corr) * frad_bg                    &
-              - v * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad
-# endif
-      s_p = src_p
-#endif
-  
-  endif
-  
-  ! step 3: contruct the numerical stabilization coefficient and update all diffusivities
-  f_p = dsqrt( Ptot_x*Ptot_x + Ptot_y*Ptot_y + Ptot_p*Ptot_p/ (BigR*BigR) ) / Ptot_corr * h_e
-  tau_sc = h_e * h_e * (abs(s_p) + abs(d_p)) / Ptot_corr * f_p
-  
-  visco_T     = visco_T     + visco_sc_num   * tau_sc
-  D_prof      = D_prof      + D_perp_sc_num  * tau_sc
-#ifdef WITH_TiTe
-    ZKi_prof  = ZKi_prof  + ZK_i_perp_sc_num * tau_sc
-    ZKi_par_T = ZKi_par_T + ZK_i_par_sc_num  * tau_sc
-    ZKe_prof  = ZKe_prof  + ZK_e_perp_sc_num * tau_sc
-    ZKe_par_T = ZKe_par_T + ZK_e_par_sc_num  * tau_sc
-#else
-    ZK_prof   = ZK_prof   + ZK_perp_sc_num   * tau_sc
-    ZK_par_T  = ZK_par_T  + ZK_par_sc_num    * tau_sc
-#endif
-  Dn0x        = Dn0x        + Dn_pol_sc_num     * tau_sc
-  Dn0y        = Dn0y        + Dn_pol_sc_num     * tau_sc
-  Dn0p        = Dn0p        + Dn_p_sc_num       * tau_sc
-  D_prof_imp  = D_prof_imp  + D_perp_imp_sc_num * tau_sc
-  
-  end subroutine calculate_sc_quantities
-  
+
   ! TODO : work on impuritues
   ! Subroutine which constructs impurity charge state related quantities
   ! such as Z_eff
@@ -5988,329 +5437,9 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
     end if
     
   end subroutine construct_imp_charge_states
-  
-  
-  ! Subroutine which constructs interspecies (e.g. electron-ion) thermalization terms.
-  ! The logic is described in https://www.jorek.eu/wiki/lib/exe/fetch.php?media=note502.pdf
-  ! and expressions from the 2019 NRL formulary are used. 
-  subroutine construct_thermalization_terms()
-    
-    implicit none
+#endif
 
-  
-    ne_SI = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density
-    if (ne_SI < 1.d16) ne_SI = 1.d16 ! To prevent absurd numbers in the Coulomb log.
-  
-    if (with_impurities) then
-  
-      if (Te_corr_eV < 10.*Z_imp**2) then
-         lambda_e_imp = 23. - log((ne_SI*1.d-6)**0.5*Z_imp*Te_corr_eV**(-1.5))
-      else
-         lambda_e_imp = 24. - log((ne_SI*1.d-6)**0.5*Te_corr_eV**(-1.0))
-      endif
-      if (Te_corr_eV < 10.) then
-         lambda_e_bg  = 23. - log((ne_SI*1.d-6)**0.5*Te_corr_eV**(-1.5)) ! Assuming bg_charge is 1! 
-      else
-         lambda_e_bg  = 24. - log((ne_SI*1.d-6)**0.5*Te_corr_eV**(-1.0))
-      endif
-  
-      nu_e_imp = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*m_imp) ** 0.5                    &
-           * Z_eff_imp * (1.d14*central_density*rimp0_corr*m_i_over_m_imp) * lambda_e_imp &
-           / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*m_imp)                    &
-           / (EL_CHG * MU_ZERO * central_density * 1.d20)) ** 1.5
-  
-      nu_e_bg  = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*central_mass) ** 0.5             &
-           * (1.d14*central_density*(r0_corr-rimp0_corr)) * lambda_e_bg                   &
-           / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*central_mass)             &
-           / (EL_CHG * MU_ZERO * central_density * 1.d20)) ** 1.5 ! Assuming bg_charge is 1!
-  
-      if (nu_e_imp < 0.) nu_e_imp = 0.
-      if (nu_e_bg < 0.)  nu_e_bg  = 0.
-  
-      ! Converting the energy transfer rate from s^-1 to JOREK unit
-      t_norm   = sqrt(MU_ZERO * central_mass * ATOMIC_MASS_UNIT * central_density * 1.d20)
-      nu_e_imp = nu_e_imp * t_norm
-      nu_e_bg  = nu_e_bg * t_norm
-  
-      dTe_i    = (nu_e_imp + nu_e_bg) * (Ti0_corr - Te0_corr) * (r0_corr + alpha_e*rimp0_corr)
-  
-      ! Calculating the density and temperature derivative for amats
-      ! We negelect the Coulomb log's derivatives due to their smallness
-      dnu_e_imp_dTi   = -1.5*MASS_ELECTRON*nu_e_imp*dTi0_corr_dT/(MASS_ELECTRON*Ti0_corr+ATOMIC_MASS_UNIT*m_imp*Te0_corr)
-      dnu_e_imp_dTe   = -1.5*ATOMIC_MASS_UNIT*m_imp*nu_e_imp*dTe0_corr_dT/(MASS_ELECTRON*Ti0_corr+ATOMIC_MASS_UNIT*m_imp*Te0_corr) &
-                        + nu_e_imp*dZ_eff_imp_dT/max(Z_eff_imp,1d-8)
-  
-      dnu_e_imp_drhoimp = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*m_imp)**0.5                          &
-                          * Z_eff_imp*1.d14*central_density*drimp0_corr_dn*m_i_over_m_imp*lambda_e_imp &
-                          / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*m_imp)                  &
-                          / (EL_CHG*MU_ZERO*central_density*1.d20))**1.5
-      dnu_e_imp_drho    = 0.
-      dnu_e_imp_drhoimp = dnu_e_imp_drhoimp * t_norm
-      dnu_e_imp_drho    = dnu_e_imp_drho * t_norm
-  
-      dnu_e_bg_dTi = -1.5*MASS_ELECTRON*nu_e_bg*dTi0_corr_dT/(MASS_ELECTRON*Ti0_corr+ATOMIC_MASS_UNIT*central_mass*Te0_corr)
-      dnu_e_bg_dTe = -1.5*ATOMIC_MASS_UNIT*central_mass*nu_e_bg*dTe0_corr_dT/(MASS_ELECTRON*Ti0_corr+ATOMIC_MASS_UNIT*central_mass*Te0_corr)
-  
-      if (r0_corr-rimp0_corr <= 0.) then
-         dnu_e_bg_drhoimp = 0.
-         dnu_e_bg_drho    = 0.
-      else
-         dnu_e_bg_drhoimp = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*central_mass) ** 0.5       &
-                            * (1.d14*central_density*(-drimp0_corr_dn)) * lambda_e_bg          &
-                            / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*central_mass) &
-                            / (EL_CHG * MU_ZERO * central_density * 1.d20)) ** 1.5 ! Assuming bg_charge is 1!
-         dnu_e_bg_drho    = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*central_mass) ** 0.5       &
-                            * (1.d14*central_density*(dr0_corr_dn)) * lambda_e_bg              &
-                            / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*central_mass) &
-                            / (EL_CHG * MU_ZERO * central_density * 1.d20)) ** 1.5 ! Assuming bg_charge is 1!
-         dnu_e_bg_drhoimp = dnu_e_bg_drhoimp * t_norm
-         dnu_e_bg_drho    = dnu_e_bg_drho * t_norm
-      end if
-  
-      ddTe_i_dTi      = (dnu_e_imp_dTi+dnu_e_bg_dTi)*(Ti0_corr-Te0_corr)*(r0_corr+alpha_e*rimp0_corr) &
-           + (nu_e_imp + nu_e_bg) * dTi0_corr_dT * (r0_corr + alpha_e*rimp0_corr)
-      ddTe_i_dTe      = (dnu_e_imp_dTe+dnu_e_bg_dTe)*(Ti0_corr-Te0_corr)*(r0_corr + alpha_e*rimp0_corr) &
-           - (nu_e_imp + nu_e_bg) * dTe0_corr_dT * (r0_corr + alpha_e*rimp0_corr)                       &
-           + (nu_e_imp + nu_e_bg) * (Ti0_corr-Te0_corr) * dalpha_e_dT * rimp0_corr
-      ddTe_i_drhoimp  = (dnu_e_imp_drhoimp+dnu_e_bg_drhoimp)*(Ti0_corr-Te0_corr)*(r0_corr+alpha_e*rimp0_corr) &
-           + (nu_e_imp + nu_e_bg) * (Ti0_corr - Te0_corr) * alpha_e * drimp0_corr_dn
-      ddTe_i_drho     = (dnu_e_imp_drho+dnu_e_bg_drho)*(Ti0_corr-Te0_corr)*(r0_corr + alpha_e*rimp0_corr) &
-           + (nu_e_imp + nu_e_bg) * (Ti0_corr - Te0_corr) * dr0_corr_dn
-  
-      if (r0_corr+alpha_e*rimp0_corr < 0.) then
-        dTe_i          = 0.
-        ddTe_i_dTi     = 0.
-        ddTe_i_dTe     = 0.
-        ddTe_i_drhoimp = 0.
-        ddTe_i_drho    = 0.
-      end if
-  
-      dTi_e           = -dTe_i
-      ddTi_e_dTi      = -ddTe_i_dTi
-      ddTi_e_dTe      = -ddTe_i_dTe
-      ddTi_e_drhoimp  = -ddTe_i_drhoimp
-      ddTi_e_drho     = -ddTe_i_drho
-      
-    else ! i.e. when with_impurities==.f.
-    
-       Te_corr_eV     = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
-       dTe_corr_eV_dT = dTe0_corr_dT/(EL_CHG*MU_ZERO*central_density*1.d20)
-  
-       lambda_e_bg  = 23. - log((ne_SI*1.d-6)**0.5*Te_corr_eV**(-1.5)) ! Assuming bg_charge is 1! 
-       nu_e_bg      = 1.8d-19*(1.d6*MASS_ELECTRON*ATOMIC_MASS_UNIT*central_mass) ** 0.5       &
-                      * (1.d14*central_density*r0_corr) * lambda_e_bg                    &
-                      / (1.d3*(MASS_ELECTRON*Ti0_corr+Te0_corr*ATOMIC_MASS_UNIT*central_mass) &
-                      / (EL_CHG * MU_ZERO * central_density * 1.d20)) ** 1.5
-  
-       if (nu_e_bg < 0.)  nu_e_bg  = 0.
-  
-       ! Converting the energy transfer rate from s^-1 to JOREK unit
-       t_norm   = sqrt(MU_ZERO * central_mass * ATOMIC_MASS_UNIT * central_density * 1.d20)
-       nu_e_bg  = nu_e_bg * t_norm    
-  
-       dTe_i    = nu_e_bg * (Ti0_corr - Te0_corr)
-       dTi_e    = -dTe_i
-  
-       ! Calculating the density and temperature derivative for amats
-       ! We negelect the Coulomb log's derivatives due to their smallness
-  
-       dnu_e_bg_dTi    = -1.5*MASS_ELECTRON*nu_e_bg*dTi0_corr_dT / (MASS_ELECTRON*Ti0_corr + ATOMIC_MASS_UNIT*central_mass*Te0_corr)
-       dnu_e_bg_dTe    = -1.5*ATOMIC_MASS_UNIT*central_mass*nu_e_bg*dTe0_corr_dT &
-                         / (MASS_ELECTRON*Ti0_corr + ATOMIC_MASS_UNIT*central_mass*Te0_corr)
-  
-       dnu_e_bg_drho   = nu_e_bg * dr0_corr_dn / r0_corr
-  
-       ddTe_i_dTi      = dnu_e_bg_dTi  * (Ti0_corr - Te0_corr) + nu_e_bg
-       ddTe_i_dTe      = dnu_e_bg_dTe  * (Ti0_corr - Te0_corr) - nu_e_bg
-       ddTe_i_drho     = dnu_e_bg_drho * (Ti0_corr - Te0_corr)
-  
-       ddTi_e_dTi      = -ddTe_i_dTi
-       ddTi_e_dTe      = -ddTe_i_dTe
-       ddTi_e_drho     = -ddTe_i_drho
-    endif
-   
-  end subroutine construct_thermalization_terms
-  
-  
-  ! Subroutine which constructs the pressure field and its spatial derivatives
-  subroutine construct_pressure()
-  
-    implicit none
-    
-    if (with_impurities) then
-       
-       Pi0    = (r0+rimp0*alpha_i) * Ti0
-       Pi0_x  = (r0_x+rimp0_x*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_x
-       Pi0_y  = (r0_y+rimp0_y*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_y
-       Pi0_s  = (r0_s+rimp0_s*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_s
-       Pi0_t  = (r0_t+rimp0_t*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_t
-       Pi0_p  = (r0_p+rimp0_p*alpha_i) * Ti0 + (r0+rimp0*alpha_i) * Ti0_p
-       Pi0_ss = (r0_ss+rimp0_ss*alpha_i) * Ti0 + 2.d0 * (r0_s+rimp0_s*alpha_i) * Ti0_s + (r0+rimp0*alpha_i) * Ti0_ss
-       Pi0_tt = (r0_tt+rimp0_tt*alpha_i) * Ti0 + 2.d0 * (r0_t+rimp0_t*alpha_i) * Ti0_t + (r0+rimp0*alpha_i) * Ti0_tt
-       Pi0_st = (r0_st+rimp0_st*alpha_i) * Ti0 + (r0_t+rimp0_t*alpha_i) * Ti0_s + (r0_s+rimp0_s*alpha_i) * Ti0_t      &
-                + (r0+rimp0*alpha_i) * Ti0_st
-       Pi0_xx = (r0_xx+rimp0_xx*alpha_i) * Ti0 + 2.d0 * (r0_x+rimp0_x*alpha_i) * Ti0_x + (r0+rimp0*alpha_i) * Ti0_xx
-       Pi0_yy = (r0_yy+rimp0_yy*alpha_i) * Ti0 + 2.d0 * (r0_y+rimp0_y*alpha_i) * Ti0_y + (r0+rimp0*alpha_i) * Ti0_yy
-       Pi0_xy = (r0_xy+rimp0_xy*alpha_i) * Ti0 + (r0_y+rimp0_y*alpha_i) * Ti0_x + (r0_x+rimp0_x*alpha_i) * Ti0_y      &
-                + (r0+rimp0*alpha_i) * Ti0_xy
-  
-       Pe0    = (r0+rimp0*alpha_e) * Te0
-       Pe0_x  = (r0_x+rimp0_x*alpha_e) * Te0 + (r0+rimp0*alpha_e_bis) * Te0_x
-       Pe0_y  = (r0_y+rimp0_y*alpha_e) * Te0 + (r0+rimp0*alpha_e_bis) * Te0_y
-       Pe0_s  = (r0_s+rimp0_s*alpha_e) * Te0 + (r0+rimp0*alpha_e_bis) * Te0_s
-       Pe0_t  = (r0_t+rimp0_t*alpha_e) * Te0 + (r0+rimp0*alpha_e_bis) * Te0_t
-       Pe0_p  = (r0_p+rimp0_p*alpha_e) * Te0 + (r0+rimp0*alpha_e_bis) * Te0_p
-       Pe0_ss = (r0_ss+rimp0_ss*alpha_e) * Te0 + 2.d0 * (r0_s+rimp0_s*alpha_e_bis) * Te0_s + (r0+rimp0*alpha_e_bis) * Te0_ss &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * (Te0_s)**2.d0
-       Pe0_tt = (r0_tt+rimp0_tt*alpha_e) * Te0 + 2.d0 * (r0_t+rimp0_t*alpha_e_bis) * Te0_t + (r0+rimp0*alpha_e_bis) * Te0_tt &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * (Te0_t)**2.d0
-       Pe0_st = (r0_st+rimp0_st*alpha_e) * Te0 + (r0_t+rimp0_t*alpha_e_bis) * Te0_s + (r0_s+rimp0_s*alpha_e_bis) * Te0_t     &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * Te0_s * Te0_t + (r0+rimp0*alpha_e_bis) * Te0_st
-       Pe0_xx = (r0_xx+rimp0_xx*alpha_e) * Te0 + 2.d0 * (r0_x+rimp0_x*alpha_e_bis) * Te0_x + (r0+rimp0*alpha_e_bis) * Te0_xx &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * (Te0_x)**2.d0
-       Pe0_yy = (r0_yy+rimp0_yy*alpha_e) * Te0 + 2.d0 * (r0_y+rimp0_y*alpha_e_bis) * Te0_y + (r0+rimp0*alpha_e_bis) * Te0_yy &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * (Te0_y)**2.d0
-       Pe0_xy = (r0_xy+rimp0_xy*alpha_e) * Te0 + (r0_y+rimp0_y*alpha_e_bis) * Te0_x + (r0_x+rimp0_x*alpha_e_bis) * Te0_y     &
-                + rimp0 * (2.d0*dalpha_e_dT + d2alpha_e_dT2*Te0) * Te0_x * Te0_y + (r0+rimp0*alpha_e_bis) * Te0_xy
-  
-       P0     = Pi0 + Pe0
-       P0_x   = Pi0_x + Pe0_x
-       P0_y   = Pi0_y + Pe0_y
-       P0_s   = Pi0_s + Pe0_s
-       P0_t   = Pi0_t + Pe0_t
-       P0_p   = Pi0_p + Pe0_p
-       P0_ss  = Pi0_ss + Pe0_ss
-       P0_tt  = Pi0_tt + Pe0_tt
-       P0_st  = Pi0_st + Pe0_st
-       P0_xx  = Pi0_xx + Pe0_xx
-       P0_yy  = Pi0_yy + Pe0_yy
-       P0_xy  = Pi0_xy + Pe0_xy
-  
-    else ! i.e. when with_impurities==.f.
-       
-       Pi0    = r0    * Ti0
-       Pi0_x  = r0_x  * Ti0 + r0 * Ti0_x
-       Pi0_y  = r0_y  * Ti0 + r0 * Ti0_y
-       Pi0_s  = r0_s  * Ti0 + r0 * Ti0_s
-       Pi0_t  = r0_t  * Ti0 + r0 * Ti0_t
-       Pi0_p  = r0_p  * Ti0 + r0 * Ti0_p
-       Pi0_ss = r0_ss * Ti0 + 2.d0 * r0_s * Ti0_s + r0 * Ti0_ss
-       Pi0_tt = r0_tt * Ti0 + 2.d0 * r0_t * Ti0_t + r0 * Ti0_tt
-       Pi0_st = r0_st * Ti0 + r0_s * Ti0_t + r0_t * Ti0_s + r0 * Ti0_st
-       Pi0_xx = r0_xx * Ti0 + 2.d0 * r0_x * Ti0_x + r0 * Ti0_xx
-       Pi0_yy = r0_yy * Ti0 + 2.d0 * r0_y * Ti0_y + r0 * Ti0_yy
-       Pi0_xy = r0_xy * Ti0 + r0_x * Ti0_y + r0_y * Ti0_x + r0 * Ti0_xy
-  
-       Pe0    = r0    * Te0
-       Pe0_x  = r0_x  * Te0 + r0 * Te0_x
-       Pe0_y  = r0_y  * Te0 + r0 * Te0_y
-       Pe0_s  = r0_s  * Te0 + r0 * Te0_s
-       Pe0_t  = r0_t  * Te0 + r0 * Te0_t
-       Pe0_p  = r0_p  * Te0 + r0 * Te0_p
-       Pe0_ss = r0_ss * Te0 + 2.d0 * r0_s * Te0_s + r0 * Te0_ss
-       Pe0_tt = r0_tt * Te0 + 2.d0 * r0_t * Te0_t + r0 * Te0_tt
-       Pe0_st = r0_st * Te0 + r0_s * Te0_t + r0_t * Te0_s + r0 * Te0_st
-       Pe0_xx = r0_xx * Te0 + 2.d0 * r0_x * Te0_x + r0 * Te0_xx
-       Pe0_yy = r0_yy * Te0 + 2.d0 * r0_y * Te0_y + r0 * Te0_yy
-       Pe0_xy = r0_xy * Te0 + r0_x * Te0_y + r0_y * Te0_x + r0 * Te0_xy
-  
-       P0     = Pi0 + Pe0
-       P0_x   = Pi0_x + Pe0_x
-       P0_y   = Pi0_y + Pe0_y
-       P0_s   = Pi0_s + Pe0_s
-       P0_t   = Pi0_t + Pe0_t
-       P0_p   = Pi0_p + Pe0_p
-       P0_ss  = Pi0_ss + Pe0_ss
-       P0_tt  = Pi0_tt + Pe0_tt
-       P0_st  = Pi0_st + Pe0_st
-       P0_xx  = Pi0_xx + Pe0_xx
-       P0_yy  = Pi0_yy + Pe0_yy
-       P0_xy  = Pi0_xy + Pe0_xy
-  
-    end if
-       
-  end subroutine construct_pressure
-    
-  
-! Subroutine which calculates radiation rates
-subroutine construct_radiation_parameters()
+  end subroutine point_coefficients
 
-  use mod_impurity, only: nimp_bg_density, radiation_function_linear
-
-  implicit none
-  
-    ne_SI       = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density 
-    Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)       
-    Te_corr_eV  = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
-    frad_bg     = 0.
-    dfrad_bg_dT = 0.
-    ! --- Radiation from background impurity
-    if (use_imp_adas .or. with_impurities) then  ! use open adas by default
-  
-      do i_imp =1, n_adas
-        if (i_imp == index_main_imp) cycle
-        r_imp_bg = nimp_bg(i_imp)/(1.d20 * central_density) ! Background impurity density in JOREK units     
-        if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
-          Lrad_imp_bg = 0.0
-          dLrad_imp_bg_dT = 0.0
-          !call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),                         & 
-          !                               log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp_bg,dLrad_imp_bg_dT)
-          dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT            
-        else     
-          Lrad_imp_bg     = 0.
-          dLrad_imp_bg_dT = 0.
-        end if
-  
-        if (dLrad_imp_bg_dT/=dLrad_imp_bg_dT) then
-          write(*,*) "WARNING: dLrad_imp_bg_dT ", dLrad_imp_bg_dT
-          stop
-        end if
-  
-        frad_bg     = frad_bg + r_imp_bg * Lrad_imp_bg
-        dfrad_bg_dT = dfrad_bg_dT + r_imp_bg * dLrad_imp_bg_dT 
-  
-      end do
-  
-    else
-      ! if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
-      !   Arad_bg = 2.4d-31
-      !   Brad_bg = 20.
-      !   Crad_bg = 0.8
-      
-      !   frad_bg     = (2./3.)*(1./(central_mass*ATOMIC_MASS_UNIT))*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(1.5d0))            &
-      !                 *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-      
-      !   dfrad_bg_dT = -(1./3.)*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(0.5d0))*(1./EL_CHG)                               &
-      !                 *2.*(nimp_bg(1)*Arad_bg/Crad_bg**2.)*(log(Te_corr_eV)-log(Brad_bg))*(1./Te_corr_eV)*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-      ! else
-      !   write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
-      !   stop
-      ! end if 
-    end if
-    
-    ! --- Radiative function for the main impurity, using interpolation
-    Lrad     = 0.
-    dLrad_dT = 0.
-  
-    if (with_impurities) then     
-      if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. rimp0 > 0.d0) then
-        !call radiation_function_linear(imp_adas(index_main_imp),imp_cor(index_main_imp),log10(ne_SI), &
-        !                               log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad,dLrad_dT)
-        Lrad     = Lrad * m_i_over_m_imp
-        dLrad_dT = dLrad_dT * m_i_over_m_imp * dTe0_corr_dT
-      end if
-  
-      if (Lrad/=Lrad .or. dLrad_dT/=dLrad_dT .or. E_ion/=E_ion .or. dE_ion_dT/=dE_ion_dT) then
-        write(*,*) "WARNING: Lrad, dLrad_dT, E_ion/=E_ion, dE_ion_dT/=dE_ion_dT = ", &
-                             Lrad, dLrad_dT, E_ion, dE_ion_dT
-        stop
-      end if
-    end if
-    
-  end subroutine construct_radiation_parameters
-  
-  end subroutine element_matrix_fft
-  
-  
-  end module mod_elt_matrix_fft
+end module mod_elt_matrix_fft
   

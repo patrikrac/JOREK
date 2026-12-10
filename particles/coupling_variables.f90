@@ -87,4 +87,14 @@ module coupling_variables
   !> index of coupling variables specific to each impurity group
   integer :: ics_indices_kin(n_aux_var_max) = -1
 
+  ! Referenced by the weak form of the fluid models (device routine point_coefficients); updated on the
+  ! device by gpu_update_phys_module (core/mod_gpu.f90)
+  !$omp declare target (rho_idx_kin, mom_par_idx_kin, P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin)
+  !$omp declare target (PI_RR_idx_kin, PI_ZZ_idx_kin, PI_PHIPHI_idx_kin, PI_RZ_idx_kin, PI_RPHI_idx_kin, PI_ZPHI_idx_kin)
+#ifdef WITH_TiTe
+  !$omp declare target (E_Te_idx_kin, E_Ti_idx_kin)
+#else
+  !$omp declare target (E_idx_kin)
+#endif
+
 end module coupling_variables

@@ -170,6 +170,7 @@ module data_structure
 
   TYPE type_gpu_buffer
     logical                              :: allocated = .false.
+    integer                              :: n_batch_elms = 0  !< number of elements per batch the buffers hold
     real*8, dimension (:,:,:,:), pointer :: ELM_p
     real*8, dimension (:,:,:,:), pointer:: ELM_n
     real*8, dimension (:,:,:,:), pointer:: ELM_k
@@ -188,7 +189,33 @@ module data_structure
     real*8, dimension(:,:,:,:,:) , pointer :: delta_g, delta_s, delta_t
 
     real*8, dimension(:, :), pointer  :: synch_buff !> Only nessecary when coloring is false
+
+    real*8, dimension(:), pointer :: rhs_local => null()  !< right-hand side of the local matrix rows (construct_matrix)
   END TYPE type_gpu_buffer
+
+#ifdef USE_GPU
+  !> Tables of the GPU matrix assembly (construct_matrix) that depend only on the grid, the local elements
+  !! and the matrix structure. construct_matrix builds them on the host when they are not valid and keeps
+  !! them on the device; mod_gpu invalidates them whenever the grid or the matrix structure is
+  !! (re)initialised on the device. Local elements are numbered by their position in local_elms_grouped.
+  type type_gpu_assembly_tables
+    logical :: valid  = .false.
+    integer :: n_elms = 0          !< number of local elements
+    !> Position in a_mat%val of the block (row: vertex and degree, column: vertex and degree) of each local
+    !! element, indexed (column, row, element) with (vertex, degree) -> (vertex-1)*n_degrees + degree;
+    !! 0 = not assembled (row not local, element refined further, block not in the matrix structure)
+    integer(kind=int_all), dimension(:,:,:), allocatable :: block_position
+    !> Matrix index (node%index) of the row (vertex, degree) of each local element, 0 = not assembled
+    integer,               dimension(:,:),   allocatable :: row_index
+    !> treat_axis: slot of each local element in axis_basis, 0 = element without an axis node
+    integer,               dimension(:),     allocatable :: axis_slot
+    !> treat_axis: (n_degrees, n_degrees, vertex, slot) basis change of the degrees of freedom of the
+    !! vertices of the axis elements (Ptrans of transform_basis_for_axis_element)
+    real*8,                dimension(:,:,:,:), allocatable :: axis_basis
+    !> treat_axis: (vertex, slot) whether the basis change of the vertex differs from the identity
+    logical,               dimension(:,:),   allocatable :: axis_vertex
+  end type type_gpu_assembly_tables
+#endif
 
 
   !> One shard of a shattered pellet (or the complete pellet if unshattered)
@@ -272,7 +299,10 @@ module data_structure
   integer                                         , public :: nbthreads
   TYPE(type_thread_buffer), dimension(:), pointer  ,public :: thread_struct => NULL()
   TYPE(type_gpu_buffer)                            ,public :: gpu_struct
-  
+#ifdef USE_GPU
+  type(type_gpu_assembly_tables)                   ,public :: gpu_assembly
+#endif
+
 contains
 
   !> wrapper function for correctly initializing a node object
@@ -582,6 +612,9 @@ contains
     call tr_allocatep(gpu_struct%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_t",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
 
     !call tr_allocatep(gpu_struct%synch_buff, 1,n_tor*n_var*n_tor*n_var, 1, n_batch_elms, "synch_buff",CAT_MATELEM, pzeroing=.true., pgpu=.true.)
+
+    gpu_struct%n_batch_elms = n_batch_elms
+    gpu_struct%allocated    = .true.
   end subroutine new_gpu_buffer
 #endif
   
@@ -644,10 +677,42 @@ contains
     call tr_deallocatep(gpu_struct%delta_g,"delta_g",CAT_MATELEM, pgpu=.true.) 
     call tr_deallocatep(gpu_struct%delta_s,"delta_s",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%delta_t,"delta_t",CAT_MATELEM, pgpu=.true.)
+    call tr_deallocatep(gpu_struct%rhs_local,"rhs_local",CAT_DMATRIX, pgpu=.true.)
 
     !$omp target exit data map(delete: gpu_struct)
     call tr_unregister_mem(sizeof(gpu_struct),"gpu_struct",CAT_MATELEM)
+
+    gpu_struct%n_batch_elms = 0
+    gpu_struct%allocated    = .false.
   end subroutine del_gpu_buffer
+
+  !> Free the tables of the GPU matrix assembly (host and device) and mark them invalid
+  subroutine del_gpu_assembly_tables(tables)
+    type(type_gpu_assembly_tables), intent(inout) :: tables
+
+    if (allocated(tables%block_position)) then
+      !$omp target exit data map(delete: tables%block_position)
+      deallocate(tables%block_position)
+    end if
+    if (allocated(tables%row_index)) then
+      !$omp target exit data map(delete: tables%row_index)
+      deallocate(tables%row_index)
+    end if
+    if (allocated(tables%axis_slot)) then
+      !$omp target exit data map(delete: tables%axis_slot)
+      deallocate(tables%axis_slot)
+    end if
+    if (allocated(tables%axis_basis)) then
+      !$omp target exit data map(delete: tables%axis_basis)
+      deallocate(tables%axis_basis)
+    end if
+    if (allocated(tables%axis_vertex)) then
+      !$omp target exit data map(delete: tables%axis_vertex)
+      deallocate(tables%axis_vertex)
+    end if
+    tables%n_elms = 0
+    tables%valid  = .false.
+  end subroutine del_gpu_assembly_tables
 #endif
 
 end module data_structure

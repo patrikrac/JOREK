@@ -84,7 +84,8 @@ contains
       i0 = pc%istart(isplit); i1 = pc%ifinish(isplit)
 
 #ifdef USE_GPU
-      !$omp target update from(a_mat%val(i0:i1), a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
+      ! (only the values: construct_matrix writes irn and jcn on the host and copies them to the device)
+      !$omp target update from(a_mat%val(i0:i1))
 #endif
 
       ibufsize = sum(pc%send_counts(isplit,1:n_mpi))
@@ -391,10 +392,7 @@ use mod_parameters, only: n_var
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
 
-#ifdef USE_GPU
-      !$omp target update from(a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
-#endif
-
+    ! (irn and jcn are valid on the host also on the GPU path: construct_matrix writes them there)
     distribute_row = pc%mat%row_distributed.and.(.not.pc%mat%col_distributed)
     distribute_col = pc%mat%col_distributed.and.(.not.pc%mat%row_distributed)
 

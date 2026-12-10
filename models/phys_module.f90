@@ -33,6 +33,26 @@ module phys_module
   ! Dependence in corr_neg
   !$omp declare target (T_min_neg, corr_neg_temp_coef)
 
+  ! Referenced by the weak form of the fluid models (point_coefficients in models/model*/mod_elt_matrix_fft.f90,
+  ! a device routine). gpu_update_phys_module (core/mod_gpu.f90) has to update every one of them.
+  !$omp declare target (bootstrap, NEO, tauIC, Wdia, thermalization, use_sc, use_pellet, energy_teleported)
+  !$omp declare target (implicit_heat_source, constant_imp_source, normalized_velocity_profile, delta_n_convection)
+  !$omp declare target (visco_old_setup, visco_heating, visco_par, visco_par_num, visco_par_par, visco_par_heating)
+  !$omp declare target (tgnum_u, tgnum_rho, tgnum_T, tgnum_Ti, tgnum_Te, tgnum_vpar, tgnum_rhoimp)
+  !$omp declare target (D_perp_num, D_perp_num_tanh, D_perp_num_tanh_psin, D_perp_num_tanh_sig, Dn_perp_num)
+  !$omp declare target (D_prof_tot_neg_thresh, D_prof_imp_neg_thresh, D_par_imp, D_perp_imp)
+  !$omp declare target (num_d_perp_imp, num_d_perp_len_imp, num_d_perp_x_imp, num_d_perp_y_imp)
+  !$omp declare target (D_neutral_x, D_neutral_y, D_neutral_p)
+  !$omp declare target (ZK_perp_num, ZK_perp_num_tanh, ZK_perp_num_tanh_psin, ZK_perp_num_tanh_sig)
+  !$omp declare target (ZK_i_perp_num, ZK_i_perp_num_tanh, ZK_i_perp_num_tanh_psin, ZK_i_perp_num_tanh_sig)
+  !$omp declare target (ZK_e_perp_num, ZK_e_perp_num_tanh, ZK_e_perp_num_tanh_psin, ZK_e_perp_num_tanh_sig)
+  !$omp declare target (ZK_par_max, ZK_par_neg, ZK_par_neg_thresh, T_min_ZKpar, Ti_min_ZKpar, Te_min_ZKpar)
+  !$omp declare target (ZK_i_par, ZK_i_par_neg, ZK_i_par_neg_thresh, ZK_i_prof_neg, ZK_i_prof_neg_thresh)
+  !$omp declare target (ZK_e_par, ZK_e_par_neg, ZK_e_par_neg_thresh, ZK_e_prof_neg, ZK_e_prof_neg_thresh)
+  !$omp declare target (use_ZKperp_times_density, ZKperp_density_floor)
+  !$omp declare target (pellet_amplitude, pellet_R, pellet_Z, pellet_phi, pellet_radius, pellet_sig, pellet_length)
+  !$omp declare target (pellet_psi, pellet_delta_psi, pellet_theta, pellet_ellipse, pellet_density, pellet_particles)
+
   !> @name Various parameters
   real*8  :: eta                  !< Resistivity at plasma cener (normalized)
   real*8  :: eta_T_0              !< Initial resistivity

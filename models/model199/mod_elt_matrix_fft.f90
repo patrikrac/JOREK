@@ -2,55 +2,220 @@ module mod_elt_matrix_fft
     implicit none
     contains
 
-    subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                  ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
-                                  eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                  i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
+  !> Element matrices and right-hand sides of model 199, for a batch of elements (device path: one
+  !! GPU group, local_elms(batch_start+1 : batch_start+n_batch_elms)) or for one element (host path:
+  !! ielm_opt, one call per OpenMP thread):
+  !!  1. geometry, fields on all toroidal planes and the source functions at the Gauss points,
+  !!  2. for each toroidal plane: the weak-form coefficients at every Gauss point (point_coefficients,
+  !!     which holds all the physics of the model) and their contraction with the basis functions into
+  !!     the plane matrices ELM_p, ELM_n, ELM_k, ELM_kn and RHS_p, RHS_k (contract_plane),
+  !!  3. projection of the plane matrices onto the toroidal harmonics: FFT projection (ELM_apply_fft)
+  !!     for the global matrix, direct summation (project_harmonics) for few harmonics and for the
+  !!     harmonic matrices of the preconditioner (i_tor_min..i_tor_max).
+  !! See mod_elt_matrix_contract for the coefficient form.
+  subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
+                                ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
+                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
+                                i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
+#include "mod_parameters.h"
+    use mod_parameters,          only: n_var
+    use gauss,                   only: n_gauss
+    use phys_module,             only: tstep, tstep_prev, time_evol_theta, time_evol_zeta, n_tor_fft_thresh, &
+                                       keep_current_prof, gamma
+    use mod_sources,             only: sources
+    use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, gauss_point_data, contract_plane, project_harmonics
+#ifdef USE_GPU
+    use mod_elm_apply_fft_gpu,   only: ELM_apply_fft
+#else
+    use mod_elm_apply_fft,       only: ELM_apply_fft
+#endif
+    implicit none
+
+    integer, parameter :: n_basis   = n_vertex_max*n_degrees   !< basis functions of an element
+    integer, parameter :: nb        = n_basis*n_var            !< rows of a plane matrix
+    integer, parameter :: kinds_199 = 4                        !< no d2/dphi2 terms: ELM_pnn is not used
+
+    integer, dimension(:), pointer      :: local_elms
+    integer,                intent(in)  :: max_batch_size, n_batch_elms, batch_start
+    logical,                intent(in)  :: xpoint2
+    integer,                intent(in)  :: xcase2
+    real*8,                 intent(in)  :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
+    real*8, dimension(n_tor*nb, n_tor*nb, max_batch_size) :: ELM
+    real*8, dimension(n_tor*nb, max_batch_size)           :: RHS
+    real*8, dimension(n_plane, nb, nb, max_batch_size)    :: ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn
+    real*8, dimension(n_plane, nb, max_batch_size)        :: RHS_p, RHS_k
+    real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
+    real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: delta_g, delta_s, delta_t
+    integer,                intent(in)  :: i_tor_min, i_tor_max
+    logical,                intent(in)  :: harmonic_matrix
+    integer, optional,      intent(in)  :: ielm_opt
+
+    ! --- Gauss-point data of the batch
+    integer :: ielm_batch(n_batch_elms)
+    real*8, allocatable, dimension(:,:)       :: basis_size
+    real*8, allocatable, dimension(:)         :: h_e
+    real*8, allocatable, dimension(:,:,:)     :: x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt
+    real*8, allocatable, dimension(:,:,:,:,:) :: eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
+    real*8, allocatable, dimension(:,:,:)     :: current_source, particle_source, heat_source
+    ! --- Weak-form coefficients of one plane
+    real*8, allocatable :: coef(:,:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
+
+    integer :: ife, ms, mt, mp, ia
+    logical :: use_fft
+    real*8  :: theta, zeta
+
+#ifdef USE_GPU
+    do ife = 1, n_batch_elms
+      ielm_batch(ife) = local_elms(batch_start + ife)
+    end do
+#else
+    ielm_batch(1) = ielm_opt
+#endif
+
+    gamma = 5.d0 / 3.d0
+#ifdef USE_GPU
+    ! (gamma is declare target: only an update transfers it)
+    !$omp target update to(gamma)
+#endif
+
+    ! --- Time integration (theta scheme; zeta corrected for a variable time step)
+    theta = time_evol_theta
+    zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
+
+    allocate(basis_size(n_basis, n_batch_elms), h_e(n_batch_elms))
+    allocate(x_g (n_gauss, n_gauss, n_batch_elms), x_s (n_gauss, n_gauss, n_batch_elms), x_t (n_gauss, n_gauss, n_batch_elms), &
+             x_ss(n_gauss, n_gauss, n_batch_elms), x_st(n_gauss, n_gauss, n_batch_elms), x_tt(n_gauss, n_gauss, n_batch_elms), &
+             y_g (n_gauss, n_gauss, n_batch_elms), y_s (n_gauss, n_gauss, n_batch_elms), y_t (n_gauss, n_gauss, n_batch_elms), &
+             y_ss(n_gauss, n_gauss, n_batch_elms), y_st(n_gauss, n_gauss, n_batch_elms), y_tt(n_gauss, n_gauss, n_batch_elms))
+    allocate(eq_spp(n_plane, n_var, n_gauss, n_gauss, n_batch_elms), eq_tpp(n_plane, n_var, n_gauss, n_gauss, n_batch_elms), &
+             eq_aux_g(n_plane, 0, n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, 0, n_gauss, n_gauss, n_batch_elms),   &
+             eq_aux_t(n_plane, 0, n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, 0, n_gauss, n_gauss, n_batch_elms))
+    allocate(current_source(n_gauss, n_gauss, n_batch_elms), particle_source(n_gauss, n_gauss, n_batch_elms), &
+             heat_source   (n_gauss, n_gauss, n_batch_elms))
+    allocate(coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms), &
+             coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms))
+
+#ifdef USE_GPU
+    !$omp target data map(to: ielm_batch) &
+    !$omp   map(alloc: basis_size, h_e, x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,       &
+    !$omp              eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p,                                    &
+    !$omp              current_source, particle_source, heat_source, coef, coef_rhs)
+#endif
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 1. Gauss-point data: geometry, fields (no auxiliary fields in this model), sources
+    ! ------------------------------------------------------------------------------------------------
+    call gauss_point_data(n_batch_elms, max_batch_size, 0, ielm_batch, basis_size, h_e,          &
+                          x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,     &
+                          eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,          &
+                          delta_g, delta_s, delta_t, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p)
+
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do collapse(3)
+#endif
+    do ife = 1, n_batch_elms
+      do mt = 1, n_gauss
+        do ms = 1, n_gauss
+          current_source(ms,mt,ife) = 0.d0
+          if (keep_current_prof) &
+            call current(xpoint2, xcase2, x_g(ms,mt,ife), y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt,ife), psi_axis, psi_bnd, &
+                         current_source(ms,mt,ife))
+          call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt,ife), psi_axis, psi_bnd, &
+                       particle_source(ms,mt,ife), heat_source(ms,mt,ife))
+        end do
+      end do
+    end do
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 2. Plane matrices: weak-form coefficients at the Gauss points, contracted with the basis functions
+    ! ------------------------------------------------------------------------------------------------
+    do mp = 1, n_plane
+#ifdef USE_GPU
+      !$omp target teams distribute parallel do collapse(4)
+#endif
+      do ife = 1, n_batch_elms
+        do mt = 1, n_gauss
+          do ms = 1, n_gauss
+            do ia = 1, n_ref
+              call point_coefficients(ife, ms, mt, mp, ia, n_batch_elms, max_batch_size, theta, zeta, xpoint2, &
+                                      x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,        &
+                                      eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t,  &
+                                      current_source, particle_source, heat_source, coef, coef_rhs)
+            end do
+          end do
+        end do
+      end do
+#ifdef USE_GPU
+      !$omp end target teams distribute parallel do
+#endif
+      call contract_plane(mp, n_batch_elms, max_batch_size, kinds_199, basis_size, coef, coef_rhs, &
+                          ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k)
+    end do
+
+    ! ------------------------------------------------------------------------------------------------
+    ! 3. Projection onto the toroidal harmonics
+    ! ------------------------------------------------------------------------------------------------
+    use_fft = (i_tor_min == 1) .and. (i_tor_max == n_tor) .and. (n_tor > n_tor_fft_thresh)
+    if (use_fft) then
+#ifdef USE_GPU
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
+                         with_pnn=.false.)
+#else
+      ELM(:,:,1:n_batch_elms) = 0.d0   ! (the host projection adds)
+      RHS(:,1:n_batch_elms)   = 0.d0
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
+#endif
+    else
+      call project_harmonics(n_batch_elms, max_batch_size, i_tor_min, i_tor_max, kinds_199, &
+                             ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, ELM, RHS)
+    end if
+
+#ifdef USE_GPU
+    !$omp end target data
+#endif
+
+  end subroutine element_matrix_fft
+
+
+  !> The physics of model 199: the coefficients of the linearised weak form at the Gauss point (ms, mt)
+  !! of batch element ife on toroidal plane mp, for the test reference value ia and all trial reference
+  !! values (see mod_elt_matrix_contract):
+  !!   coef(ib, ia, ms, mt, r, c, kind, ife)  from amat_<r><c>, amat_<r><c>_n, _k, _kn
+  !!   coef_rhs(ia, ms, mt, r, kind, ife)     from rhs_ij_<r>, rhs_ij_<r>_k
+  !! The test and trial functions are probed with unit reference values, everything else is the weak
+  !! form as written. Shared by the host and the device path.
+  subroutine point_coefficients(ife, ms, mt, mp, ia, n_batch_elms, max_batch_size, theta, zeta, xpoint2, &
+                                x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,        &
+                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t,  &
+                                current_source, particle_source, heat_source, coef, coef_rhs)
 #include "mod_parameters.h"
       use constants
       use mod_parameters
-      use data_structure
       use gauss
-      use basis_at_gaussian
       use phys_module
-      use nodes_elements
-      use tr_module
       use diffusivities, only: get_dperp, get_zkperp
       use corr_neg
       use equil_info, only : get_psi_n
-      use mod_sources
-#ifdef USE_GPU
-      use mod_elm_apply_fft_gpu, only: ELM_apply_fft
-#else
-      use mod_elm_apply_fft, only: ELM_apply_fft
-#endif
-    
-      use omp_lib
-    
+      use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, ref_g, ref_s, ref_t, ref_ss, ref_st, ref_tt
       implicit none
-    
-      ! Input parameters
-      integer, optional, intent(in)       :: ielm_opt   !< element index (host path: one element per call)
+#ifdef USE_GPU
+      !$omp declare target
+#endif
 
-      integer, dimension(:), pointer      :: local_elms
-      integer                             :: max_batch_size, n_batch_elms
-      integer                             :: batch_start 
-    
-#define DIM0 n_tor*n_vertex_max*n_degrees*n_var
-    
-      real*8, dimension (DIM0,DIM0, max_batch_size)       :: ELM
-      real*8, dimension (DIM0, max_batch_size)            :: RHS
-      integer                , intent(in) :: i_tor_min, i_tor_max
-      logical                 , intent(in) :: harmonic_matrix
-    
-      ! Local parameters
-      integer    :: ielm, inode
-    
-      integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
-      integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, kl1, kl2, kl3, kl4, kl5, kl6
-      real*8     :: wst, xjac, xjac_x, xjac_y, xjac_s, xjac_t, BigR, r2, phi, eps_cyl
+      ! --- Point, probe and batch layout
+      integer, intent(in) :: ife                !< batch entry
+      integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
+      integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
+      integer, intent(in) :: n_batch_elms, max_batch_size
+      real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms)
+      real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
+
+      ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
+      real*8     :: hv(n_ref), hp(n_ref)
+      integer    :: ib
+      real*8     :: xjac, xjac_x, xjac_y, xjac_s, xjac_t, BigR, r2, phi, eps_cyl
       real*8     :: current_source(n_gauss,n_gauss,n_batch_elms),particle_source(n_gauss,n_gauss,n_batch_elms),heat_source(n_gauss,n_gauss,n_batch_elms)
-      real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2), dj_dpsi, dj_dz
+      real*8     :: dj_dpsi, dj_dz
       real*8     :: Bgrad_rho_star,     Bgrad_rho,     Bgrad_T_star,  Bgrad_T, BB2
       real*8     :: Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, BB2_psi
       real*8     :: Bgrad_rho_rho_n, Bgrad_T_T_n, Bgrad_rho_k_star, Bgrad_T_k_star
@@ -79,17 +244,7 @@ module mod_elt_matrix_fft
       logical    :: xpoint2
     
     
-#define DIM1 n_plane
-#define DIM2 n_vertex_max*n_var*n_degrees
-    
-      real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_p
-      real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_n
-      real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_k
-      real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_kn
-      real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_p
-      real*8, dimension(DIM1, DIM2, max_batch_size)       :: RHS_k
-      real*8, dimension(DIM1, DIM2, DIM2, max_batch_size) :: ELM_pnn
-    
+      ! --- Gauss-point data of the batch (see element_matrix_fft)
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_g, x_s, x_t
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_ss, x_st, x_tt
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: y_g, y_s, y_t
@@ -100,252 +255,9 @@ module mod_elt_matrix_fft
       real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_ss, eq_st, eq_tt
       real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
 
-      real*8  :: wgauss_copy(n_gauss)
 
-
-      if (present(ielm_opt)) ielm = ielm_opt
-
-      gamma = 5.d0 / 3.d0
-#ifdef USE_GPU
-      ! gamma is declare target: a map clause would not transfer it
-      !$omp target update to(gamma)
-#endif
-    
-      ! --- Take time evolution parameters from phys_module
-      theta = time_evol_theta
-      !zeta  = time_evol_zeta
-      ! change zeta for variable dt
-      zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
-    
-      current_source  = 0.d0
-      particle_source = 0.d0
-      heat_source     = 0.d0
-
-      wgauss_copy = Wgauss
-
-#ifdef USE_GPU
-    !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss,:n_batch_elms), particle_source(:n_gauss,:n_gauss,:n_batch_elms), heat_source(:n_gauss,:n_gauss,:n_batch_elms), &
-    !$omp                   theta, zeta) &
-    !$omp             map(alloc: x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
-    !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
-#endif  
-
-#ifdef USE_GPU  
-      !$omp target teams distribute parallel do collapse(2) map(to: RHS(:,:), ELM(:,:,:))
-#endif
-      do ife = 1,n_batch_elms
-        do i = 1, n_tor*n_vertex_max*n_degrees*n_var
-          RHS(i,ife) = 0.d0
-          do j = 1, n_tor*n_vertex_max*n_degrees*n_var
-            ELM(i, j, ife) = 0.d0
-          enddo
-        enddo
-      enddo
-#ifdef USE_GPU
-      !$omp end target teams distribute parallel do
-#endif
-        
-#ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(3) map(to: RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:))
-#endif 
-      do ife = 1,n_batch_elms
-        do mp = 1, n_plane
-          do i=1,n_vertex_max*n_var*n_degrees
-            RHS_p(mp,i,ife) = 0.d0
-            RHS_k(mp,i,ife) = 0.d0
-            do j=1, n_vertex_max*n_var*n_degrees
-              ELM_p(mp,i,j,ife) = 0.d0
-              ELM_n(mp,i,j,ife) = 0.d0
-              ELM_k(mp,i,j,ife) = 0.d0
-              ELM_kn(mp,i,j,ife) = 0.d0
-            enddo
-          enddo
-        enddo
-      enddo
-#ifdef USE_GPU
-      !$omp end target teams distribute parallel do
-#endif
-    
-#ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
-#endif
-      do ife = 1,n_batch_elms
-        do ms=1, n_gauss
-          do mt=1, n_gauss
-            do mp=1,n_plane
-              do k=1,n_var
-                x_g(ms,mt,ife)  = 0.d0; x_s(ms,mt,ife)  = 0.d0; x_t(ms,mt,ife)  = 0.d0; x_st(ms,mt,ife)  = 0.d0; x_ss(ms,mt,ife)  = 0.d0; x_tt(ms,mt,ife)  = 0.d0;
-                y_g(ms,mt,ife)  = 0.d0; y_s(ms,mt,ife)  = 0.d0; y_t(ms,mt,ife)  = 0.d0; y_st(ms,mt,ife)  = 0.d0; y_ss(ms,mt,ife)  = 0.d0; y_tt(ms,mt,ife)  = 0.d0;
-    
-                eq_g(mp,k,ms,mt,ife) = 0.d0; eq_s(mp,k,ms,mt,ife) = 0.d0; eq_t(mp,k,ms,mt,ife) = 0.d0; eq_st(mp,k,ms,mt,ife) = 0.d0; eq_ss(mp,k,ms,mt,ife) = 0.d0; eq_tt(mp,k,ms,mt,ife) = 0.d0; eq_p(mp,k,ms,mt,ife) = 0.d0;
-                delta_g(mp,k,ms,mt,ife) = 0.d0; delta_s(mp,k,ms,mt,ife) = 0.d0; delta_t(mp,k,ms,mt,ife) = 0.d0
-              enddo
-            enddo
-          enddo
-        enddo
-      enddo
-#ifdef USE_GPU
-      !$omp end target teams distribute parallel do
-#endif
-
-
-#ifdef USE_GPU
-      !$omp target teams distribute private(ife, ielm, inode, i, j, ms, mt, mp, k, in) &
-      !$omp                               map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), Z_xpoint(:))
-#endif
-      do ife = 1, n_batch_elms
-
-        ! --- Element and nodes from the (device resident) SoA lists
-#ifdef USE_GPU
-        ielm = local_elms(batch_start+ife)
-#endif
-
-        do i=1,n_vertex_max
-          inode = element_list_SoA%vertex(ielm, i)
-          do j=1,n_degrees
-#ifdef USE_GPU
-            !$omp parallel do simd collapse(2)
-#endif
-            do ms=1, n_gauss
-              do mt=1, n_gauss
-
-                x_g(ms,mt,ife)  = x_g(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
-                x_s(ms,mt,ife)  = x_s(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
-                x_t(ms,mt,ife)  = x_t(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
-                x_ss(ms,mt,ife) = x_ss(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
-                x_st(ms,mt,ife) = x_st(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
-                x_tt(ms,mt,ife) = x_tt(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
-
-                y_g(ms,mt,ife)  = y_g(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
-                y_s(ms,mt,ife)  = y_s(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
-                y_t(ms,mt,ife)  = y_t(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
-                y_ss(ms,mt,ife) = y_ss(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
-                y_st(ms,mt,ife) = y_st(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
-                y_tt(ms,mt,ife) = y_tt(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
-
-              enddo
-            enddo
-#ifdef USE_GPU
-            !$omp parallel do simd collapse(4)
-#endif
-            do ms=1, n_gauss
-              do mt=1, n_gauss
-
-                do mp=1,n_plane
-
-                  do k=1,n_var
-
-                    do in=1,n_tor
-
-                      eq_g(mp,k,ms,mt, ife) = eq_g(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ(in,mp)
-
-                      eq_s(mp,k,ms,mt, ife) = eq_s(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
-
-                      eq_t(mp,k,ms,mt, ife) = eq_t(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
-
-                      eq_p(mp,k,ms,mt, ife) = eq_p(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
-
-                      eq_ss(mp,k,ms,mt,ife) = eq_ss(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
-                      eq_st(mp,k,ms,mt,ife) = eq_st(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
-                      eq_tt(mp,k,ms,mt,ife) = eq_tt(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
-
-                      delta_g(mp,k,ms,mt,ife) = delta_g(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                      delta_s(mp,k,ms,mt,ife) = delta_s(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                      delta_t(mp,k,ms,mt,ife) = delta_t(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-
-                    enddo
-
-                  enddo
-
-                enddo
-
-              enddo
-            enddo
-          enddo
-        enddo
-
-        ! --- Sources at the Gauss points (after the interpolation over all nodes and degrees)
-#ifdef USE_GPU
-        !$omp parallel do collapse(2)
-#endif
-        do ms=1, n_gauss
-          do mt=1, n_gauss
-            if (keep_current_prof) &
-              call current(xpoint2, xcase2, x_g(ms,mt, ife),y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,current_source(ms,mt,ife))
-
-            call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,particle_source(ms,mt,ife),heat_source(ms,mt,ife))
-          enddo
-        enddo
-      enddo
-#ifdef USE_GPU
-      !$omp end target teams distribute
-#endif
-    
-      !changes deltas for variable time steps
-#ifdef USE_GPU
-      !$omp target teams distribute parallel do collapse(5) shared(tstep, tstep_prev) map(to: delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:))
-#endif
-      do ife = 1,n_batch_elms
-        do i = 1,n_plane
-          do j= 1,n_var
-            do ms = 1,n_gauss
-              do mt = 1,n_gauss
-                    delta_g(i,j,ms,mt,ife) = delta_g(i,j,ms,mt,ife) * tstep / tstep_prev
-                    delta_s(i,j,ms,mt,ife) = delta_s(i,j,ms,mt,ife) * tstep / tstep_prev
-                    delta_t(i,j,ms,mt,ife) = delta_t(i,j,ms,mt,ife) * tstep / tstep_prev
-              enddo
-            enddo
-          enddo
-        enddo
-      enddo
-#ifdef USE_GPU
-      !$omp end target teams distribute parallel do
-#endif
-  
-    
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(4) map(to: &
-  !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
-  !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) &
-  !$omp                               private(ielm, &
-  !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
-  !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
-  !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
-  !$omp                               w0_xx, w0_yy, w0_xy, r0, r0_x, r0_y, r0_p, r0_s, r0_t, r0_hat, r0_x_hat, r0_y_hat, &
-  !$omp                               T0, T0_x, T0_y, T0_p, T0_s, T0_t, P0, P0_x, P0_y, P0_s, P0_t, delta_u_x, delta_u_y, &
-  !$omp                               eta_T, deta_dT, d2eta_d2T, eta_T_ohm, deta_dT_ohm, visco_T, dvisco_dT, psi_norm, D_prof, D_par_local, ZK_prof, &
-  !$omp                               index_ij, v, v_x, v_y, v_s, v_t, v_p, v_ss, v_tt, v_st, v_xx, v_yy, v_xy, &
-  !$omp                               Bgrad_rho_star, Bgrad_rho_k_star, Bgrad_rho, Bgrad_T_star, Bgrad_T_k_star, Bgrad_T, &
-  !$omp                               BB2, rhs_ij_1, rhs_ij_2, rhs_ij_4, rhs_ij_5, rhs_ij_5_k, rhs_ij_6, rhs_ij_6_k, &
-  !$omp                               ij1, ij2, ij3, ij4, ij5, ij6, &
-  !$omp                               k, l, psi, psi_x, psi_y, psi_p, psi_s, psi_t, psi_ss, psi_tt, psi_st, psi_xx, psi_yy, &
-  !$omp                               u, u_x, u_y, u_p, u_s, u_t, w_xx, w_yy, rho_hat, rho_x_hat, rho_y_hat, index_kl, &
-  !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
-  !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
-  !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
-  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6, &
-  !$omp                               rhs_ij_3, zj, zj_x, zj_y, zj_p, zj_s, zj_t, w, w_x, w_y, w_p, w_s, w_t, &
-  !$omp                               rho, rho_x, rho_y, rho_p, rho_s, rho_t, T, T_x, T_y, T_p, T_s, T_t)
-#endif
-  do ife = 1,n_batch_elms
-    do mp = 1, n_plane          
-      do i=1,n_vertex_max
-        do j=1,n_degrees
-#ifdef USE_GPU
-          ielm = local_elms(batch_start+ife)
-#endif
-    
-          !--------------------------------------------------- sum over the Gaussian integration points
-          do ms=1, n_gauss
-      
-            do mt=1, n_gauss
-      
-              wst = wgauss_copy(ms)*wgauss_copy(mt)
-      
-              xjac    = x_s(ms,mt, ife)*y_t(ms,mt,ife)  - x_t(ms,mt,ife)*y_s(ms,mt,ife)
+              ! --- Geometry at the Gauss point
+              xjac    =x_s(ms,mt, ife)*y_t(ms,mt,ife)  - x_t(ms,mt,ife)*y_s(ms,mt,ife)
       
               xjac_x  = (x_ss(ms,mt,ife)*y_t(ms,mt,ife)**2 - y_ss(ms,mt,ife)*x_t(ms,mt,ife)*y_t(ms,mt,ife) - 2.d0*x_st(ms,mt,ife)*y_s(ms,mt,ife)*y_t(ms,mt,ife)   &
               + y_st(ms,mt,ife)*(x_s(ms,mt,ife)*y_t(ms,mt,ife) + x_t(ms,mt,ife)*y_s(ms,mt,ife))                                               &
@@ -490,21 +402,22 @@ module mod_elt_matrix_fft
                 endif
               endif
       
-              ! === i=1,n_vertex_max; j=1,n_degrees ===
-      
-              index_ij = n_var*n_degrees*(i-1) + n_var * (j-1) + 1   ! index in the ELM matrix
+              ! --- Test function: reference value ia set to one, the others zero. The toroidal
+              ! --- derivative v_p enters through the kind (amat_*_k, amat_*_kn, rhs_ij_*_k).
+              hv(:)  = 0.d0
+              hv(ia) = 1.d0
 
-              v   =  H(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
-              v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac
-              v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac
+              v   = hv(ref_g)
+              v_x = (  y_t(ms,mt,ife) * hv(ref_s) - y_s(ms,mt,ife) * hv(ref_t) ) / xjac
+              v_y = (- x_t(ms,mt,ife) * hv(ref_s) + x_s(ms,mt,ife) * hv(ref_t) ) / xjac
 
-              v_s = h_s(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
-              v_t = h_t(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
-              v_p = H(i,j,ms,mt)   * element_list_SoA%size(ielm,i,j)
+              v_s = hv(ref_s)
+              v_t = hv(ref_t)
+              v_p = hv(ref_g)
 
-              v_ss = h_ss(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) 
-              v_tt = h_tt(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) 
-              v_st = h_st(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
+              v_ss = hv(ref_ss)
+              v_tt = hv(ref_tt)
+              v_st = hv(ref_st)
 
               v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2  &
               + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
@@ -570,38 +483,35 @@ module mod_elt_matrix_fft
               rhs_ij_6_k = - (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_T * xjac * tstep &
               - ZK_prof * BigR * (                + v_p*T0_p /BigR**2 )  * xjac * tstep
 
-              ij1 = index_ij
-              ij2 = index_ij + 1
-              ij3 = index_ij + 2
-              ij4 = index_ij + 3
-              ij5 = index_ij + 4
-              ij6 = index_ij + 5
-              
-              RHS_p(mp,ij1, ife) = RHS_p(mp,ij1, ife) + rhs_ij_1 * wst
-              RHS_p(mp,ij2, ife) = RHS_p(mp,ij2, ife) + rhs_ij_2 * wst
-              RHS_p(mp,ij3, ife) = RHS_p(mp,ij3, ife) + rhs_ij_3 * wst
-              RHS_p(mp,ij4, ife) = RHS_p(mp,ij4, ife) + rhs_ij_4 * wst
-              RHS_p(mp,ij5, ife) = RHS_p(mp,ij5, ife) + rhs_ij_5 * wst
-              RHS_p(mp,ij6, ife) = RHS_p(mp,ij6, ife) + rhs_ij_6 * wst
+              ! --- Right-hand side coefficients of test reference value ia
+              coef_rhs(ia, ms, mt, :, :, ife) = 0.d0
+              coef_rhs(ia, ms, mt, 1, 1, ife) = rhs_ij_1
+              coef_rhs(ia, ms, mt, 2, 1, ife) = rhs_ij_2
+              coef_rhs(ia, ms, mt, 3, 1, ife) = rhs_ij_3
+              coef_rhs(ia, ms, mt, 4, 1, ife) = rhs_ij_4
+              coef_rhs(ia, ms, mt, 5, 1, ife) = rhs_ij_5
+              coef_rhs(ia, ms, mt, 6, 1, ife) = rhs_ij_6
+              coef_rhs(ia, ms, mt, 5, 2, ife) = rhs_ij_5_k
+              coef_rhs(ia, ms, mt, 6, 2, ife) = rhs_ij_6_k
 
-              RHS_k(mp,ij5, ife) = RHS_k(mp,ij5, ife) + rhs_ij_5_k * wst
-              RHS_k(mp,ij6, ife) = RHS_k(mp,ij6, ife) + rhs_ij_6_k * wst
-                    
-              do k=1,n_vertex_max
-  
-                  do l=1,n_degrees
-  
-                    psi   = H(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
-  
-                    psi_x = (   y_t(ms,mt, ife) * h_s(k,l,ms,mt) - y_s(ms,mt, ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l)
-                    psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l)
-  
-                    psi_p = H(k,l,ms,mt)   * element_list_SoA%size(ielm,k,l)
-                    psi_s = h_s(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
-                    psi_t = h_t(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
-                    psi_ss = h_ss(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
-                    psi_tt = h_tt(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
-                    psi_st = h_st(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
+              ! --- Trial function: reference value ib set to one, the others zero. The toroidal
+              ! --- derivative psi_p enters through the kind (amat_*_n, amat_*_kn).
+              do ib = 1, n_ref
+
+                    hp(:)  = 0.d0
+                    hp(ib) = 1.d0
+
+                    psi   = hp(ref_g)
+
+                    psi_x = (   y_t(ms,mt,ife) * hp(ref_s) - y_s(ms,mt,ife) * hp(ref_t) ) / xjac
+                    psi_y = ( - x_t(ms,mt,ife) * hp(ref_s) + x_s(ms,mt,ife) * hp(ref_t) ) / xjac
+
+                    psi_p  = hp(ref_g)
+                    psi_s  = hp(ref_s)
+                    psi_t  = hp(ref_t)
+                    psi_ss = hp(ref_ss)
+                    psi_tt = hp(ref_tt)
+                    psi_st = hp(ref_st)
   
                     psi_xx = (psi_ss * y_t(ms,mt, ife)**2 - 2.d0*psi_st * y_s(ms,mt, ife)*y_t(ms,mt, ife) + psi_tt * y_s(ms,mt, ife)**2  &
                     + psi_s * (y_st(ms,mt, ife)*y_t(ms,mt, ife) - y_tt(ms,mt, ife)*y_s(ms,mt, ife) )                              &
@@ -626,9 +536,7 @@ module mod_elt_matrix_fft
                     rho_hat   = BigR**2 * rho
                     rho_x_hat = 2.d0 * BigR * BigR_x  * rho + BigR**2 * rho_x
                     rho_y_hat = BigR**2 * rho_y
-  
-                    index_kl = n_var*n_degrees*(k-1) + n_var * (l-1) + 1   ! index in the ELM matrix
-  
+
                     !------------------------------------------------------------ equation 1
                     amat_11 = v * psi / BigR * xjac * (1.d0+zeta)                                             &
                     - v * (psi_s * u0_t - psi_t * u0_s)                              * theta * tstep
@@ -738,88 +646,49 @@ module mod_elt_matrix_fft
                     + ZK_prof * BigR   * (v_p*T_p /BigR**2 )                       * xjac * theta * tstep
   
   
-                    kl1 = index_kl
-                    kl2 = index_kl + 1
-                    kl3 = index_kl + 2
-                    kl4 = index_kl + 3
-                    kl5 = index_kl + 4
-                    kl6 = index_kl + 5
-  
-                    ELM_p(mp,ij1,kl1, ife)  =  ELM_p(mp,ij1,kl1, ife) + wst * amat_11
-                    ELM_n(mp,ij1,kl2, ife)  =  ELM_n(mp,ij1,kl2, ife) + wst * amat_12_n
-  
-                    ELM_p(mp,ij1,kl2, ife)  =  ELM_p(mp,ij1,kl2, ife) + wst * amat_12
-                    ELM_p(mp,ij1,kl3, ife)  =  ELM_p(mp,ij1,kl3, ife) + wst * amat_13
-                    ELM_p(mp,ij1,kl6, ife)  =  ELM_p(mp,ij1,kl6, ife) + wst * amat_16
-  
-  
-                    ELM_p(mp,ij2,kl1, ife)  =  ELM_p(mp,ij2,kl1, ife) + wst * amat_21
-                    ELM_p(mp,ij2,kl2, ife)  =  ELM_p(mp,ij2,kl2, ife) + wst * amat_22
-                    ELM_p(mp,ij2,kl3, ife)  =  ELM_p(mp,ij2,kl3, ife) + wst * amat_23
-                    ELM_n(mp,ij2,kl3, ife)  =  ELM_n(mp,ij2,kl3, ife) + wst * amat_23_n
-  
-                    ELM_p(mp,ij2,kl4, ife)  =  ELM_p(mp,ij2,kl4, ife) + wst * amat_24
-                    ELM_p(mp,ij2,kl5, ife)  =  ELM_p(mp,ij2,kl5, ife) + wst * amat_25
-                    ELM_p(mp,ij2,kl6, ife)  =  ELM_p(mp,ij2,kl6, ife) + wst * amat_26
-  
-  
-                    ELM_p(mp,ij3,kl1, ife)  =  ELM_p(mp,ij3,kl1, ife) + wst * amat_31
-                    ELM_p(mp,ij3,kl3, ife)  =  ELM_p(mp,ij3,kl3, ife) + wst * amat_33
-  
-                    ELM_p(mp,ij4,kl2, ife)  =  ELM_p(mp,ij4,kl2, ife) + wst * amat_42
-                    ELM_p(mp,ij4,kl4, ife)  =  ELM_p(mp,ij4,kl4, ife) + wst * amat_44
-  
-  
-                    ELM_p(mp,ij5,kl1, ife)  =  ELM_p(mp,ij5,kl1, ife)  + wst * amat_51
-                    ELM_k(mp,ij5,kl1, ife)  =  ELM_k(mp,ij5,kl1, ife)  + wst * amat_51_k
-  
-                    ELM_p(mp,ij5,kl2, ife)  =  ELM_p(mp,ij5,kl2, ife)  + wst * amat_52
-  
-                    ELM_p(mp,ij5,kl5, ife)  =  ELM_p(mp,ij5,kl5, ife)  + wst * amat_55
-                    ELM_k(mp,ij5,kl5, ife)  =  ELM_k(mp,ij5,kl5, ife)  + wst * amat_55_k
-                    ELM_n(mp,ij5,kl5, ife)  =  ELM_n(mp,ij5,kl5, ife)  + wst * amat_55_n
-                    ELM_kn(mp,ij5,kl5, ife) =  ELM_kn(mp,ij5,kl5, ife) + wst * amat_55_kn
-  
-  
-                    ELM_p(mp,ij6,kl1, ife)  =  ELM_p(mp,ij6,kl1, ife)  + wst * amat_61
-                    ELM_k(mp,ij6,kl1, ife)  =  ELM_k(mp,ij6,kl1, ife)  + wst * amat_61_k
-  
-                    ELM_p(mp,ij6,kl2, ife)  =  ELM_p(mp,ij6,kl2, ife)  + wst * amat_62
-                    ELM_p(mp,ij6,kl3, ife)  =  ELM_p(mp,ij6,kl3, ife)  + wst * amat_63
-  
-                    ELM_p(mp,ij6,kl6, ife)  =  ELM_p(mp,ij6,kl6, ife)  + wst * amat_66
-                    ELM_k(mp,ij6,kl6, ife)  =  ELM_k(mp,ij6,kl6, ife)  + wst * amat_66_k
-                    ELM_n(mp,ij6,kl6, ife)  =  ELM_n(mp,ij6,kl6, ife)  + wst * amat_66_n
-                    ELM_kn(mp,ij6,kl6, ife) =  ELM_kn(mp,ij6,kl6, ife) + wst * amat_66_kn
-  
-                  enddo
-  
-                enddo
-              enddo
-      
-            enddo
-          enddo
-      
-        enddo
-      enddo
-  enddo 
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do
-#endif
+                    ! --- Matrix coefficients of test reference value ia and trial reference value ib,
+                    ! --- by kind (1 p, 2 n, 3 k, 4 kn; see mod_elt_matrix_contract)
+                    coef(ib, ia, ms, mt, :, :, :, ife) = 0.d0
+                    coef(ib, ia, ms, mt, 1, 1, 1, ife) = amat_11
+                    coef(ib, ia, ms, mt, 1, 2, 1, ife) = amat_12
+                    coef(ib, ia, ms, mt, 1, 2, 2, ife) = amat_12_n
+                    coef(ib, ia, ms, mt, 1, 3, 1, ife) = amat_13
+                    coef(ib, ia, ms, mt, 1, 6, 1, ife) = amat_16
 
-#ifdef USE_GPU
-      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
-                         with_pnn=.false.)
-#else
-      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
-#endif
+                    coef(ib, ia, ms, mt, 2, 1, 1, ife) = amat_21
+                    coef(ib, ia, ms, mt, 2, 2, 1, ife) = amat_22
+                    coef(ib, ia, ms, mt, 2, 3, 1, ife) = amat_23
+                    coef(ib, ia, ms, mt, 2, 3, 2, ife) = amat_23_n
+                    coef(ib, ia, ms, mt, 2, 4, 1, ife) = amat_24
+                    coef(ib, ia, ms, mt, 2, 5, 1, ife) = amat_25
+                    coef(ib, ia, ms, mt, 2, 6, 1, ife) = amat_26
 
-#ifdef USE_GPU
-    !$omp end target data
-#endif
-    
-    return
-  end subroutine element_matrix_fft
+                    coef(ib, ia, ms, mt, 3, 1, 1, ife) = amat_31
+                    coef(ib, ia, ms, mt, 3, 3, 1, ife) = amat_33
+
+                    coef(ib, ia, ms, mt, 4, 2, 1, ife) = amat_42
+                    coef(ib, ia, ms, mt, 4, 4, 1, ife) = amat_44
+
+                    coef(ib, ia, ms, mt, 5, 1, 1, ife) = amat_51
+                    coef(ib, ia, ms, mt, 5, 1, 3, ife) = amat_51_k
+                    coef(ib, ia, ms, mt, 5, 2, 1, ife) = amat_52
+                    coef(ib, ia, ms, mt, 5, 5, 1, ife) = amat_55
+                    coef(ib, ia, ms, mt, 5, 5, 2, ife) = amat_55_n
+                    coef(ib, ia, ms, mt, 5, 5, 3, ife) = amat_55_k
+                    coef(ib, ia, ms, mt, 5, 5, 4, ife) = amat_55_kn
+
+                    coef(ib, ia, ms, mt, 6, 1, 1, ife) = amat_61
+                    coef(ib, ia, ms, mt, 6, 1, 3, ife) = amat_61_k
+                    coef(ib, ia, ms, mt, 6, 2, 1, ife) = amat_62
+                    coef(ib, ia, ms, mt, 6, 3, 1, ife) = amat_63
+                    coef(ib, ia, ms, mt, 6, 6, 1, ife) = amat_66
+                    coef(ib, ia, ms, mt, 6, 6, 2, ife) = amat_66_n
+                    coef(ib, ia, ms, mt, 6, 6, 3, ife) = amat_66_k
+                    coef(ib, ia, ms, mt, 6, 6, 4, ife) = amat_66_kn
+
+              enddo ! ib: trial reference values
+
+  end subroutine point_coefficients
     
 end module mod_elt_matrix_fft
     

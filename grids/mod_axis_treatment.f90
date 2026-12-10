@@ -286,41 +286,186 @@ enddo ! loop over iv
 end subroutine transform_basis_for_axis_element
 
 #ifdef USE_GPU
-!> Axis treatment for a batch of element matrices on the device: the elements with an axis node (a ring
-!! of n_tht elements) are transformed on the host, the others are untouched. Same order and arguments as
-!! transform_basis_for_axis_element on the host path (the nodes are taken as they are, as there).
-subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_batch_elms, batch_start, ELM, RHS, i_v, n_v, i_n, n_harm, harmonic_matrix)
+!> Axis treatment of the GPU matrix construction, setup (part of the assembly tables): for each local
+!! element with an axis node (as on the host path: any of its vertices), the 4x4 basis change Ptrans that
+!! transform_basis_for_axis_element applies to the degrees of freedom of each vertex. The matrices are
+!! taken from that routine itself, applied to unit right-hand sides of one variable and one harmonic
+!! (column io of Ptrans = Ptrans e_io), so both paths use the same transformation by construction.
+!! The tables depend on the grid only (node coordinates, axis_node, axis_dof).
+subroutine init_axis_basis_gpu(local_elms, n_elms, tables)
   use data_structure
-  use phys_module
-  use nodes_elements
-
+  use nodes_elements, only: node_list, element_list
   implicit none
 
-  integer, dimension(:), pointer      :: local_elms
-  integer                             :: max_batch_size, n_batch_elms
-  integer                             :: batch_start
+  integer, parameter :: n_elm_dof = n_vertex_max*n_degrees   !< one variable, one harmonic
 
-  real*8   :: ELM(1:n_tor*n_vertex_max*n_degrees*n_var, 1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
-  real*8   :: RHS(1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
-  integer,          intent(in)    :: n_v, i_v(n_v), n_harm, i_n(n_harm)
-  logical,          intent(in)    :: harmonic_matrix
+  integer, dimension(:), pointer                :: local_elms   !< local elements (local_elms_grouped)
+  integer,                        intent(in)    :: n_elms
+  type(type_gpu_assembly_tables), intent(inout) :: tables
 
-  integer           :: ife, iv, ielm
-  type (type_node)  :: nodes(n_vertex_max)
+  type(type_node) :: nodes(n_vertex_max)
+  real*8          :: ELM1(n_elm_dof, n_elm_dof), RHS1(n_elm_dof), identity(n_degrees, n_degrees)
+  integer         :: k, ielm, iv, io, slot, n_axis
 
-  do ife = 1, n_batch_elms
-    ielm = local_elms(batch_start + ife)
-    if (.not. any( (/ (node_list%node(element_list%element(ielm)%vertex(iv))%axis_node, iv = 1, n_vertex_max) /) )) cycle
+  allocate(tables%axis_slot(n_elms))
+  n_axis = 0
+  do k = 1, n_elms
+    ielm = local_elms(k)
+    tables%axis_slot(k) = 0
+    if (any( (/ (node_list%node(element_list%element(ielm)%vertex(iv))%axis_node, iv = 1, n_vertex_max) /) )) then
+      n_axis = n_axis + 1
+      tables%axis_slot(k) = n_axis
+    end if
+  end do
 
+  allocate(tables%axis_basis(n_degrees, n_degrees, n_vertex_max, max(n_axis, 1)))
+  allocate(tables%axis_vertex(n_vertex_max, max(n_axis, 1)))
+  tables%axis_basis  = 0.d0
+  tables%axis_vertex = .false.
+
+  identity = 0.d0
+  do io = 1, n_degrees
+    identity(io, io) = 1.d0
+  end do
+
+  do k = 1, n_elms
+    slot = tables%axis_slot(k)
+    if (slot == 0) cycle
+    ielm = local_elms(k)
     do iv = 1, n_vertex_max
       call make_deep_copy_node(node_list%node(element_list%element(ielm)%vertex(iv)), nodes(iv))
-    enddo
-    !$omp target update from(ELM(:,:,ife), RHS(:,ife))
-    call transform_basis_for_axis_element(nodes, ielm, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
-    !$omp target update to(ELM(:,:,ife), RHS(:,ife))
-  enddo
+    end do
+    do io = 1, n_degrees
+      ELM1 = 0.d0
+      RHS1 = 0.d0
+      RHS1(io::n_degrees) = 1.d0    ! degree io at every vertex
+      call transform_basis_for_axis_element(nodes, ielm, ELM1, RHS1, (/ 1 /), 1, (/ 1 /), 1)
+      tables%axis_basis(:, io, :, slot) = reshape(RHS1, (/ n_degrees, n_vertex_max /))
+    end do
+    do iv = 1, n_vertex_max
+      tables%axis_vertex(iv, slot) = any(tables%axis_basis(:, :, iv, slot) /= identity)
+    end do
+  end do
+
+  !$omp target enter data map(to: tables%axis_slot, tables%axis_basis, tables%axis_vertex)
+
+end subroutine init_axis_basis_gpu
+
+
+!> Axis treatment for a batch of element matrices on the device (counterpart of
+!! transform_basis_for_axis_element on the host path, for all variables and harmonics). For the elements
+!! with an axis node, the rows (test functions) and the right-hand side, then the columns (basis
+!! functions) of the vertices with a basis change T are transformed: ELM <- T ELM T^T, RHS <- T RHS
+!! (the host routine uses Pmat = Ptrans^T for the columns). Uses the tables of init_axis_basis_gpu.
+subroutine transform_basis_for_axis_element_gpu(max_batch_size, n_batch_elms, batch_start, ELM, RHS)
+  use mod_parameters, only: n_var
+  use data_structure, only: gpu_assembly
+  implicit none
+
+  integer, intent(in)    :: max_batch_size, n_batch_elms, batch_start
+  real*8,  intent(inout) :: ELM(n_tor*n_vertex_max*n_degrees*n_var, n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
+  real*8,  intent(inout) :: RHS(n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
+
+  if (.not. any(gpu_assembly%axis_slot(batch_start+1:batch_start+n_batch_elms) > 0)) return
+
+  call axis_basis_change_gpu(ELM, RHS, max_batch_size, n_batch_elms, batch_start, size(gpu_assembly%axis_slot), &
+                             gpu_assembly%axis_slot, size(gpu_assembly%axis_vertex, 2), gpu_assembly%axis_basis, &
+                             gpu_assembly%axis_vertex)
 
 end subroutine transform_basis_for_axis_element_gpu
+
+
+!> Device kernel of transform_basis_for_axis_element_gpu, one team per element of the batch. The element
+!! dofs of vertex iv, degree io and unknown j (variable and harmonic) are (iv-1)*n_degrees*nvt + (io-1)*nvt + j.
+subroutine axis_basis_change_gpu(ELM, RHS, max_batch_size, n_batch_elms, batch_start, n_elms, axis_slot, &
+                                 n_axis, axis_basis, axis_vertex)
+  use mod_parameters, only: n_var
+  implicit none
+
+  integer, parameter :: nvt  = n_var*n_tor                 !< unknowns per vertex and degree
+  integer, parameter :: ndof = n_vertex_max*n_degrees*nvt   !< size of the element matrix
+
+  integer, intent(in)    :: max_batch_size, n_batch_elms, batch_start, n_elms, n_axis
+  real*8,  intent(inout) :: ELM(ndof, ndof, max_batch_size), RHS(ndof, max_batch_size)
+  integer, intent(in)    :: axis_slot(n_elms)
+  real*8,  intent(in)    :: axis_basis(n_degrees, n_degrees, n_vertex_max, n_axis)
+  logical, intent(in)    :: axis_vertex(n_vertex_max, n_axis)
+
+  integer :: ife, slot, g, iv, first, r, c, io, jo
+  real*8  :: x(n_degrees), y(n_degrees)
+
+  !$omp target teams distribute private(slot)
+  do ife = 1, n_batch_elms
+    slot = axis_slot(batch_start + ife)
+    if (slot == 0) cycle
+
+    ! --- Rows: T x for the degrees x of every (vertex, unknown) group g, in each column
+    !$omp parallel do collapse(2) private(iv, first, x, y, io, jo)
+    do c = 1, ndof
+      do g = 1, n_vertex_max*nvt
+        iv = (g - 1)/nvt + 1
+        if (.not. axis_vertex(iv, slot)) cycle
+        first = (iv - 1)*n_degrees*nvt + mod(g - 1, nvt) + 1   ! dof of degree 1 of the group
+        do io = 1, n_degrees
+          x(io) = ELM(first + (io-1)*nvt, c, ife)
+        end do
+        do io = 1, n_degrees
+          y(io) = 0.d0
+          do jo = 1, n_degrees
+            y(io) = y(io) + axis_basis(io, jo, iv, slot) * x(jo)
+          end do
+        end do
+        do io = 1, n_degrees
+          ELM(first + (io-1)*nvt, c, ife) = y(io)
+        end do
+      end do
+    end do
+
+    ! --- Right-hand side: T x
+    !$omp parallel do private(iv, first, x, y, io, jo)
+    do g = 1, n_vertex_max*nvt
+      iv = (g - 1)/nvt + 1
+      if (.not. axis_vertex(iv, slot)) cycle
+      first = (iv - 1)*n_degrees*nvt + mod(g - 1, nvt) + 1
+      do io = 1, n_degrees
+        x(io) = RHS(first + (io-1)*nvt, ife)
+      end do
+      do io = 1, n_degrees
+        y(io) = 0.d0
+        do jo = 1, n_degrees
+          y(io) = y(io) + axis_basis(io, jo, iv, slot) * x(jo)
+        end do
+      end do
+      do io = 1, n_degrees
+        RHS(first + (io-1)*nvt, ife) = y(io)
+      end do
+    end do
+
+    ! --- Columns: x T^T for the degrees x of every group g, in each row (after the rows: (T ELM) T^T)
+    !$omp parallel do collapse(2) private(iv, first, x, y, io, jo)
+    do g = 1, n_vertex_max*nvt
+      do r = 1, ndof
+        iv = (g - 1)/nvt + 1
+        if (.not. axis_vertex(iv, slot)) cycle
+        first = (iv - 1)*n_degrees*nvt + mod(g - 1, nvt) + 1
+        do io = 1, n_degrees
+          x(io) = ELM(r, first + (io-1)*nvt, ife)
+        end do
+        do io = 1, n_degrees
+          y(io) = 0.d0
+          do jo = 1, n_degrees
+            y(io) = y(io) + axis_basis(io, jo, iv, slot) * x(jo)
+          end do
+        end do
+        do io = 1, n_degrees
+          ELM(r, first + (io-1)*nvt, ife) = y(io)
+        end do
+      end do
+    end do
+  end do
+  !$omp end target teams distribute
+
+end subroutine axis_basis_change_gpu
 #endif
 
 ! Since the axis treatment solves for new degrees of freedom, we need to

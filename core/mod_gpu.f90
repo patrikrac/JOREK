@@ -67,6 +67,9 @@ end subroutine gpu_mpi_init
 
 subroutine gpu_enter_nodes_elements()
     use nodes_elements
+#ifdef USE_GPU
+    use data_structure, only: gpu_assembly
+#endif
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
@@ -74,6 +77,9 @@ subroutine gpu_enter_nodes_elements()
     !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size, &
     !$omp                           element_list_soa%n_sons)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
+
+    ! (new grid: the matrix assembly tables hold node data, the next construct_matrix rebuilds them)
+    gpu_assembly%valid = .false.
 #endif
 
 end subroutine gpu_enter_nodes_elements
@@ -116,6 +122,9 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     use phys_module
     use mod_simulation_data, only: type_MHD_SIM
     use mod_sparse_matrix, only: type_SP_MATRIX
+#ifdef USE_GPU
+    use data_structure, only: gpu_assembly
+#endif
 
 
     type(type_MHD_SIM),     intent(inout)           :: mhd_sim
@@ -164,7 +173,10 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     !$omp target enter data map(to: mhd_sim)
     !$omp target enter data map(to: mhd_sim%local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
 
- 
+    ! (new matrix structure and element grouping: the next construct_matrix rebuilds the assembly tables
+    ! and rewrites the matrix pattern)
+    gpu_assembly%valid = .false.
+
     ! Print various metrics about the setup for each process (for debugging and user information) 
     if (mhd_sim%my_id >= 0) then
       write(*,*) '**************************************'
@@ -201,6 +213,9 @@ end subroutine gpu_update_phys_module_kinetic
 
 subroutine gpu_update_phys_module()
     use phys_module
+    use pellet_module,         only: total_pellet_volume
+    use mod_coupling_settings, only: use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global
+    use coupling_variables
 #ifdef USE_GPU
     ! Host-side part of total_imp_source: with SPI the MGI settings are switched off. The CPU path does
     ! this inside the element kernel; device code cannot write the global flags.
@@ -256,6 +271,33 @@ subroutine gpu_update_phys_module()
     !$omp                   V_0, V_1, V_coef, &
     !$omp                   num_rot, num_rot_len, &
     !$omp                   T_min, ne_SI_min, Te_eV_min, rho_min_neg, corr_neg_dens_coef, rho_min, rn0_min)
+    ! (the parameters of the weak form, see the list in phys_module)
+    !$omp target update to(bootstrap, NEO, tauIC, Wdia, thermalization, use_sc, use_pellet, energy_teleported, &
+    !$omp                   implicit_heat_source, constant_imp_source, normalized_velocity_profile, delta_n_convection, &
+    !$omp                   visco_old_setup, visco_heating, visco_par, visco_par_num, visco_par_par, visco_par_heating, &
+    !$omp                   tgnum_u, tgnum_rho, tgnum_T, tgnum_Ti, tgnum_Te, tgnum_vpar, tgnum_rhoimp, &
+    !$omp                   D_perp_num, D_perp_num_tanh, D_perp_num_tanh_psin, D_perp_num_tanh_sig, Dn_perp_num, &
+    !$omp                   D_prof_tot_neg_thresh, D_prof_imp_neg_thresh, D_par_imp, D_perp_imp, &
+    !$omp                   D_neutral_x, D_neutral_y, D_neutral_p, &
+    !$omp                   ZK_perp_num, ZK_perp_num_tanh, ZK_perp_num_tanh_psin, ZK_perp_num_tanh_sig, &
+    !$omp                   ZK_i_perp_num, ZK_i_perp_num_tanh, ZK_i_perp_num_tanh_psin, ZK_i_perp_num_tanh_sig, &
+    !$omp                   ZK_e_perp_num, ZK_e_perp_num_tanh, ZK_e_perp_num_tanh_psin, ZK_e_perp_num_tanh_sig, &
+    !$omp                   ZK_par_max, ZK_par_neg, ZK_par_neg_thresh, T_min_ZKpar, Ti_min_ZKpar, Te_min_ZKpar, &
+    !$omp                   ZK_i_par, ZK_i_par_neg, ZK_i_par_neg_thresh, ZK_i_prof_neg, ZK_i_prof_neg_thresh, &
+    !$omp                   ZK_e_par, ZK_e_par_neg, ZK_e_par_neg_thresh, ZK_e_prof_neg, ZK_e_prof_neg_thresh, &
+    !$omp                   use_ZKperp_times_density, ZKperp_density_floor, &
+    !$omp                   pellet_amplitude, pellet_R, pellet_Z, pellet_phi, pellet_radius, pellet_sig, pellet_length, &
+    !$omp                   pellet_psi, pellet_delta_psi, pellet_theta, pellet_ellipse, pellet_density, pellet_particles)
+    ! (the impurity profile tables num_d_perp_*_imp are not updated: impurities are not supported on the GPU path)
+    !$omp target update to(total_pellet_volume)
+    !$omp target update to(use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global)
+    !$omp target update to(rho_idx_kin, mom_par_idx_kin, P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin, &
+    !$omp                   PI_RR_idx_kin, PI_ZZ_idx_kin, PI_PHIPHI_idx_kin, PI_RZ_idx_kin, PI_RPHI_idx_kin, PI_ZPHI_idx_kin)
+#ifdef WITH_TiTe
+    !$omp target update to(E_Te_idx_kin, E_Ti_idx_kin)
+#else
+    !$omp target update to(E_idx_kin)
+#endif
 #endif
   end subroutine gpu_update_phys_module
 
