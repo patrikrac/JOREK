@@ -29,7 +29,7 @@ module mod_solve_sparse_projection
     integer(kind=int_all)    :: i
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
-    character(len=10)        :: fname
+    character(len=13)        :: fname   !< save_mat_h5 takes a 13-character name
 
 
     external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
@@ -39,7 +39,7 @@ module mod_solve_sparse_projection
 
     verbose = solver%verbose.and.(my_id.eq.0)
 #ifdef SAVEMATRIX
-    write(fname,'(A5,I2.2,A3)') "matA_",my_id,".h5"
+    write(fname,'(A5,I2.2,A6)') "matA_",my_id,"_pr.h5"
     call save_mat_h5(fname, a_mat%ng, a_mat%ng, a_mat%nnz, &
                         a_mat%irn, a_mat%jcn, a_mat%val, rhs=rhs_vec%val, &
                         ind_min=a_mat%index_min(my_id+1),ind_max=a_mat%index_max(my_id+1), &

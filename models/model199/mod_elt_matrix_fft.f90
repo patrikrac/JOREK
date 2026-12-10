@@ -5,7 +5,7 @@ module mod_elt_matrix_fft
     subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
                                   ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
                                   eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                  i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, element_opt, nodes_opt, aux_nodes_opt)
+                                  i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
 #include "mod_parameters.h"
       use constants
       use mod_parameters
@@ -30,9 +30,8 @@ module mod_elt_matrix_fft
       implicit none
     
       ! Input parameters
-      type (type_element), optional       :: element_opt
-      type (type_node), optional          :: nodes_opt(n_vertex_max), aux_nodes_opt(n_vertex_max)
-      
+      integer, optional, intent(in)       :: ielm_opt   !< element index (host path: one element per call)
+
       integer, dimension(:), pointer      :: local_elms
       integer                             :: max_batch_size, n_batch_elms
       integer                             :: batch_start 
@@ -45,11 +44,7 @@ module mod_elt_matrix_fft
       logical                 , intent(in) :: harmonic_matrix
     
       ! Local parameters
-      type (type_element)               :: element
-      type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
-      type (type_element)               :: element_father
-      type (type_node)                  :: nodes_father(n_vertex_max)
-      integer    :: ielm, i_father, inode, inode_father
+      integer    :: ielm, inode
     
       integer    :: ife, iv, i, j, ms, mt, mp, k, l, index_ij, index_kl, index, index_k, index_m, ik, xcase2
       integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, kl1, kl2, kl3, kl4, kl5, kl6
@@ -108,11 +103,13 @@ module mod_elt_matrix_fft
       real*8  :: wgauss_copy(n_gauss)
 
 
-      if (present(element_opt)) element = element_opt
-      if (present(nodes_opt)) nodes = nodes_opt
-      if (present(aux_nodes_opt)) aux_nodes = aux_nodes_opt
-    
+      if (present(ielm_opt)) ielm = ielm_opt
+
       gamma = 5.d0 / 3.d0
+#ifdef USE_GPU
+      ! gamma is declare target: a map clause would not transfer it
+      !$omp target update to(gamma)
+#endif
     
       ! --- Take time evolution parameters from phys_module
       theta = time_evol_theta
@@ -128,9 +125,8 @@ module mod_elt_matrix_fft
 
 #ifdef USE_GPU
     !$omp target data map(to: wgauss_copy(:n_gauss), current_source(:n_gauss,:n_gauss,:n_batch_elms), particle_source(:n_gauss,:n_gauss,:n_batch_elms), heat_source(:n_gauss,:n_gauss,:n_batch_elms), &
-    !$omp                   gamma, theta, zeta) &
-    !$omp             map(alloc: nodes(:n_vertex_max), aux_nodes(:n_vertex_max), nodes_father(:n_vertex_max), &
-    !$omp                   x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
+    !$omp                   theta, zeta) &
+    !$omp             map(alloc: x_g(:,:,:), x_s(:,:,:), x_t(:,:,:), x_ss(:,:,:), x_st(:,:,:), x_tt(:,:,:), &
     !$omp                   y_g(:,:,:), y_s(:,:,:), y_t(:,:,:), y_ss(:,:,:), y_st(:,:,:), y_tt(:,:,:))
 #endif  
 
@@ -195,116 +191,95 @@ module mod_elt_matrix_fft
 
 
 #ifdef USE_GPU
-      !$omp target teams distribute private(ife, iv, ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, i, j, ms, mt, mp, k, in) &
-      !$omp                               map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-      !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), &
-      !$omp                               HZ(:,:), HZ_p(:,:), Z_xpoint(:))
+      !$omp target teams distribute private(ife, ielm, inode, i, j, ms, mt, mp, k, in) &
+      !$omp                               map(to: eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
+      !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), Z_xpoint(:))
 #endif
       do ife = 1, n_batch_elms
 
+        ! --- Element and nodes from the (device resident) SoA lists
 #ifdef USE_GPU
-        ! --- Get element
         ielm = local_elms(batch_start+ife)
-        element = element_list%element(ielm)
-        
-        ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-        if (refinement .and. .not. harmonic_matrix) then
-          i_father = element_list%element(ielm)%father
-          if (i_father .ne. 0) then
-            element_father = element_list%element(i_father)
-            do iv = 1, n_vertex_max
-              inode_father=element_father%vertex(iv)
-              nodes_father(iv) = node_list%node(inode_father)
-            enddo
-          endif
-        else
-          do iv = 1, n_vertex_max
-           inode   = element%vertex(iv)
-           nodes(iv) = node_list%node(inode)
-           aux_nodes(iv) = aux_node_list%node(inode)
-          enddo
-        endif
 #endif
-    
+
         do i=1,n_vertex_max
+          inode = element_list_SoA%vertex(ielm, i)
           do j=1,n_degrees
-#ifdef USE_GPU    
+#ifdef USE_GPU
             !$omp parallel do simd collapse(2)
 #endif
             do ms=1, n_gauss
               do mt=1, n_gauss
-    
-                x_g(ms,mt,ife)  = x_g(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H(i,j,ms,mt)
-                x_s(ms,mt,ife)  = x_s(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_s(i,j,ms,mt)
-                x_t(ms,mt,ife)  = x_t(ms,mt,ife)  + nodes(i)%x(1,j,1) * element%size(i,j) * H_t(i,j,ms,mt)
-                x_ss(ms,mt,ife) = x_ss(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_ss(i,j,ms,mt)
-                x_st(ms,mt,ife) = x_st(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_st(i,j,ms,mt)
-                x_tt(ms,mt,ife) = x_tt(ms,mt,ife) + nodes(i)%x(1,j,1) * element%size(i,j) * H_tt(i,j,ms,mt)
-    
-                y_g(ms,mt,ife)  = y_g(ms,mt,ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H(i,j,ms,mt)
-                y_s(ms,mt,ife)  = y_s(ms,mt,ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_s(i,j,ms,mt)
-                y_t(ms,mt,ife)  = y_t(ms,mt,ife)  + nodes(i)%x(1,j,2) * element%size(i,j) * H_t(i,j,ms,mt)
-                y_ss(ms,mt,ife) = y_ss(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_ss(i,j,ms,mt)
-                y_st(ms,mt,ife) = y_st(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_st(i,j,ms,mt)
-                y_tt(ms,mt,ife) = y_tt(ms,mt,ife) + nodes(i)%x(1,j,2) * element%size(i,j) * H_tt(i,j,ms,mt)
-    
+
+                x_g(ms,mt,ife)  = x_g(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
+                x_s(ms,mt,ife)  = x_s(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
+                x_t(ms,mt,ife)  = x_t(ms,mt,ife)  + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
+                x_ss(ms,mt,ife) = x_ss(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
+                x_st(ms,mt,ife) = x_st(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
+                x_tt(ms,mt,ife) = x_tt(ms,mt,ife) + node_list_SoA%x(1,j,1,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
+
+                y_g(ms,mt,ife)  = y_g(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)
+                y_s(ms,mt,ife)  = y_s(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)
+                y_t(ms,mt,ife)  = y_t(ms,mt,ife)  + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)
+                y_ss(ms,mt,ife) = y_ss(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)
+                y_st(ms,mt,ife) = y_st(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)
+                y_tt(ms,mt,ife) = y_tt(ms,mt,ife) + node_list_SoA%x(1,j,2,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)
+
               enddo
             enddo
-#ifdef USE_GPU    
+#ifdef USE_GPU
             !$omp parallel do simd collapse(4)
 #endif
             do ms=1, n_gauss
               do mt=1, n_gauss
-    
-                do mp=1,n_plane
-    
-                  do k=1,n_var
-    
-                    do in=1,n_tor
-    
-                      eq_g(mp,k,ms,mt, ife) = eq_g(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ(in,mp)
-    
-                      eq_s(mp,k,ms,mt, ife) = eq_s(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
-    
-                      eq_t(mp,k,ms,mt, ife) = eq_t(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
-    
-                      eq_p(mp,k,ms,mt, ife) = eq_p(mp,k,ms,mt, ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
-    
-                      eq_ss(mp,k,ms,mt,ife) = eq_ss(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
-                      eq_st(mp,k,ms,mt,ife) = eq_st(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
-                      eq_tt(mp,k,ms,mt,ife) = eq_tt(mp,k,ms,mt,ife) + nodes(i)%values(in,j,k) * element%size(i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
-    
-                      delta_g(mp,k,ms,mt,ife) = delta_g(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H(i,j,ms,mt)   * HZ(in,mp)
-                      delta_s(mp,k,ms,mt,ife) = delta_s(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
-                      delta_t(mp,k,ms,mt,ife) = delta_t(mp,k,ms,mt,ife) + nodes(i)%deltas(in,j,k) * element%size(i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
-    
-                    enddo
-    
-                  enddo
-    
-                enddo
-    
-              enddo
-            enddo
-#ifdef USE_GPU    
-            !$omp parallel do collapse(2)
-#endif
-            do ms=1, n_gauss
-              do mt=1, n_gauss
-    
-                if (keep_current_prof) &
-                  call current(xpoint2, xcase2, x_g(ms,mt, ife),y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,current_source(ms,mt,ife))
 
-                call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,particle_source(ms,mt,ife),heat_source(ms,mt,ife))
-    
+                do mp=1,n_plane
+
+                  do k=1,n_var
+
+                    do in=1,n_tor
+
+                      eq_g(mp,k,ms,mt, ife) = eq_g(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ(in,mp)
+
+                      eq_s(mp,k,ms,mt, ife) = eq_s(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt)* HZ(in,mp)
+
+                      eq_t(mp,k,ms,mt, ife) = eq_t(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt)* HZ(in,mp)
+
+                      eq_p(mp,k,ms,mt, ife) = eq_p(mp,k,ms,mt, ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)  * HZ_p(in,mp)
+
+                      eq_ss(mp,k,ms,mt,ife) = eq_ss(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_ss(i,j,ms,mt)* HZ(in,mp)
+                      eq_st(mp,k,ms,mt,ife) = eq_st(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_st(i,j,ms,mt)* HZ(in,mp)
+                      eq_tt(mp,k,ms,mt,ife) = eq_tt(mp,k,ms,mt,ife) + node_list_SoA%values(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_tt(i,j,ms,mt)* HZ(in,mp)
+
+                      delta_g(mp,k,ms,mt,ife) = delta_g(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H(i,j,ms,mt)   * HZ(in,mp)
+                      delta_s(mp,k,ms,mt,ife) = delta_s(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_s(i,j,ms,mt) * HZ(in,mp)
+                      delta_t(mp,k,ms,mt,ife) = delta_t(mp,k,ms,mt,ife) + node_list_SoA%deltas(in,j,k,inode) * element_list_SoA%size(ielm,i,j) * H_t(i,j,ms,mt) * HZ(in,mp)
+
+                    enddo
+
+                  enddo
+
+                enddo
+
               enddo
             enddo
-  
+          enddo
+        enddo
+
+        ! --- Sources at the Gauss points (after the interpolation over all nodes and degrees)
+#ifdef USE_GPU
+        !$omp parallel do collapse(2)
+#endif
+        do ms=1, n_gauss
+          do mt=1, n_gauss
+            if (keep_current_prof) &
+              call current(xpoint2, xcase2, x_g(ms,mt, ife),y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,current_source(ms,mt,ife))
+
+            call sources(xpoint2, xcase2, y_g(ms,mt,ife), Z_xpoint, eq_g(1,1,ms,mt, ife),psi_axis,psi_bnd,particle_source(ms,mt,ife),heat_source(ms,mt,ife))
           enddo
         enddo
       enddo
-#ifdef USE_GPU    
+#ifdef USE_GPU
       !$omp end target teams distribute
 #endif
     
@@ -331,12 +306,11 @@ module mod_elt_matrix_fft
   
     
 #ifdef USE_GPU
-  !$omp target teams distribute parallel do collapse(4) map(to: element_list%element(:), node_list%node(:), aux_node_list%node(:), &
+  !$omp target teams distribute parallel do collapse(4) map(to: &
   !$omp                               RHS_p(:,:,:), RHS_k(:,:,:), ELM_p(:,:,:,:), ELM_n(:,:,:,:), ELM_k(:,:,:,:), ELM_kn(:,:,:,:), &
   !$omp                               eq_g(:,:,:,:,:), eq_s(:,:,:,:,:), eq_t(:,:,:,:,:), eq_p(:,:,:,:,:), eq_ss(:,:,:,:,:), eq_st(:,:,:,:,:), eq_tt(:,:,:,:,:), &
-  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:), &
-  !$omp                               H(:,:,:,:), H_s(:,:,:,:), H_t(:,:,:,:), H_st(:,:,:,:), H_ss(:,:,:,:), H_tt(:,:,:,:), corr_neg_temp_coef(:)) &
-  !$omp                               private(ielm, element, i_father, element_father, inode, nodes, aux_nodes, inode_father, nodes_father, iv, &
+  !$omp                               delta_g(:,:,:,:,:), delta_s(:,:,:,:,:), delta_t(:,:,:,:,:)) &
+  !$omp                               private(ielm, &
   !$omp                               wst, xjac, xjac_x, xjac_y, BigR, BigR_x, eps_cyl, &
   !$omp                               ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, u0, u0_x, u0_y, u0_p, u0_s, u0_t, &
   !$omp                               vv2, zj0, zj0_x, zj0_y, zj0_p, zj0_s, zj0_t, w0, w0_x, w0_y, w0_p, w0_s, w0_t, w0_ss, w0_st, w0_tt, &
@@ -352,7 +326,9 @@ module mod_elt_matrix_fft
   !$omp                               amat_11, amat_12, amat_12_n, amat_13, amat_16, amat_22, amat_21, amat_23, amat_23_n, amat_24, amat_25, amat_26, &
   !$omp                               amat_33, amat_31, amat_44, amat_42, Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_rho_rho_n, BB2_psi, &
   !$omp                               amat_51, amat_51_k, amat_52, amat_55, amat_55_k, amat_55_n, amat_55_kn, Bgrad_T_star_psi, Bgrad_T_psi, Bgrad_T_T, Bgrad_T_T_n, &
-  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6)
+  !$omp                               amat_61, amat_61_k, amat_62, amat_63, amat_66, amat_66_k, amat_66_n, amat_66_kn, kl1, kl2, kl3, kl4, kl5, kl6, &
+  !$omp                               rhs_ij_3, zj, zj_x, zj_y, zj_p, zj_s, zj_t, w, w_x, w_y, w_p, w_s, w_t, &
+  !$omp                               rho, rho_x, rho_y, rho_p, rho_s, rho_t, T, T_x, T_y, T_p, T_s, T_t)
 #endif
   do ife = 1,n_batch_elms
     do mp = 1, n_plane          
@@ -360,30 +336,6 @@ module mod_elt_matrix_fft
         do j=1,n_degrees
 #ifdef USE_GPU
           ielm = local_elms(batch_start+ife)
-          element = element_list%element(ielm)
-         
-          ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-          if (refinement .and. .not. harmonic_matrix) then
-      
-            i_father = element_list%element(ielm)%father
-      
-            if (i_father .ne. 0) then
-              element_father = element_list%element(i_father)
-              do iv = 1, n_vertex_max
-                inode_father=element_father%vertex(iv)
-                nodes_father(iv) = node_list%node(inode_father)
-              enddo
-            endif
-    
-          else
-           
-            do iv = 1, n_vertex_max
-            inode   = element%vertex(iv)
-            nodes(iv) = node_list%node(inode)
-            aux_nodes(iv) = aux_node_list%node(inode)
-            enddo
-    
-          endif
 #endif
     
           !--------------------------------------------------- sum over the Gaussian integration points
@@ -542,17 +494,17 @@ module mod_elt_matrix_fft
       
               index_ij = n_var*n_degrees*(i-1) + n_var * (j-1) + 1   ! index in the ELM matrix
 
-              v   =  H(i,j,ms,mt) * element%size(i,j)
-              v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac
-              v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element%size(i,j) / xjac
+              v   =  H(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
+              v_x = (  y_t(ms,mt,ife) * h_s(i,j,ms,mt) - y_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac
+              v_y = (- x_t(ms,mt,ife) * h_s(i,j,ms,mt) + x_s(ms,mt,ife) * h_t(i,j,ms,mt) ) * element_list_SoA%size(ielm,i,j) / xjac
 
-              v_s = h_s(i,j,ms,mt) * element%size(i,j)
-              v_t = h_t(i,j,ms,mt) * element%size(i,j)
-              v_p = H(i,j,ms,mt)   * element%size(i,j)
+              v_s = h_s(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
+              v_t = h_t(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
+              v_p = H(i,j,ms,mt)   * element_list_SoA%size(ielm,i,j)
 
-              v_ss = h_ss(i,j,ms,mt) * element%size(i,j) 
-              v_tt = h_tt(i,j,ms,mt) * element%size(i,j) 
-              v_st = h_st(i,j,ms,mt) * element%size(i,j)
+              v_ss = h_ss(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) 
+              v_tt = h_tt(i,j,ms,mt) * element_list_SoA%size(ielm,i,j) 
+              v_st = h_st(i,j,ms,mt) * element_list_SoA%size(ielm,i,j)
 
               v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2  &
               + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
@@ -639,17 +591,17 @@ module mod_elt_matrix_fft
   
                   do l=1,n_degrees
   
-                    psi   = H(k,l,ms,mt) * element%size(k,l)
+                    psi   = H(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
   
-                    psi_x = (   y_t(ms,mt, ife) * h_s(k,l,ms,mt) - y_s(ms,mt, ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l)
-                    psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element%size(k,l)
+                    psi_x = (   y_t(ms,mt, ife) * h_s(k,l,ms,mt) - y_s(ms,mt, ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l)
+                    psi_y = ( - x_t(ms,mt,ife) * h_s(k,l,ms,mt) + x_s(ms,mt,ife) * h_t(k,l,ms,mt) ) / xjac * element_list_SoA%size(ielm,k,l)
   
-                    psi_p = H(k,l,ms,mt)   * element%size(k,l)
-                    psi_s = h_s(k,l,ms,mt) * element%size(k,l)
-                    psi_t = h_t(k,l,ms,mt) * element%size(k,l)
-                    psi_ss = h_ss(k,l,ms,mt) * element%size(k,l) 
-                    psi_tt = h_tt(k,l,ms,mt) * element%size(k,l) 
-                    psi_st = h_st(k,l,ms,mt) * element%size(k,l) 
+                    psi_p = H(k,l,ms,mt)   * element_list_SoA%size(ielm,k,l)
+                    psi_s = h_s(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
+                    psi_t = h_t(k,l,ms,mt) * element_list_SoA%size(ielm,k,l)
+                    psi_ss = h_ss(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
+                    psi_tt = h_tt(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
+                    psi_st = h_st(k,l,ms,mt) * element_list_SoA%size(ielm,k,l) 
   
                     psi_xx = (psi_ss * y_t(ms,mt, ife)**2 - 2.d0*psi_st * y_s(ms,mt, ife)*y_t(ms,mt, ife) + psi_tt * y_s(ms,mt, ife)**2  &
                     + psi_s * (y_st(ms,mt, ife)*y_t(ms,mt, ife) - y_tt(ms,mt, ife)*y_s(ms,mt, ife) )                              &
@@ -855,7 +807,12 @@ module mod_elt_matrix_fft
   !$omp end target teams distribute parallel do
 #endif
 
+#ifdef USE_GPU
+      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
+                         with_pnn=.false.)
+#else
       call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
+#endif
 
 #ifdef USE_GPU
     !$omp end target data

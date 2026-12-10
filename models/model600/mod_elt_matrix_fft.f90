@@ -404,9 +404,8 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
   !$omp                     dn_dpsi(:,:,:), dT_dpsi(:,:,:), dTi_dpsi(:,:,:), dTe_dpsi(:,:,:))
 #endif
 
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do simd collapse(2) map(to: RHS(:,:), ELM(:,:,:))
-#endif
+#ifndef USE_GPU
+  ! (On the GPU, ELM_apply_fft writes every entry of ELM and RHS: no zeroing pass needed.)
   do ife = 1,n_batch_elms
     do i = 1, n_tor*n_vertex_max*n_degrees*n_var
       RHS(i,ife) = 0.d0
@@ -415,8 +414,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
       enddo
     enddo
   enddo
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do simd
 #endif
 
 #ifdef USE_GPU
@@ -573,7 +570,12 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
   do ife = 1, n_batch_elms
 
 #ifdef USE_GPU
-    !$omp parallel do collapse(2)
+    ! (the scalar derivatives returned by velocity/density/temperature are not used, but are written)
+    !$omp parallel do collapse(2) private(dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz, &
+    !$omp   dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3, dn_dpsi_dz2, dn_dpsi2_dz, &
+    !$omp   dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2, dT_dpsi2_dz, &
+    !$omp   dTi_dz, dTi_dpsi2, dTi_dz2, dTi_dpsi_dz, dTi_dpsi3, dTi_dpsi_dz2, dTi_dpsi2_dz, &
+    !$omp   dTe_dz, dTe_dpsi2, dTe_dz2, dTe_dpsi_dz, dTe_dpsi3, dTe_dpsi_dz2, dTe_dpsi2_dz)
 #endif
     do ms=1, n_gauss
         do mt=1, n_gauss
@@ -634,6 +636,14 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
   !$omp                                 wst, xjac, xjac_x, xjac_y, BigR, BigR_x, midp_edge1, midp_edge2, midp_edge3, midp_edge4, len1, len2, h_e) &
   !$omp                              firstprivate(mp, source_pellet, source_volume, Bgrad_rho_star, Bgrad_rho, Bgrad_vpar, Bgrad_T_star, Bgrad_Ti, Bgrad_Te, Bgrad_T, BB2, &
   !$omp                               aux_rho0, aux_E0, aux_mom_par0, aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind, &
+  !$omp                               aux_PIRR, aux_PIRR_s, aux_PIRR_t, aux_PIRR_R, aux_PIRR_Z, aux_PIRR_p, &
+  !$omp                               aux_PIZZ, aux_PIZZ_s, aux_PIZZ_t, aux_PIZZ_R, aux_PIZZ_Z, aux_PIZZ_p, &
+  !$omp                               aux_PIPP, aux_PIPP_s, aux_PIPP_t, aux_PIPP_R, aux_PIPP_Z, aux_PIPP_p, &
+  !$omp                               aux_PIZR, aux_PIZR_s, aux_PIZR_t, aux_PIZR_R, aux_PIZR_Z, aux_PIZR_p, &
+  !$omp                               aux_PIRP, aux_PIRP_s, aux_PIRP_t, aux_PIRP_R, aux_PIRP_Z, aux_PIRP_p, &
+  !$omp                               aux_PIZP, aux_PIZP_s, aux_PIZP_t, aux_PIZP_R, aux_PIZP_Z, aux_PIZP_p, &
+  !$omp                               aux_divPIR_perp, aux_divPIZ_perp, aux_divPIp_perp, aux_divPIR, aux_divPIZ, aux_divPIp, &
+  !$omp                               aux_BdivPI, aux_BB2, phi, delta_phi, &
   !$omp                               Bgrad_rho_star_psi, Bgrad_rho_psi, Bgrad_rho_rho, Bgrad_vpar_vpar, Bgrad_vpar_psi, Bgrad_T_star_psi, Bgrad_Ti_psi, Bgrad_T_psi, Bgrad_Ti_Ti, Bgrad_Te_psi, Bgrad_T_T, Bgrad_Te_Te, BB2_psi, &
   !$omp                               Bgrad_rho_k_star, Bgrad_T_k_star, Bgrad_Ti_Ti_n, Bgrad_Te_Te_n, Bgrad_T_T_n, Bgrad_rho_rho_n, &
   !$omp                               Bgrad_rhoimp, Bgrad_rhoimp_psi, Bgrad_rhoimp_rhoimp, Bgrad_rhoimp_rhoimp_n, ZK_par_T, dZK_par_dT, ZKi_par_T, dZKi_par_dT, ZKe_par_T, dZKe_par_dT, &
@@ -1318,8 +1328,11 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                                           ZKi_par_T,  ZK_i_par_neg_thresh, ZK_i_par_neg, dTi0_corr_dT, dZKi_par_dT)
                 call conductivity_parallel(ZK_e_par, ZK_par_max, Te0, Te0_corr, Te_min_ZKpar, Te_0, &
                                           ZKe_par_T,  ZK_e_par_neg_thresh, ZK_e_par_neg, dTe0_corr_dT, dZKe_par_dT)
-    
-                !if (with_impurities) call construct_imp_charge_states() !MODIFIED !TODO: FIXME
+
+#ifndef USE_GPU
+                ! (host only: the ADAS interpolation is not device code; construct_matrix stops GPU runs with impurities)
+                if (with_impurities) call construct_imp_charge_states()
+#endif
                               
                 ! --- Ion-electron energy transfer
                 if (thermalization) then
@@ -1573,8 +1586,11 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 ! --- Temperature dependent parallel heat diffusivity
                 call conductivity_parallel(ZK_par, ZK_par_max, T0, T0_corr, T_min_ZKpar, T_0, &
                                           ZK_par_T, ZK_par_neg_thresh, ZK_par_neg, dT0_corr_dT, dZK_par_dT)
-    
-                !if (with_impurities) call construct_imp_charge_states() !MODIFIED !TODO: FIXME
+
+#ifndef USE_GPU
+                ! (host only: the ADAS interpolation is not device code; construct_matrix stops GPU runs with impurities)
+                if (with_impurities) call construct_imp_charge_states()
+#endif
                   
                 !call construct_pressure() --> Forcefully inlined                   
 #ifdef WITH_Impurities
@@ -1934,12 +1950,14 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   source_neutral_drift = source_neutral_drift + source_neutral_drift_arr(i_inj)
                 end do
     
-                ! To detect NaNs
+#ifndef USE_GPU
+                ! To detect NaNs (host only: no I/O or STOP in device code)
                 if (source_neutral /= source_neutral .or. source_neutral_drift /= source_neutral_drift) then
                   write(*,*) 'ERROR in mod_elt_matrix_fft: source_neutral = ', source_neutral
                   write(*,*) 'ERROR in mod_elt_matrix_fft: source_neutral_drift = ', source_neutral_drift
                   stop
                 end if
+#endif
               
                 source_neutral       = max(0.,source_neutral)
                 source_neutral_drift = max(0.,source_neutral_drift)
@@ -2004,6 +2022,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   source_bg        = source_bg  + source_bg_arr(i_inj)
                   source_bg_drift  = source_bg_drift + source_bg_drift_arr(i_inj)
                 end do
+#ifndef USE_GPU
                 ! This is to detect N/A
                 if (source_imp /= source_imp .or. source_bg /= source_bg) then
                   write(*,*) "WARNING: source_imp = ", source_imp
@@ -2015,6 +2034,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   write(*,*) "WARNING: source_bg_drift = ", source_bg_drift
                   stop
                 end if
+#endif
                 source_imp       = max(source_imp,0.d0)
                 source_bg        = max(source_bg,0.d0)
                 source_imp_drift = max(source_imp_drift,0.d0)
@@ -2047,11 +2067,13 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                     dLrad_imp_bg_dT = 0.
                   end if
             
+#ifndef USE_GPU
                   if (dLrad_imp_bg_dT/=dLrad_imp_bg_dT) then
                     write(*,*) "WARNING: dLrad_imp_bg_dT ", dLrad_imp_bg_dT
                     stop
                   end if
-            
+#endif
+
                   frad_bg     = frad_bg + r_imp_bg * Lrad_imp_bg
                   dfrad_bg_dT = dfrad_bg_dT + r_imp_bg * dLrad_imp_bg_dT 
             
@@ -2086,11 +2108,13 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   dLrad_dT = dLrad_dT * m_i_over_m_imp * dTe0_corr_dT
                 end if
             
+#ifndef USE_GPU
                 if (Lrad/=Lrad .or. dLrad_dT/=dLrad_dT .or. E_ion/=E_ion .or. dE_ion_dT/=dE_ion_dT) then
                   write(*,*) "WARNING: Lrad, dLrad_dT, E_ion/=E_ion, dE_ion_dT/=dE_ion_dT = ", &
                                       Lrad, dLrad_dT, E_ion, dE_ion_dT
                   stop
                 end if
+#endif
               end if
               ! end subroutine inline construct_radiation_parameters !TODO: Add back features regarding impurities
     
@@ -5556,7 +5580,12 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
 
   
   if (use_fft) then
+#ifdef USE_GPU
+    call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
+                       with_pnn=.true.)
+#else
     call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size)
+#endif
   endif
 
 #ifdef USE_GPU

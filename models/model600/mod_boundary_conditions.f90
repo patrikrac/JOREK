@@ -186,7 +186,8 @@ do ib = 1, n_batch
 !$omp                                               cs0, cs0_T, cs0_TT, cs0_TTT, bn_b, bn_b_abs, hfact_b, hfact_bb, bn_1, bn_2, ps2_b, element_size_2, bnd_type, j, i_bnd, idir, iv_dir, iv_perp_dir, &
 !$omp                                               n_rmp_harm, N_rmp_har_block_size, &
 !$omp                                               Mach1BC, Mach1BC_v, Mach1BC_T, Mach1BC_u,dMach1BC, dMach1BC_v, dMach1BC_T, dMach1BC_Ti, dMach1BC_Te, dMach1BC_Tb, dMach1BC_ubb, &
-!$omp                                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb, index_tmp, kk, ll)
+!$omp                                               d2Mach1BC, d2Mach1BC_v, d2Mach1BC_T, d2Mach1BC_Tb, d2Mach1BC_Tbb, index_tmp, kk, ll) &
+!$omp                                     firstprivate(zbig)
 #endif
 
 do i=1, group_size(ib) !=== do elements
@@ -240,8 +241,10 @@ do i=1, group_size(ib) !=== do elements
         t_constant_boundary = .false.
         iv_dir      = 3
         iv_perp_dir = 2
+#ifndef USE_GPU
       else
         write(*,*) 'THIS SHOULD NOT BE POSSIBLE'
+#endif
       endif
 
 

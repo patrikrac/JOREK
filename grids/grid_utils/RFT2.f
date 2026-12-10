@@ -26,11 +26,11 @@
       real*8  :: DATA(*)
       integer :: NR, KR
 
-      complex*16 :: work(0:NR-1)
+      complex*16, allocatable :: work(:)
       integer :: n, k
-!$omp declare target
 
       n = NR
+      allocate(work(0:n-1))
 
       do k = 0, n-1
         work(k) = cmplx(DATA(1+k*KR), 0.d0, kind=8)
@@ -43,6 +43,7 @@
         DATA(1 + (2*k+1)*KR) = aimag(work(k))
       enddo
 
+      deallocate(work)
       RETURN
       END
 
@@ -60,11 +61,10 @@
       complex*16, intent(inout) :: X(0:N-1)
 
       real*8, parameter :: TWOPI = 6.28318530717958647692528677d0
-      complex*16 :: Y(0:N-1)    
+      complex*16, allocatable :: Y(:)
       complex*16 :: u, t, w, wm
       integer :: i, j, k, m, mh
       real*8  :: ang
-!$omp declare target
 
       if (N <= 1) return
 
@@ -108,6 +108,7 @@
       else
 
         ! direct evaluation (any N)
+        allocate(Y(0:N-1))
         do k = 0, N-1
           u = (0.d0, 0.d0)
           do j = 0, N-1
@@ -117,6 +118,7 @@
           Y(k) = u
         enddo
         X = Y
+        deallocate(Y)
 
       endif
 

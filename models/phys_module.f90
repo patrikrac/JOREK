@@ -10,8 +10,8 @@ module phys_module
 
   implicit none
   
-#ifdef USE_GPU
-  !Target declaration for GPU offloading
+  ! Target declarations for GPU offloading. They are unconditional: without offloading they have no
+  ! effect, and the host build then checks the same declare-target rules as the device build.
 
   ! Variables referenced from construct_matrix_global
   !$omp declare target (n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const)
@@ -32,7 +32,6 @@ module phys_module
 
   ! Dependence in corr_neg
   !$omp declare target (T_min_neg, corr_neg_temp_coef)
-#endif
 
   !> @name Various parameters
   real*8  :: eta                  !< Resistivity at plasma cener (normalized)
@@ -296,13 +295,12 @@ module phys_module
   real*8  :: xshift   !< Allows to construct simple X-point cases by coefficients (modifies Psi boundary condition)
   real*8  :: xleft    !< Allows to construct simple X-point cases by coefficients (modifies Psi boundary condition)
 
-#ifdef USE_GPU
   !$omp declare target (particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig)
   !$omp declare target (edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig)
+  !$omp declare target (privparticlesource, privparticlesource_z0, privparticlesource_width)
   !$omp declare target (heatsource, heatsource_psin, heatsource_sig, heatsource_gauss, heatsource_gauss_psin, heatsource_gauss_sig)
   !$omp declare target (heatsource_i, heatsource_i_psin, heatsource_i_sig, heatsource_gauss_i, heatsource_gauss_i_psin, heatsource_gauss_i_sig)
   !$omp declare target (heatsource_e, heatsource_e_psin, heatsource_e_sig, heatsource_gauss_e, heatsource_gauss_e_psin, heatsource_gauss_e_sig)
-#endif
   !> @name Heat and particle sources
   !!
   !! \f[
@@ -351,9 +349,7 @@ module phys_module
   real*8  :: heatsource_gauss_i_sig(5)     !< Width over which ions Gaussian source extends
   real*8  :: constant_imp_source           !< Adds a constant impurity source
 
-#ifdef USE_GPU
   !$omp declare target (eta_num, visco_num)
-#endif
 
   !> @name Hyper-resistivity, -viscosity and -diffusivities
   real*8  :: eta_num, visco_num, visco_par_num,                                      &
@@ -367,12 +363,10 @@ module phys_module
                                            !! (diffusion acts on deviation from initial profiles)
 					   !! at present only implemented for stellarator model 183
 
-#ifdef USE_GPU
   !$omp declare target (eta_num_T_dependent, eta_num_psin_dependent, eta_num_prof, visco_num_t_dependent, add_sources_in_sc)
   !$omp declare target (D_perp_sc_num, D_par_sc_num, Dn_pol_sc_num, Dn_p_sc_num, D_perp_imp_sc_num, D_par_imp_sc_num)
   !$omp declare target  (ZK_perp_sc_num, ZK_par_sc_num, ZK_i_perp_sc_num, ZK_i_par_sc_num, ZK_e_perp_sc_num, ZK_e_par_sc_num)
   !$omp declare target (visco_sc_num, visco_par_sc_num)
-#endif
 
   !> @name Shock-capturing terms
   logical :: use_sc  !< Use shock-capturing stabilization
@@ -396,9 +390,7 @@ module phys_module
   real*8     :: vms_coeff_T, vms_coeff_Te, vms_coeff_Ti
   real*8     :: vms_coeff_rho, vms_coeff_rhon, vms_coeff_rhoimp
 
-#ifdef USE_GPU
   !$omp declare target (tstep, tstep_prev, time_evol_theta, time_evol_zeta, t_now)
-#endif
 
   !> @name Timestepping parameters
   real*8  :: tstep             		!< Size of the timesteps (\f$ \Delta t \f$)
@@ -494,10 +486,8 @@ module phys_module
   real*8  :: pellet_particles  !< the number of particles in the pellet (in units of \f$10^{20}\f$)
   logical :: use_pellet
 
-#ifdef USE_GPU
   !$omp declare target (ns_amplitude, ns_R, ns_Z,ns_phi,  drift_distance, ns_delta_minor_rad, use_imp_adas)
   !$omp declare target (ns_tor_norm, t_ns, ns_deltaphi, ns_radius, imp_type)
-#endif
 
   !> @name shared between MGI and SPI applications
   integer, parameter :: n_inj_max = 10 ! The hard coded maximum number of injections
@@ -518,9 +508,7 @@ module phys_module
   character(len=80) :: imp_type(n_imp_max) !< Type of injected material or background impurity species: Argon, neon, ...
   logical :: use_imp_adas       !< Use open adas to calculate ionization, recombination and radiation coeffients for impurities
 
-#ifdef USE_GPU
   !$omp declare target (JET_MGI, ASDEX_MGI, index_main_imp, nimp_bg, A_Dmv, K_Dmv, V_Dmv, P_Dmv, L_tube, ksi_ion)
-#endif
 
   !> @name Massive gas injection-related input parameters
   
@@ -546,10 +534,8 @@ module phys_module
   real*8, allocatable :: num_nimp_bg_prof2(:)              !< Density values of nimp_bg profile, (in \f$m^{-3}\f$)
 
   
-#ifdef USE_GPU
   !$omp declare target (using_spi, spi_tor_rot, spi_num_vol, n_spi, n_spi_tot, ns_radius_ratio, ns_radius_min, n_inj, n_adas)
   !$omp declare target(imp_adas, imp_cor, pellets)
-#endif
 
   !> @name Shattered Pellet Injection related input parameters
   ! Note that the SPI share many of the MGI parameters. The code should return to simple MGI upon using_spi = false
@@ -624,9 +610,7 @@ module phys_module
   logical :: newton_GS_freebnd !< Newton instead of Picard iterations for free-boundary equilibria?
   logical :: equil_initialized = .false. !< Workaround to prevent determining lcfs shape when the equilibrium hasn't been initialized (by restarting or calling equilibrium)
   
-#ifdef USE_GPU
   !$omp declare target (freeboundary_equil)
-#endif
 
   !> @name Free boundary extension
   !! Input parameters related to the free boundary extension (folder vacuum/).
@@ -709,9 +693,7 @@ module phys_module
   real*8  :: dPSI_private      !< Delta Psi grid extends into the private flux region (for flux-aligned grid)
   real*8  :: dPSI_up_priv      !< Delta Psi grid extends into the private flux region (for flux-aligned grid)
   
-#ifdef USE_GPU
   !$omp declare target (zkpar_t_dependent)
-#endif
 
   !> @name Analytical heat, particle and neutral particles diffusivity parameters
   real*8  :: D_perp(10)    = 0.d0 !< Coefficients for perpendicular particle diffusion profile
@@ -786,10 +768,8 @@ module phys_module
   real*8, allocatable :: num_v_pinch_x(:)   !< Psi_N values of v_pinch profile
   real*8, allocatable :: num_v_pinch_y(:)   !< V_pinch values of v_pinch profile
   
-#ifdef USE_GPU
   !$omp declare target (rho_0, rho_1, rho_coef)
   !$omp declare target (num_rho, num_rho_len, num_rho_x, num_rho_y0, num_rho_y1, num_rho_y2, num_rho_y3)
-#endif
 
   !> @name Analytical input profile for the density
   real*8  :: rho_0             !< Central normalized density (usually 1)
@@ -806,12 +786,10 @@ module phys_module
   real*8, allocatable :: num_rho_y2(:)   !< Second derivatives of density profile (\f$ d^2\rho/d\Psi_N^2 \f$)
   real*8, allocatable :: num_rho_y3(:)   !< Third derivatives of density profile (\f$ d^3\rho/d\Psi_N^3 \f$)
 
-#ifdef USE_GPU
   !$omp declare target (T_0, T_1, T_coef, Ti_0, Ti_1, Ti_coef, Te_0, Te_1, Te_coef)
   !$omp declare target (num_T, num_T_len, num_T_x, num_T_y0, num_T_y1, num_T_y2, num_T_y3)
   !$omp declare target (num_Ti, num_Ti_len, num_Ti_x, num_Ti_y0, num_Ti_y1, num_Ti_y2, num_Ti_y3)
   !$omp declare target (num_Te, num_Te_len, num_Te_x, num_Te_y0, num_Te_y1, num_Te_y2, num_Te_y3)
-#endif
 
   !> @name Analytical input profile for the temperature
   real*8  :: T_0            !< Central normalized temperature
@@ -906,10 +884,8 @@ module phys_module
   real*8              :: Fprofile_psi_max                             !< INTERNAL max psi_norm of F-profile
   real*8              :: Fprofile_tolerance                           !< INTERNAL tolerance (in %) for accuracy of F-profile compared to input FFprime
 
-#ifdef USE_GPU
   !$omp declare target (FF_0, FF_1, FF_coef)
   !$omp declare target (num_ffprime, num_ffprime_len, num_ffprime_x, num_ffprime_y0, num_ffprime_y1, num_ffprime_y2)
-#endif
 
   !> @name Analytical input profile for FFprime
   real*8  :: FF_0              !< FF' value in the plasma center
@@ -925,9 +901,7 @@ module phys_module
   real*8, allocatable :: num_ffprime_y1(:) !< First derivatives of FFprime profile (\f$ dFF'/d\Psi_N \f$)
   real*8, allocatable :: num_ffprime_y2(:) !< Second derivatives of FFprime profile (\f$ d^2FF'/d\Psi_N^2 \f$)
 
-#ifdef USE_GPU
-  !$omp declare target (num_neo_len)
-#endif
+  !$omp declare target (num_neo_len, num_neo_psi, num_aki_value, num_amu_value)
 
   !> --- Numerical input profiles for neoclassical coefficients
   logical             :: NEO              !< If .true. neoclassical effects are considered, (see [[neo|here]])
@@ -959,9 +933,7 @@ module phys_module
   integer             :: RMP_har_cos_spectrum(N_RMP_max) = 0 ! If only one harmonic,by default RMP_har_cos_spectrum(1)=RMP_har_cos; 
   integer             :: RMP_har_sin_spectrum(N_RMP_max) = 0 ! If only one harmonic,by default RMP_har_sin_spectrum(1)=RMP_har_sin;
 
-#ifdef USE_GPU
   !$omp declare target (V_0, V_1, V_coef)
-#endif
 
   !> @name toroidal rotation profile
   real*8              :: V_0               !< analytical parallel rotation profile -- central value
@@ -970,9 +942,7 @@ module phys_module
   character(len=512)  :: R_Z_psi_bnd_file  !< ASCII file for R_boundary,Z_boundary, psi_boundary, with n_boundary size.
   character(len=512)  :: wall_file         !< ASCII file for external wall geometry, if n_ext is greater than zero.
   
-#ifdef USE_GPU
-  !$omp declare target (num_rot, num_rot_len)
-#endif
+  !$omp declare target (num_rot, num_rot_len, num_rot_x, num_rot_y0, num_rot_y1, num_rot_y2, num_rot_y3)
 
   !> @name Numerical input profile for the toroidal rotation
   character(len=512)  :: rot_file        !< ASCII file the parallel rotation profile is read from (see normalized_velocity_profile)
@@ -1037,12 +1007,11 @@ module phys_module
   real*8              :: keep_current_psin_cutoff   !< Center of the tanh mask in psi_N for keep_current_prof_open
   real*8              :: keep_current_psin_sig      !< Width of the tanh mask in psi_N for keep_current_prof_open
   real*8              :: keep_current_z_sig         !< Width of the tanh mask in Z beyond the X-point(s) for keep_current_prof_open (masks the private flux region where psi_N < 1)
+  !$omp declare target (keep_current_prof_open, keep_current_psin_cutoff, keep_current_psin_sig, keep_current_z_sig)
   logical             :: init_current_prof !< Initialize the current source from the current profile present
   logical             :: current_prof_initialized !< Flag that is automatically set to true once the current source has been initialized to prevent accidental reinitialization when restarting
 
-#ifdef USE_GPU
   !$omp declare target (T_min, ne_SI_min, Te_eV_min, rho_min_neg, corr_neg_dens_coef,rho_min, rn0_min)
-#endif
 
   !> @name Numerical parameters
   real*8              :: D_prof_neg         !< Particle diffusion coefficient in regions with negative background species density
@@ -1077,16 +1046,6 @@ module phys_module
   
   integer             :: n_tor_fft_thresh   !< If n_tor >= n_tor_fft_thresh, element_matrix_fft will be used
   integer*8           :: fftw_plan          !< Required for FFTW library
-#ifdef USE_GPU
-# ifdef USE_CUFFT
-  integer               :: cufft_plan_elm   !< Required for CUFFT library
-  integer               :: cufft_plan_rhs   !< Required for CUFFT library
-# endif
-# ifdef USE_ROCFFT
-  type(c_ptr)           :: rocfft_plan_elm  !< Required for ROCFFT library
-  type(c_ptr)           :: rocfft_plan_rhs  !< Required for ROCFFT library
-# endif
-#endif
   real*8              :: corr_neg_temp_coef(2) !< Parameters used in models/corr_neg.f90
   real*8              :: corr_neg_dens_coef(2) !< Parameters used in models/corr_neg.f90
 

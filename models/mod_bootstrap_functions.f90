@@ -8,10 +8,8 @@ module mod_bootstrap_functions
   integer, parameter :: n_spline_vtk = 100
   real*8             :: psi_knots_vtk(n_spline_vtk), j_knots_vtk(n_spline_vtk), j_spline_vtk(n_spline_vtk)
 
-#ifdef USE_GPU
   !$omp declare target (q_spline, ft_spline, B_spline)
   !$omp declare target (psi_knots, q_knots, ft_knots, B_knots)
-#endif
 contains
 
 
@@ -80,11 +78,13 @@ subroutine bootstrap_current(R, Z,                           &
 
   ! --- Need central_density
   if (central_density .lt. 1.d-6) then
+#ifndef USE_GPU
     write(*,*)'**********************!!WARNING!!*************************'
     write(*,*)'Element_matrix asks for the bootstrap current,'
     write(*,*)'but the central_density is not defined in the input file.'
     write(*,*)'Returning zero bootstrap current...'
     write(*,*)'**********************!!WARNING!!*************************'
+#endif
     Jb = 0.d0
     return
   endif
@@ -1189,11 +1189,13 @@ subroutine bootstrap_current_wilson(R, R_axis,    &
 
   ! --- Need central_density
   if (central_density .lt. 1.d-6) then
+#ifndef USE_GPU
     write(*,*)'**********************!!WARNING!!*************************'
     write(*,*)'Element_matrix asks for the bootstrap current,'
     write(*,*)'but the central_density is not defined in the input file.'
     write(*,*)'Returning zero bootstrap current...'
     write(*,*)'**********************!!WARNING!!*************************'
+#endif
     Jb = 0.d0
     return
   endif

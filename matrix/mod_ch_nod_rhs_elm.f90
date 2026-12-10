@@ -299,8 +299,8 @@ subroutine Ch_nod_rhs_elm_gpu(local_elms, max_batch_size, n_batch_elms, batch_st
      integer                             :: max_batch_size, n_batch_elms
      integer                             :: batch_start 
 
-     real*8   :: ELM(1:n_tor*n_vertex_max*(n_order+1)*n_var, 1:n_tor*n_vertex_max*(n_order+1)*n_var, max_batch_size)
-     real*8   :: RHS(1:n_tor*n_vertex_max*(n_order+1)*n_var, max_batch_size)
+     real*8   :: ELM(1:n_tor*n_vertex_max*n_degrees*n_var, 1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
+     real*8   :: RHS(1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
 
      integer, dimension(n_vertex_max, max_batch_size)   :: node_out_batch
      logical,            intent(in)     :: harmonic_matrix

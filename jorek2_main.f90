@@ -665,8 +665,6 @@ write(*,*) "n elements:", element_list%n_elements
     
     call gpu_init_batches(mhd_sim, a_mat)
 
-    call gpu_init_fft(mhd_sim)
-  
     call MPI_Barrier(a_mat%comm,ierr)
 
   endif ! (nstep >0)
@@ -775,7 +773,8 @@ write(*,*) "n elements:", element_list%n_elements
 #ifdef USE_GPU
     !$omp target update to(minRad)
 #endif
-    !call gpu_update_phys_module()
+    ! tstep, tstep_prev and t_now change between steps; the kernels read the device copies
+    call gpu_update_phys_module()
     call gpu_update_nodes_elements()
     
     call tr_debug_write("JMAIN:Find_axis_R",ES%R_axis)

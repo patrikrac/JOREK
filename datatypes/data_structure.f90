@@ -55,6 +55,7 @@ module data_structure
     real*8, dimension(:,:,:,:), allocatable    :: x        !< x,y,z coordinates of points and additional nodal geometry
     real*8, dimension(:,:,:,:), allocatable    :: values   !< Variable values and derivatives (contiguous)
     real*8, dimension(:,:,:,:), allocatable    :: deltas   !< Change of variable values and derivatives in last timestep (contiguous)
+    integer, dimension(:,:), allocatable       :: index    !< (n_degrees, n_nodes) index in the main matrix
   end type type_node_list_SoA
 
   type type_node_list                                                        !< type definition of a list of nodes
@@ -94,6 +95,7 @@ module data_structure
     integer, dimension(:,:), allocatable :: vertex               !< nodes of the corners
     integer, dimension(:,:), allocatable :: neighbours           !< neighbouring elements
     real*8, dimension(:,:,:), allocatable :: size               !< size of vectors at each vertex of the element
+    integer, dimension(:), allocatable :: n_sons                 !< number of son elements ("refinement")
   end type type_element_list_SoA
 
   type type_element_list                          !< type definition for a list of elements
@@ -374,31 +376,36 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
+    if (allocated(node_list_SoA%index))  deallocate(node_list_SoA%index)
 
     ! ATTENTION: this layout follow the GPU implementation
     allocate(node_list_SoA%x(n_coord_tor, n_degrees, n_dim, node_list%n_nodes))
     allocate(node_list_SoA%values(n_tor, n_degrees, n_var_size, node_list%n_nodes))
     allocate(node_list_SoA%deltas(n_tor, n_degrees, n_var_size, node_list%n_nodes))
+    allocate(node_list_SoA%index(n_degrees, node_list%n_nodes))
 
     node_list_SoA%n_nodes = node_list%n_nodes
 
     do j = 1, node_list%n_nodes
       node_list_SoA%x(:,:,:,j)      = node_list%node(j)%x(:,:,:)
-      node_list_SoA%values(:,:,:,j) = node_list%node(j)%values(:,:,:)
-      node_list_SoA%deltas(:,:,:,j) = node_list%node(j)%deltas(:,:,:)
+      node_list_SoA%index(:,j)      = node_list%node(j)%index(:)
     enddo
+    call update_SoA_values_and_deltas(node_list_SoA, node_list)
 
   end subroutine init_node_list_SoA
 
+  !> Copy values and deltas of the node list into the SoA list. The SoA list holds the first
+  !! size(node_list_SoA%values,3) fields of every node (the node list may store more).
   subroutine update_SoA_values_and_deltas(node_list_SoA, node_list)
     implicit none
     type(type_node_list_SoA), intent(inout) :: node_list_SoA
     type(type_node_list), intent(in)        :: node_list
-    integer :: j
+    integer :: j, nv
 
+    nv = size(node_list_SoA%values, 3)
     do j = 1, node_list%n_nodes
-      node_list_SoA%values(:,:,:,j) = node_list%node(j)%values(:,:,:)
-      node_list_SoA%deltas(:,:,:,j) = node_list%node(j)%deltas(:,:,:)
+      node_list_SoA%values(:,:,1:nv,j) = node_list%node(j)%values(:,:,1:nv)
+      node_list_SoA%deltas(:,:,1:nv,j) = node_list%node(j)%deltas(:,:,1:nv)
     enddo
 
   end subroutine update_SoA_values_and_deltas
@@ -411,6 +418,7 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
+    if (allocated(node_list_SoA%index))  deallocate(node_list_SoA%index)
 
     ! Reset the node counter
     node_list_SoA%n_nodes = 0
@@ -430,11 +438,13 @@ contains
     if (allocated(element_list_SoA%vertex))     deallocate(element_list_SoA%vertex)
     if (allocated(element_list_SoA%neighbours)) deallocate(element_list_SoA%neighbours)
     if (allocated(element_list_SoA%size))       deallocate(element_list_SoA%size)
+    if (allocated(element_list_SoA%n_sons))     deallocate(element_list_SoA%n_sons)
 
     !> ATTENTION: this layout follows the gpu implementation
     allocate(element_list_SoA%vertex(element_list%n_elements, n_vertex_max))
     allocate(element_list_SoA%neighbours(element_list%n_elements, n_vertex_max))
     allocate(element_list_SoA%size(element_list%n_elements, n_vertex_max, n_degrees))
+    allocate(element_list_SoA%n_sons(element_list%n_elements))
 
     element_list_SoA%n_elements = element_list%n_elements
 
@@ -442,6 +452,7 @@ contains
       element_list_SoA%vertex(j,:)     = element_list%element(j)%vertex(:)
       element_list_SoA%neighbours(j,:) = element_list%element(j)%neighbours(:)
       element_list_SoA%size(j,:,:)     = element_list%element(j)%size(:,:)
+      element_list_SoA%n_sons(j)       = element_list%element(j)%n_sons
     enddo
 
   end subroutine init_element_list_SoA
@@ -454,6 +465,7 @@ contains
     if (allocated(element_list_SoA%vertex))     deallocate(element_list_SoA%vertex)
     if (allocated(element_list_SoA%neighbours)) deallocate(element_list_SoA%neighbours)
     if (allocated(element_list_SoA%size))       deallocate(element_list_SoA%size)
+    if (allocated(element_list_SoA%n_sons))     deallocate(element_list_SoA%n_sons)
 
     element_list_SoA%n_elements = 0
 

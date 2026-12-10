@@ -242,7 +242,8 @@ endif
 
 ifeq (1, $(USE_GPU))
   ifeq ($(COMPILER_FAMILY), intel)
-    FLAGS += -qopenmp -qopenmp-targets=spir64
+    # -fopenmp-targets is the spelling both ifx and icx accept (ifx reads -qopenmp-targets as plain -qopenmp)
+    FLAGS += -fiopenmp -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), nvidia)
     FLAGS += -mp=gpu -Minfo=mp -gpu=cc90
     ifeq (1, $(USE_CUSPARSE))

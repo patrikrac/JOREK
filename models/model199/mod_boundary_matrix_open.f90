@@ -18,8 +18,8 @@ implicit none
 type (type_element)   :: element
 type (type_node)      :: nodes(n_vertex_max)        ! the two nodes containing the boundary nodes
 
-real*8, dimension (:,:,:), allocatable  :: ELM
-real*8, dimension (:,:)  , allocatable  :: RHS
+real*8     :: ELM(n_vertex_max*n_var*n_degrees*n_tor,n_vertex_max*n_var*n_degrees*n_tor)
+real*8     :: RHS(n_vertex_max*n_var*n_degrees*n_tor)
 integer,               intent(in)     :: i_tor_min   
 integer,               intent(in)     :: i_tor_max   
 

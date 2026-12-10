@@ -153,9 +153,14 @@ module mod_color_elements
             deallocate(available_colors)
     
         enddo ! n_local_elms
-    
+
         deallocate(color_count)
-    
+
+        ! The colour lists are pointer components: free them (an automatic array does not)
+        do index_local = 1, my_index_size
+            if (associated(color_index_list(index_local)%colors)) deallocate(color_index_list(index_local)%colors)
+        enddo
+
     end subroutine color_elements_greedy
 
 

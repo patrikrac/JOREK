@@ -6,7 +6,6 @@ public :: gpu_mpi_init
 public :: gpu_enter_nodes_elements, gpu_update_nodes_elements
 public :: gpu_enter_aux_nodes, gpu_update_aux_nodes
 public :: gpu_init_batches
-public :: gpu_init_fft
 public :: gpu_update_phys_module_kinetic, gpu_update_phys_module
 
 contains
@@ -51,9 +50,16 @@ subroutine gpu_mpi_init(my_id, my_gpu_id)
     write(*,*) "------------------------------------------------"
   endif
 
+  if (omp_get_num_devices() == 0) then
+    ! No device visible (or OMP_TARGET_OFFLOAD=DISABLED): the target regions run on the host
+    if (my_id == 0) write(*,*) "WARNING: no offload device found, the GPU code path runs on the host"
+    my_gpu_id = 0
+    return
+  end if
+
   my_gpu_id = mod(node_rank, omp_get_num_devices())
 
-  ! --- Set the appropriate GPU as device 
+  ! --- Set the appropriate GPU as device
   call omp_set_default_device(my_gpu_id)
 #endif
 
@@ -64,8 +70,9 @@ subroutine gpu_enter_nodes_elements()
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
-    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas)
-    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size)
+    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas, node_list_soa%index)
+    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size, &
+    !$omp                           element_list_soa%n_sons)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
@@ -184,91 +191,6 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
 end subroutine gpu_init_batches
 
 
-subroutine gpu_init_fft(mhd_sim)
-    use mod_simulation_data, only: type_MHD_SIM
-    use mod_parameters
-    use phys_module
-    use iso_c_binding
-
-#ifdef USE_CUFFT
-    use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
-    use cudafor
-#endif
-
-#ifdef USE_ROCFFT
-    use hipfort 
-    use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
-    use hipfort_rocfft_enums
-#endif
-
-    type(type_MHD_SIM), intent(inout)   :: mhd_sim
-
-#ifdef USE_CUFFT
-    integer(c_int)    :: cufft_error
-    integer(c_int)    :: cufft_version
-#endif
-
-#ifdef USE_ROCFFT
-    integer                     :: rocfft_error
-    character(kind=c_char, len=30), target  :: rocfft_version 
-    integer(c_size_t), target      :: rocfft_size(1)
-    integer(c_size_t)              :: rocfft_batch_elm, rocfft_batch_rhs
-#endif
-    integer                        :: my_gpu
-
-#ifdef USE_GPU
-    my_gpu = mhd_sim%my_gpu_id
-# ifdef USE_CUFFT
-    ! --- Initialize CuFFT
-    cufft_error = cufftGetVersion(cufft_version)
-    write(*,*) '******************************************************'
-    write(*,*) "Running CuFFT version: ", cufft_version
-    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-    write(*,*) '******************************************************'
-    cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
-    if(cufft_error .ne. CUFFT_SUCCESS) then
-      print *, "Failed to plan CuFFT. Error code: ", cufft_error
-      call exit(1)
-   endif
-   cufft_error = cudaSetDevice(my_gpu)
-   ! Plan the fft for the rhs with a smaller batchsize
-   cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
-   if(cufft_error .ne. CUFFT_SUCCESS) then
-     print *, "Failed to plan CuFFT. Error code: ", cufft_error
-     call exit(1)
-   endif  
-# endif
-# ifdef USE_ROCFFT
-    ! --- Initialize ROCFFT
-    rocfft_error = rocfft_setup_()
-    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), len(rocfft_version))
-    write(*,*) '******************************************************'
-    write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
-    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-    write(*,*) '******************************************************'
-    rocfft_error = hipsetdevice_(my_gpu)
-    rocfft_size(1) = n_plane
-    rocfft_batch_elm = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
-    rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), rocfft_batch_elm, c_null_ptr)
-
-    if(rocfft_error .ne. rocfft_status_success) then
-      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
-      call exit(1)
-    endif
-    rocfft_batch_rhs = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees)
-    rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), rocfft_batch_rhs, c_null_ptr)
-
-    if(rocfft_error .ne. rocfft_status_success) then
-      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
-      call exit(1)
-    endif
-# endif
-#endif
-
-end subroutine gpu_init_fft
-
   !> update the target physical module variables
 subroutine gpu_update_phys_module_kinetic()
     use phys_module
@@ -280,6 +202,17 @@ end subroutine gpu_update_phys_module_kinetic
 subroutine gpu_update_phys_module()
     use phys_module
 #ifdef USE_GPU
+    ! Host-side part of total_imp_source: with SPI the MGI settings are switched off. The CPU path does
+    ! this inside the element kernel; device code cannot write the global flags.
+    if (using_spi .and. (JET_MGI .or. ASDEX_MGI)) then
+      write(*,*) "WARNING: Using SPI, disabling MGI settings"
+      JET_MGI   = .false.
+      ASDEX_MGI = .false.
+    end if
+
+    ! Every phys_module variable in a declare target list has to be in this update: a map(to:) clause on a
+    ! declare target variable never transfers it (the device copy is always present).
+    !$omp target update to(gamma, bootstrap_psin_cutoff, mode_coord)
     !$omp target update to(n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const, &
     !$omp                   eta, eta_ohmic, eta_T_dependent, T_max_eta, T_max_eta_ohm, visco, visco_t_dependent, &
     !$omp                   F0, mode, keep_current_prof, D_par, ZK_par, D_prof_neg, D_prof_neg_thresh, ZK_prof_neg, ZK_prof_neg_thresh, &
@@ -293,6 +226,8 @@ subroutine gpu_update_phys_module()
     !$omp                   T_min_neg, corr_neg_temp_coef, &
     !$omp                   particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig, &
     !$omp                   edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig, &
+    !$omp                   privparticlesource, privparticlesource_z0, privparticlesource_width, &
+    !$omp                   keep_current_prof_open, keep_current_psin_cutoff, keep_current_psin_sig, keep_current_z_sig, &
     !$omp                   heatsource, heatsource_psin, heatsource_sig, heatsource_gauss, heatsource_gauss_psin, heatsource_gauss_sig, &
     !$omp                   heatsource_i, heatsource_i_psin, heatsource_i_sig, heatsource_gauss_i, heatsource_gauss_i_psin, heatsource_gauss_i_sig, &
     !$omp                   heatsource_e, heatsource_e_psin, heatsource_e_sig, heatsource_gauss_e, heatsource_gauss_e_psin, heatsource_gauss_e_sig, &

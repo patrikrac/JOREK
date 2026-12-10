@@ -150,10 +150,6 @@ integer :: iv, io, jv, jo, index_iv_io, index_jv_jo
 integer :: ivar, jvar, im, in
 real*8  :: Ptrans(1:4, 1:4), Pmat(1:4, 1:4), rhs_i(1:4), elm_ij(1:4, 1:4), theta
 
-#ifdef USE_GPU
-!$omp declare target 
-#endif
-
 axis_vertex1 = 1 ; axis_vertex4 = 4
 dof1 = 1 ; dof2 = 2 ; dof3 = 3 ; dof4 = 4
 
@@ -290,7 +286,9 @@ enddo ! loop over iv
 end subroutine transform_basis_for_axis_element
 
 #ifdef USE_GPU
-! Transform basis functions for the axis nodes. This will solve for new degrees of freedom at the axis. GPU contextualized version
+!> Axis treatment for a batch of element matrices on the device: the elements with an axis node (a ring
+!! of n_tht elements) are transformed on the host, the others are untouched. Same order and arguments as
+!! transform_basis_for_axis_element on the host path (the nodes are taken as they are, as there).
 subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_batch_elms, batch_start, ELM, RHS, i_v, n_v, i_n, n_harm, harmonic_matrix)
   use data_structure
   use phys_module
@@ -300,57 +298,28 @@ subroutine transform_basis_for_axis_element_gpu(local_elms, max_batch_size, n_ba
 
   integer, dimension(:), pointer      :: local_elms
   integer                             :: max_batch_size, n_batch_elms
-  integer                             :: batch_start 
+  integer                             :: batch_start
 
-  real*8   :: ELM(1:n_tor*n_vertex_max*(n_order+1)*n_var, 1:n_tor*n_vertex_max*(n_order+1)*n_var, max_batch_size)
-  real*8   :: RHS(1:n_tor*n_vertex_max*(n_order+1)*n_var, max_batch_size)
+  real*8   :: ELM(1:n_tor*n_vertex_max*n_degrees*n_var, 1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
+  real*8   :: RHS(1:n_tor*n_vertex_max*n_degrees*n_var, max_batch_size)
   integer,          intent(in)    :: n_v, i_v(n_v), n_harm, i_n(n_harm)
   logical,          intent(in)    :: harmonic_matrix
 
-  ! --- routine parameters
-  integer :: ife, iv
-  integer    :: ielm, i_father, inode, inode_father 
+  integer           :: ife, iv, ielm
+  type (type_node)  :: nodes(n_vertex_max)
 
-  type (type_element)               :: element
-  type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
-  type (type_element)               :: element_father
-  type (type_node)                  :: nodes_father(n_vertex_max)
-
-#ifdef USE_GPU
-  !$omp target teams distribute parallel do map(to:element, element_father, nodes, aux_nodes, nodes_father)
-#endif
   do ife = 1, n_batch_elms
-    
-    ! --- Get element
     ielm = local_elms(batch_start + ife)
-    element = element_list%element(ielm)
-    
-    ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-    if (refinement .and. .not. harmonic_matrix) then
-      i_father = element_list%element(ielm)%father
-      if (i_father .ne. 0) then
-        element_father = element_list%element(i_father)
-        do iv = 1, n_vertex_max
-          inode_father=element_father%vertex(iv)
-          nodes_father(iv) = node_list%node(inode_father)
-        enddo
-      endif
-    else
-      do iv = 1, n_vertex_max
-       inode   = element%vertex(iv)
-       nodes(iv) = node_list%node(inode)
-       aux_nodes(iv) = aux_node_list%node(inode)
-      enddo
-    endif
+    if (.not. any( (/ (node_list%node(element_list%element(ielm)%vertex(iv))%axis_node, iv = 1, n_vertex_max) /) )) cycle
 
-    if ( (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node)) then
-      call transform_basis_for_axis_element(nodes, ielm, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
-    endif
-  enddo ! loop over ife
-#ifdef USE_GPU
-  !$omp end target teams distribute parallel do
-#endif
-  
+    do iv = 1, n_vertex_max
+      call make_deep_copy_node(node_list%node(element_list%element(ielm)%vertex(iv)), nodes(iv))
+    enddo
+    !$omp target update from(ELM(:,:,ife), RHS(:,ife))
+    call transform_basis_for_axis_element(nodes, ielm, ELM(:,:,ife), RHS(:,ife), i_v, n_var, i_n, n_harm)
+    !$omp target update to(ELM(:,:,ife), RHS(:,ife))
+  enddo
+
 end subroutine transform_basis_for_axis_element_gpu
 #endif
 

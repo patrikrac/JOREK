@@ -98,7 +98,9 @@ module mod_injection_source
     real*8, intent(in)  :: source_volume ! numerically integrated gas source volume (if larger than 0.)
     integer, intent(in) :: i_main_imp
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
     ! select case ( trim(imp_type(i_main_imp)) )
     !   case('D2')
@@ -314,7 +316,9 @@ module mod_injection_source
     real*8     :: spi_vol_tmp !< Numerically integrated gas source volume
     real*8     :: spi_vol_tmp_drift
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
     source_background_arr = 0.d0
     source_impurity_arr   = 0.d0
@@ -327,21 +331,26 @@ module mod_injection_source
 
     if (using_spi) then
 
+#ifndef USE_GPU
+      ! (GPU builds do this once on the host, in gpu_update_phys_module: device code must not write it)
       if (JET_MGI .or. ASDEX_MGI) then
         write(*,*) "WARNING: Using SPI, disabling MGI settings"
         JET_MGI = .false.
         ASDEX_MGI = .false.
       end if
+#endif
 
       n_spi_begin = 1
 
       do i_inj = 1,n_inj
 
+#ifndef USE_GPU
         if (present(source_background_drift_arr) .or. present(source_impurity_drift_arr)) then
           if (drift_distance(i_inj) /= 0.d0 .and. i_main_imp/=0) then ! For non-pure D SPI
             write(*,*) 'WARNING: Do you really want to put <plasmoid teleportation> to non-pure D SPI?'
           end if
         end if
+#endif
 
         do i = 1,n_spi(i_inj)
           spi_i = n_spi_begin + i - 1
