@@ -11,10 +11,7 @@ module mod_solve_sparse_projection
     use mod_integer_types
     use mod_clock
     use data_structure, only: type_SP_MATRIX, type_RHS
-    use mod_sparse_data, only: type_SP_SOLVER, mumps, pastix, strumpack
-#ifdef USE_STRUMPACK
-      use mod_strumpack, only: spk_delete_factors
-#endif
+    use mod_sparse_data, only: type_SP_SOLVER, library_name
     use matio_module, only: save_mat_h5
 
     implicit none
@@ -30,9 +27,6 @@ module mod_solve_sparse_projection
     logical                  :: verbose = .false.
     integer                  :: tag = -1   !< tag for log file output
     character(len=13)        :: fname   !< save_mat_h5 takes a 13-character name
-
-
-    external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
 
     call MPI_COMM_SIZE(a_mat%comm, n_mpi, ierr)
     call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
@@ -51,29 +45,13 @@ module mod_solve_sparse_projection
       if (verbose) tag = 0
       if (verbose) write(*,*) "Solving projection using direct solver"
 
-      if (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-          if (verbose) write(*,*) "Using MUMPS solver"
-          solver%mmss%equilibrium = solver%equilibrium
-          solver%mmss%projection  = solver%projection
-          call solve_mumps_all(solver%mmss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-          if (verbose) write(*,*) "Using STRUMPACK solver"
-          solver%spss%equilibrium = solver%equilibrium
-          solver%spss%projection  = solver%projection
-          call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.pastix) then
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-          if (verbose) write(*,*) "Using PaStiX solver"
-          solver%ptss%equilibrium = solver%equilibrium
-          solver%ptss%projection  = solver%projection
-          solver%ptss%refine = .false.
-          call solve_pastix_all(solver%ptss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      endif
+      ! Direct solver of the selected library (with the equilibrium and projection flags of the solver)
+      call solver%set_direct_solver()
+
+      if (verbose) write(*,*) "Using ", trim(library_name(solver%direct_library)), " solver"
+
+      solver%direct%refine = .false.
+      call solver%direct%solve_all(a_mat, rhs_vec, solver%solve_only, tag)
 
       solver%solve_only = .true.
       solver%step_success = .true.

@@ -1,20 +1,13 @@
 module mod_sparse_data
 
-#ifdef USE_MUMPS
-  use mod_mumps, only:      type_MUMPS_SOLVER
-#endif
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-  use mod_pastix, only:     type_PASTIX_SOLVER
-#endif
-#ifdef USE_STRUMPACK
-  use mod_strumpack, only:  type_STRUMPACK_SOLVER
-#endif
+  use mod_direct_solver, only: type_DIRECT_SOLVER
   use data_structure, only: type_PRECOND
 
   private
-  public :: type_SP_SOLVER, mumps, pastix, strumpack
+  public :: type_SP_SOLVER, mumps, pastix, strumpack, cudss, library_name
 
-  integer, parameter :: pastix = 1, mumps = 2, strumpack = 3
+  integer, parameter :: pastix = 1, mumps = 2, strumpack = 3, cudss = 4
+  character(len=9), parameter :: library_names(4) = (/ 'PaStiX   ', 'MUMPS    ', 'STRUMPACK', 'cuDSS    ' /)
 
   type type_newton_solver
     integer                       :: maxNewton    = 20
@@ -29,15 +22,8 @@ module mod_sparse_data
   end type type_newton_solver
 
   type type_SP_SOLVER
-#ifdef USE_MUMPS
-    type(type_MUMPS_SOLVER)     :: mmss
-#endif
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-    type(type_PASTIX_SOLVER)    :: ptss
-#endif
-#ifdef USE_STRUMPACK
-    type(type_STRUMPACK_SOLVER) :: spss
-#endif
+    class(type_DIRECT_SOLVER), pointer :: direct => Null()             !< direct solver of the library in use (see set_direct_solver)
+    integer                     :: direct_library = 0                  !< library of the allocated direct solver (0: none)
     type(type_PRECOND)          :: pc
     type(type_newton_solver)    :: newton
 
@@ -62,8 +48,10 @@ module mod_sparse_data
     logical                     :: use_newton = .false.                !< flag for using iterative Newton method
 
     integer                     :: library = pastix                    !< solver library (default=pastix)
+    integer                     :: library_host = pastix               !< host solver library: used where the cuDSS solver is not (equilibrium and projection systems)
 
     logical                     :: gpu     = .false.                   !< Perform the solution of the linear system on the device
+    logical                     :: device_vectors = .false.            !< Keep the vectors of the iterative solver on the device (input gmres_device_vectors)
     logical                     :: verbose = .true.                    !< flag for logfile printout
 
     logical                     :: projection = .false.                !< flag to set ONLY if using with the project particles module, it assumes matrix assembled only on rank zero and multiple rhs, use with care
@@ -71,16 +59,37 @@ module mod_sparse_data
   contains
     procedure :: setup
     procedure :: finalize
+    procedure :: set_direct_solver
 
   end type type_SP_SOLVER
 
   contains
 
+!> Name of a solver library (for the log file)
+  function library_name(library)
+    integer, intent(in) :: library
+    character(len=9)    :: library_name
+
+    if ((library .ge. 1) .and. (library .le. size(library_names))) then
+      library_name = library_names(library)
+    else
+      library_name = 'unknown'
+    endif
+  end function library_name
+
 !> Set solver parameters
   subroutine setup(self)
     use phys_module, only: gmres, iter_precon, gmres_max_iter, max_steps_noUpdate, gmres_tol, &
-                           use_pastix, use_mumps, use_strumpack, use_newton, gmres_m
+                           use_pastix, use_mumps, use_strumpack, use_cudss, use_newton, gmres_m, &
+                           gmres_device_vectors
+#ifdef USE_CUDSS
+    use mod_cudss, only: cudss_device_available
+#endif
+    use mpi
+    implicit none
+
     class(type_SP_SOLVER)     :: self
+    integer                   :: my_id, ierr
 
     self%iterative          = gmres
     self%iter_precon        = iter_precon
@@ -89,6 +98,7 @@ module mod_sparse_data
     self%max_steps_noUpdate = max_steps_noUpdate
     self%iter_tol           = gmres_tol
     self%gmres_m            = gmres_m
+    self%device_vectors     = gmres_device_vectors
     self%iter_prev          = 0
     self%n_since_update     = 0
     self%use_newton         = use_newton
@@ -99,39 +109,107 @@ module mod_sparse_data
     elseif (use_pastix) then
       self%library = pastix
     endif
+    self%library_host = self%library
+
+    ! The cuDSS solver is used on request where it is available: without it (build without
+    ! USE_CUDSS, or no device at run time) the host library selected above takes its place.
+    if (use_cudss) then
+      call MPI_COMM_RANK(MPI_COMM_WORLD, my_id, ierr)
+#ifdef USE_CUDSS
+      if (cudss_device_available()) then
+        self%library = cudss
+      else
+        if (my_id .eq. 0) write(*,*) 'WARNING: use_cudss: no device available. Using the host solver.'
+      endif
+#else
+      if (my_id .eq. 0) write(*,*) 'WARNING: use_cudss requires defined USE_CUDSS. Using the host solver.'
+#endif
+    endif
+
     return
   end subroutine setup
 
-!> Finilize solver instance
-  subroutine finalize(self)
+!> Make self%direct the direct solver of the library to be used for the next solve.
+!! The solver object is allocated on the first call, and replaced when the library has changed
+!! (the cuDSS solver serves the time stepping system only: equilibrium and projection systems
+!! go to the host library).
+  subroutine set_direct_solver(self)
 #if (defined USE_PASTIX) || (defined USE_PASTIX6)
-    use mod_pastix, only: pastix_finalize
+    use mod_pastix, only: type_PASTIX_SOLVER
 #endif
 #ifdef USE_MUMPS
-    use mod_mumps, only: mumps_finalize
+    use mod_mumps, only: type_MUMPS_SOLVER
 #endif
 #ifdef USE_STRUMPACK
-    use mod_strumpack, only: strumpack_finalize
+    use mod_strumpack, only: type_STRUMPACK_SOLVER
 #endif
-    use mpi 
+#ifdef USE_CUDSS
+    use mod_cudss, only: type_CUDSS_SOLVER
+#endif
+    use mpi
     implicit none
 
     class(type_SP_SOLVER)     :: self
-    integer                   :: my_id, ierr 
+    integer                   :: library, ierr
+
+    library = self%library
+    if ((library .eq. cudss) .and. (self%equilibrium .or. self%projection)) library = self%library_host
+
+    if (associated(self%direct) .and. (self%direct_library .ne. library)) then
+      call self%direct%finalize()
+      deallocate(self%direct); self%direct => Null()
+      self%direct_library = 0
+    endif
+
+    if (.not. associated(self%direct)) then
+      select case (library)
+#if (defined USE_PASTIX) || (defined USE_PASTIX6)
+      case (pastix)
+        allocate(type_PASTIX_SOLVER :: self%direct)
+#endif
+#ifdef USE_MUMPS
+      case (mumps)
+        allocate(type_MUMPS_SOLVER :: self%direct)
+#endif
+#ifdef USE_STRUMPACK
+      case (strumpack)
+        allocate(type_STRUMPACK_SOLVER :: self%direct)
+#endif
+#ifdef USE_CUDSS
+      case (cudss)
+        allocate(type_CUDSS_SOLVER :: self%direct)
+#endif
+      case default
+        write(*,*) ' FATAL : the selected solver library is not available in this build:', library
+        flush(6)
+        call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
+        stop
+      end select
+      self%direct_library = library
+    endif
+
+    self%direct%equilibrium = self%equilibrium
+    self%direct%projection  = self%projection
+
+  end subroutine set_direct_solver
+
+!> Finilize solver instance
+  subroutine finalize(self)
+    use mpi
+    implicit none
+
+    class(type_SP_SOLVER)     :: self
+    integer                   :: my_id, ierr
 
     call MPI_COMM_RANK(MPI_COMM_WORLD, my_id, ierr)
 
     if (self%verbose .and. (my_id .eq. 0)) write(*,*) "Finalizing solver"
 
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-    if (self%ptss%initialized) call pastix_finalize(self%ptss)
-#endif
-#ifdef USE_MUMPS
-    if (self%mmss%initialized) call mumps_finalize(self%mmss)
-#endif
-#ifdef USE_STRUMPACK
-    if (self%spss%initialized) call strumpack_finalize(self%spss)
-#endif
+    if (associated(self%direct)) then
+      call self%direct%finalize()
+      deallocate(self%direct); self%direct => Null()
+    endif
+    self%direct_library = 0
 
     self%solve_only   = .false.
     self%step_success = .false.

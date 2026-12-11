@@ -41,6 +41,35 @@ runtime by the corresponding `use_*` input flags.
 > <b><font color="red">Hint</font></b>:
 > Factorization of large sparse matrices is an expensive operation and will create a lot of fill-in resulting in increased memory requirements. Thus, for most cases use of the **iterative solver** is recommended! 
 
+All libraries are used through one interface, `type_DIRECT_SOLVER` in
+`solvers/mod_direct_solver.f90`: a library provides the steps `prepare`,
+`analyze`, `factorize`, `solve` and `finalize` in its own module
+(`mod_mumps`, `mod_pastix`, `mod_strumpack`, `mod_cudss`), and the common driver
+`solve_all` runs them.  The solver object is allocated for the selected library in
+`solvers/mod_sparse_data.f90` (`set_direct_solver`).
+
+### cuDSS (NVIDIA GPUs)
+
+With `use_cudss = .true.` the time stepping system (the preconditioner blocks, or the
+whole system for `gmres = .false.`) is factorized and solved on the GPU by
+[cuDSS](https://docs.nvidia.com/cuda/cudss/) (version 1.0.0 or newer).  The host solver
+selected by `use_mumps` / `use_pastix` / `use_strumpack` still serves the equilibrium
+and projection systems.  It also takes the place of cuDSS when the code was built
+without `USE_CUDSS`, or when no device is found at run time: an input file with
+`use_cudss = .true.` runs everywhere.
+
+- One MPI rank drives one GPU.  A mode family with one rank uses cuDSS on that GPU; a
+  family with several ranks uses the distributed mode of cuDSS on the GPUs of all its
+  ranks.  The distributed mode needs the cuDSS communication layer of the MPI library
+  (environment variable `CUDSS_COMM_LIB`) and a GPU-aware MPI library.
+- The matrix is converted to CSR once; every later factorization only moves the values
+  and reuses the analysis.
+- `CUDSS_THREADING_LIB` (optional) selects the cuDSS threading layer for a
+  multi-threaded reordering on the host.
+- Build: `USE_CUDSS = 1` with `CUDSSLIB`, `CUDSSINC` and `CUDSSFDIR` in `Makefile.inc`
+  (see `defaults.mk`).  The Fortran interface of cuDSS is shipped as source and is
+  compiled together with the code.
+
 ---
 
 ## Iterative Solvers
@@ -73,6 +102,14 @@ Key input parameters:
 | `gmres_m` | 40 | Restart dimension |
 | `gmres_max_iter` | 400 | Maximum number of outer (restarted) iterations |
 | `gmres_tol` | — | Relative residual tolerance |
+| `gmres_device_vectors` | .false. | Keep the vectors on the device (GPU build) |
+
+In a GPU build the matrix-vector product runs on the device.  By default the vectors
+live on the host and are copied for every product.  With `gmres_device_vectors = .true.`
+the Krylov basis, the product, the orthogonalization and the preconditioner solves work
+on device memory; the vectors then only pass through host memory for the MPI
+communication between the ranks, and not at all if the code is built with
+`USE_GPU_AWARE_MPI = 1` for a GPU-aware MPI library.
 
 ### BiCGSTAB
 

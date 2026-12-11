@@ -15,15 +15,12 @@ module mod_sparse
     use mod_clock
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
     use mod_simulation_data, only: type_MHD_SIM
-    use mod_sparse_data, only: type_SP_SOLVER, mumps, pastix, strumpack
+    use mod_sparse_data, only: type_SP_SOLVER, library_name
     use mod_preconditioner, only: initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution
 #ifdef DIRECT_CONSTRUCTION
     use mod_direct_construction, only: update_pc_mat
 #else
     use mod_distribute_preconditioner, only: update_pc_mat
-#endif
-#ifdef USE_STRUMPACK
-    use mod_strumpack, only: spk_delete_factors
 #endif
 #ifdef USE_BICGSTAB
     use mod_bicgstab, only: bicgstab_driver
@@ -70,9 +67,6 @@ module mod_sparse
     integer                  :: cc, cr
     real                     :: tt1,tt0
 
-
-    external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
-
     call MPI_COMM_SIZE(a_mat%comm, n_mpi, ierr)
     call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
 
@@ -89,6 +83,9 @@ module mod_sparse
 #ifdef USE_GPU
       device_id = omp_get_default_device()
 #endif
+
+    ! Direct solver of the selected library (solves the system, or the preconditioner blocks)
+    call solver%set_direct_solver()
 
     if (.not.solver%iterative) then
 
@@ -112,38 +109,19 @@ module mod_sparse
       endif
 #endif
 
-      if (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-        if (verbose) write(*,*) "Using MUMPS solver"
-        solver%mmss%equilibrium = solver%equilibrium
-        call solve_mumps_all(solver%mmss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-        if (verbose) write(*,*) "Using STRUMPACK solver"
-# ifdef USE_GPU
-        ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
+      if (verbose) write(*,*) "Using ", trim(library_name(solver%direct_library)), " solver"
+
+      if (solver%direct%takes_matrix_arrays()) then
+#ifdef USE_GPU
+        ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
         !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
-# endif
+#endif
         ! (the solver takes over the matrix arrays: the next construct_matrix allocates them again)
         a_mat%allocated = .false.
-        solver%spss%equilibrium = solver%equilibrium
-        call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.pastix) then
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-        if (verbose) write(*,*) "Using PaStiX solver"
-# ifdef USE_GPU
-      ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
-# endif
-        ! (the solver takes over the matrix arrays: the next construct_matrix allocates them again)
-        a_mat%allocated = .false.
-        solver%ptss%equilibrium = solver%equilibrium
-        solver%ptss%refine = .true.
-        call solve_pastix_all(solver%ptss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
       endif
+
+      solver%direct%refine = .true.
+      call solver%direct%solve_all(a_mat, rhs_vec, solver%solve_only, tag)
 
       do i=1,rhs_vec%n
         sol_vec%val(i) =  rhs_vec%val(i)
@@ -180,17 +158,14 @@ module mod_sparse
       if (.not.solver%pc%initialized) then
         call initialize_preconditioner(solver%pc,a_mat%comm)
         ! set whether to distribute pc matrix when constructing by communication
-        if (solver%library.eq.strumpack) solver%pc%mat%row_distributed = .true.
-#if (defined USE_PASTIX6)
-        if (solver%library.eq.pastix) solver%pc%mat%col_distributed = .true.
-#endif
+        if (solver%direct%pc_row_distributed()) solver%pc%mat%row_distributed = .true.
+        if (solver%direct%pc_col_distributed()) solver%pc%mat%col_distributed = .true.
       endif
 
 ! Finding PC solution
       if (.not.solver%solve_only) then
-#ifdef USE_STRUMPACK
-        if ((solver%library.eq.strumpack).and.(solver%spss%analyzed)) call spk_delete_factors(solver%spss%sscp)
-#endif
+        ! (the factors of the previous factorization are not needed while the new matrix is built)
+        call solver%direct%release_factors()
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_extract_0)
 #endif 
@@ -217,19 +192,7 @@ module mod_sparse
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_factor_0)
 #endif
-      if (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-        call solve_mumps_all(solver%mmss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-        call solve_strumpack_all(solver%spss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.pastix) then
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-        call solve_pastix_all(solver%ptss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
-      endif
+      call solver%direct%solve_all(solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
 #ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
 #endif
@@ -265,7 +228,8 @@ module mod_sparse
 
 # ifdef USE_GPU
       if (solver%gpu .and. .not. a_mat%device_mapped) then
-            !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+            ! (matrix built on the host: the device copy for the matrix-vector product needs its values)
+            !$omp target enter data map(to: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 
       !$omp target data use_device_ptr(jcn, val, iptr) if(solver%gpu)

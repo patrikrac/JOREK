@@ -284,6 +284,12 @@ module data_structure
     integer(kind=int_all), dimension(:), pointer :: ifinish => Null()             !< end-index for split communication
     integer                                      :: nsplit                        !< number of communication splits
     integer(kind=int_all), dimension(:), pointer :: n_per_rank => Null()          !< min number of rows/cols per MPI rank for each family
+! the pattern of the PC matrix is distributed once; while it is valid an update only distributes the values
+    integer(kind=int_all), dimension(:), pointer :: send_index => Null()          !< entries of the global matrix sent to the PC matrices, in the order they are sent (PC distribution)
+    integer(kind=int_all), dimension(:), pointer :: send_start => Null()          !< position in send_index before the first entry of each communication split
+    integer(kind=int_all)                        :: nnz_pattern = -1              !< local entries of the global matrix the pattern was distributed for
+    logical                                      :: pattern_valid = .false.       !< irn and jcn of the PC matrix hold its pattern
+    logical                                      :: send_index_on_device = .false. !< send_index is mapped to the device
 
     logical                                      :: initialized = .false.
     logical                                      :: structured = .false.          !< flag indicating the allocation of PC matrix structure

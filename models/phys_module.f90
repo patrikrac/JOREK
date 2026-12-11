@@ -189,6 +189,11 @@ module phys_module
   logical :: use_mumps            !< Use Mumps solver
   logical :: use_pastix           !< Use Pastix solver
   logical :: use_strumpack        !< Use Strumpack solver
+  logical :: use_cudss            !< Use the cuDSS GPU solver for the time stepping system (the solver selected above serves the other systems, and all systems in a build without USE_CUDSS)
+  logical :: cudss_matching       !< Perform matching and scaling in the cuDSS solver (cuDSS default for general matrices)
+  logical :: cudss_hybrid_memory  !< Keep the cuDSS factors in host memory (hybrid memory mode; for factors that do not fit on the device)
+  logical :: cudss_distribute_matrix !< Pass the preconditioner matrix to cuDSS distributed by rows among the ranks of a mode family (otherwise from the first rank of the family)
+  logical :: gmres_device_vectors !< Keep the GMRES vectors on the device (GPU build): basis, matrix-vector product, orthogonalization and preconditioner solves work on device memory
   logical :: use_mumps_eq         !< Use Mumps equilibrium solver
   logical :: use_pastix_eq        !< Use Pastix equilibrium solver
   logical :: use_strumpack_eq     !< Use Strumpack equilibrium solver  

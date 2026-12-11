@@ -3,30 +3,37 @@ module mod_pastix
 #ifdef USE_PASTIX6
   use mod_integer_types
   use iso_c_binding
+  use mod_direct_solver, only: type_DIRECT_SOLVER
+  use data_structure,    only: type_SP_MATRIX
 
-  type type_PASTIX_SOLVER
+  type, extends(type_DIRECT_SOLVER) :: type_PASTIX_SOLVER
 
     type(C_PTR)                                  :: spm, pastix_data ! sparse solver (distributed)
     type(C_PTR)                                  :: iparm, dparm
 
-    integer                                      :: comm = 0
     real(kind=8), dimension(:), pointer          :: solution_scaling => Null()    !< matrix column scaling to be applied to solution vector
-    logical                                      :: initialized = .false.
-    logical                                      :: analyzed    = .false.
-    logical                                      :: equilibrium = .false.
     logical                                      :: scaled      = .false.
-    logical                                      :: refine      = .false.
-    logical                                      :: projection  = .false.
 
     integer(kind=int_all), dimension(:), pointer :: loc2glob => null(), glob2loc => null()  ! mapping for column distribution
     real(kind=8), dimension(:), pointer          :: rhs_val => Null()
 
     integer                                      :: verb = 1                      !< flag for logfile printout (0: no printout)
 
+    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix in the form passed to PaStiX (kept until it is factorized)
+
+  contains
+    procedure :: prepare             => pastix_prepare
+    procedure :: analyze             => pastix_analyze
+    procedure :: factorize           => pastix_factorize
+    procedure :: solve               => pastix_solve
+    procedure :: finalize            => pastix_finalize
+    procedure :: release_matrix      => pastix_release_matrix
+    procedure :: pc_col_distributed  => pastix_true
+    procedure :: takes_matrix_arrays => pastix_true
   end type type_PASTIX_SOLVER
 
   private
-  public :: type_PASTIX_SOLVER, pastix_initialize, pastix_set_mat, pastix_analyze, pastix_factorize, pastix_solve, pastix_finalize
+  public :: type_PASTIX_SOLVER
 
   interface
     subroutine ptx() bind(C)
@@ -102,20 +109,68 @@ module mod_pastix
   end interface
 
   contains
+
+  !> Create the PaStiX instance on the first call and pass the matrix to it
+  subroutine pastix_prepare(self, a_mat, rhs_vec, tag)
+    use data_structure, only: type_RHS
+    implicit none
+
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat
+    type(type_RHS),            intent(inout) :: rhs_vec
+    integer,                   intent(in)    :: tag
+
+    type(type_SP_MATRIX) :: new_mat   ! (default values of a matrix structure)
+
+    self%rhs_val => rhs_vec%val
+
+    if (.not. self%initialized) then
+      self%comm = a_mat%comm
+      call pastix_initialize(self)
+    endif
+
+    self%ac_mat = new_mat
+    call pastix_set_mat(self, a_mat, self%ac_mat, tag)
+
+  end subroutine pastix_prepare
+
+  !> The matrix isn't needed after factorization
+  subroutine pastix_release_matrix(self, a_mat)
+    use tr_module
+    implicit none
+
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat
+
+    if (associated(self%ac_mat%irn)) call tr_deallocatep(self%ac_mat%irn,"irn",CAT_DMATRIX)
+    if (associated(self%ac_mat%jcn)) call tr_deallocatep(self%ac_mat%jcn,"jcn",CAT_DMATRIX)
+    if (associated(self%ac_mat%val)) call tr_deallocatep(self%ac_mat%val,"val",CAT_DMATRIX)
+    if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"irn",CAT_DMATRIX)
+    if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"jcn",CAT_DMATRIX)
+    if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"val",CAT_DMATRIX)
+
+  end subroutine pastix_release_matrix
+
+  !> PaStiX 6 takes the preconditioner matrix distributed by columns, and frees the matrix arrays
+  logical function pastix_true(self)
+    class(type_PASTIX_SOLVER), intent(in) :: self
+    pastix_true = .true.
+  end function pastix_true
+
   !> Initialize PaStiX solver instance
-  subroutine pastix_initialize(ptss)
+  subroutine pastix_initialize(self)
     use, intrinsic :: iso_c_binding
     use mpi_mod
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER)         :: self
 
     integer ierr
 
-    call ptx_init(ptss%pastix_data,ptss%spm,ptss%iparm,ptss%dparm,ptss%comm)
-    call MPI_Barrier(ptss%comm,ierr)
+    call ptx_init(self%pastix_data,self%spm,self%iparm,self%dparm,self%comm)
+    call MPI_Barrier(self%comm,ierr)
 
-    ptss%initialized = .true.
+    self%initialized = .true.
 
     return
   end subroutine pastix_initialize
@@ -124,7 +179,7 @@ module mod_pastix
   !! Matrix is distributed column-wise among MPI processes in comm
   !! The values are scaled such that the largest value in each column is 1
   !! The matrix is converted to CSC format as required by distributed PaStiX
-  subroutine pastix_set_mat(ptss, ad_mat, ac_mat, tag)
+  subroutine pastix_set_mat(self, ad_mat, ac_mat, tag)
 
     use, intrinsic :: iso_c_binding
     use mod_coicsr, only: coicsr, coicsr2
@@ -135,7 +190,7 @@ module mod_pastix
 
     implicit none
 
-    type(type_PASTIX_SOLVER)             :: ptss
+    class(type_PASTIX_SOLVER)            :: self
     type(type_SP_MATRIX)                 :: ad_mat, ac_mat
     integer                              :: tag
     integer                              :: n_mpi, my_id, ierr, comm
@@ -157,17 +212,17 @@ module mod_pastix
     call MPI_COMM_RANK(comm, my_id, ierr)
     call MPI_COMM_SIZE(comm, n_mpi, ierr)
 
-    if (.not.ptss%equilibrium) then
+    if (.not.self%equilibrium) then
 
       call scale_by_cols(ad_mat)
-      if (associated(ptss%solution_scaling)) then
-        deallocate(ptss%solution_scaling); ptss%solution_scaling => Null()
+      if (associated(self%solution_scaling)) then
+        deallocate(self%solution_scaling); self%solution_scaling => Null()
       endif
-      allocate(ptss%solution_scaling(ad_mat%ng))
+      allocate(self%solution_scaling(ad_mat%ng))
       do k = 1, ad_mat%ng
-        ptss%solution_scaling(k) = ad_mat%column_scaling(k)
+        self%solution_scaling(k) = ad_mat%column_scaling(k)
       enddo
-      ptss%scaled = .true.
+      self%scaled = .true.
 
     endif
 
@@ -222,26 +277,26 @@ module mod_pastix
     call MPI_Allreduce(ac_mat%nnz,nnzg,1,MPI_INTEGER_ALL,MPI_SUM,comm,ierr)
 
     n_d = jmax - jmin + 1
-    allocate(ptss%loc2glob(n_d))
+    allocate(self%loc2glob(n_d))
     do i = 1, n_d
-      ptss%loc2glob(i) = i - 1 + jmin;
+      self%loc2glob(i) = i - 1 + jmin;
     enddo
 
-    allocate(ptss%glob2loc(ac_mat%ng)); ptss%glob2loc(1:ac_mat%ng) = 0
+    allocate(self%glob2loc(ac_mat%ng)); self%glob2loc(1:ac_mat%ng) = 0
 
     do i = 1, n_d
-      ptss%glob2loc(ptss%loc2glob(i) + 1 - ac_mat%indexing)= - my_id - 1;
+      self%glob2loc(self%loc2glob(i) + 1 - ac_mat%indexing)= - my_id - 1;
     enddo
 
-    call MPI_Allreduce(MPI_IN_PLACE, ptss%glob2loc, ac_mat%ng, MPI_INTEGER, MPI_SUM, comm, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, self%glob2loc, ac_mat%ng, MPI_INTEGER, MPI_SUM, comm, ierr)
 
     do i = 1, n_d
-      ptss%glob2loc(ptss%loc2glob(i) + 1 - ac_mat%indexing)= ptss%loc2glob(i) - ptss%loc2glob(1)
+      self%glob2loc(self%loc2glob(i) + 1 - ac_mat%indexing)= self%loc2glob(i) - self%loc2glob(1)
     enddo
 
-    glob2loc_c = c_loc(ptss%glob2loc); loc2glob_c = c_loc(ptss%loc2glob)
+    glob2loc_c = c_loc(self%glob2loc); loc2glob_c = c_loc(self%loc2glob)
 
-    if (ptss%equilibrium) then
+    if (self%equilibrium) then
 #if (!defined(USEMKL))
       call remove_duplicates(ac_mat%ng, ac_mat%nnz, ac_mat%jcn, ac_mat%irn, ac_mat%val)
 #endif
@@ -263,65 +318,69 @@ module mod_pastix
 
     call MPI_Barrier(comm,ierr)
 
-    call ptx_set_mat(ptss%spm, ac_mat%indexing, ac_mat%ng, nnzg, n_d, ac_mat%nnz, dof, irn_c, jcn_c, val_c, loc2glob_c, glob2loc_c, &
-                     ptss%comm, ptss%analyzed, ptss%equilibrium)
+    call ptx_set_mat(self%spm, ac_mat%indexing, ac_mat%ng, nnzg, n_d, ac_mat%nnz, dof, irn_c, jcn_c, val_c, loc2glob_c, glob2loc_c, &
+                     self%comm, self%analyzed, self%equilibrium)
 
     return
 
   end subroutine pastix_set_mat
 
-  subroutine pastix_analyze(ptss)
+  subroutine pastix_analyze(self, a_mat)
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
 
-    call ptx_analyze(ptss%pastix_data, ptss%spm)
+    call ptx_analyze(self%pastix_data, self%spm)
     return
   end subroutine pastix_analyze
 
   !> Finalize PaStiX solver instance
-  subroutine pastix_finalize(ptss)
+  subroutine pastix_finalize(self)
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
 
-    call ptx_finalize(ptss%pastix_data, ptss%spm, ptss%iparm, ptss%dparm)
+    if (.not. self%initialized) return
 
-    if (associated(ptss%solution_scaling)) deallocate(ptss%solution_scaling); ptss%solution_scaling => null()
-    if (associated(ptss%loc2glob)) deallocate(ptss%loc2glob); ptss%loc2glob => null()
-    if (associated(ptss%glob2loc)) deallocate(ptss%glob2loc); ptss%glob2loc => null()
+    call ptx_finalize(self%pastix_data, self%spm, self%iparm, self%dparm)
 
-    ptss%comm  = 0
+    if (associated(self%solution_scaling)) deallocate(self%solution_scaling); self%solution_scaling => null()
+    if (associated(self%loc2glob)) deallocate(self%loc2glob); self%loc2glob => null()
+    if (associated(self%glob2loc)) deallocate(self%glob2loc); self%glob2loc => null()
 
-    ptss%scaled      = .false.
-    ptss%refine      = .false.
-    ptss%equilibrium = .false.
+    self%comm  = 0
 
-    ptss%initialized = .false.
-    ptss%analyzed    = .false.
-    ptss%rhs_val     => null() ! not allocated inside pastix module
+    self%scaled      = .false.
+    self%refine      = .false.
+    self%equilibrium = .false.
+
+    self%initialized = .false.
+    self%analyzed    = .false.
+    self%rhs_val     => null() ! not allocated inside pastix module
 
     return
   end subroutine pastix_finalize
 
-  subroutine pastix_factorize(ptss)
+  subroutine pastix_factorize(self, a_mat)
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
 
-    call ptx_factorize(ptss%pastix_data, ptss%spm)
+    call ptx_factorize(self%pastix_data, self%spm)
 
     return
   end subroutine pastix_factorize
 
-  subroutine pastix_solve(ptss,rhs_vec)
+  subroutine pastix_solve(self,rhs_vec)
     use, intrinsic :: iso_c_binding
     use data_structure, only: type_RHS
 
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
-    type(type_RHS)                    :: rhs_vec
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_RHS),            intent(inout) :: rhs_vec
 
 
     type(c_ptr) :: rhsc
@@ -329,11 +388,11 @@ module mod_pastix
 
     rhsc = c_loc(rhs_vec%val)
 
-    call ptx_solve(ptss%pastix_data, ptss%spm, rhsc, ptss%refine)
+    call ptx_solve(self%pastix_data, self%spm, rhsc, self%refine)
 
-    if (ptss%scaled) then
+    if (self%scaled) then
       do i = 1, rhs_vec%n
-        rhs_vec%val(i) =  rhs_vec%val(i)/ptss%solution_scaling(i)
+        rhs_vec%val(i) =  rhs_vec%val(i)/self%solution_scaling(i)
       enddo
     endif
 
@@ -411,16 +470,14 @@ module mod_pastix
 #include "pastix_fortran.h"
 
   use mod_integer_types
+  use mod_direct_solver, only: type_DIRECT_SOLVER
+  use data_structure,    only: type_SP_MATRIX
 
-  type type_PASTIX_SOLVER
-    integer                                      :: comm = 0
+  type, extends(type_DIRECT_SOLVER) :: type_PASTIX_SOLVER
     real(kind=8), dimension(:), pointer          :: solution_scaling => Null()    !< matrix column scaling to be applied to solution vector
-    logical                                      :: initialized = .false.
-    logical                                      :: analyzed    = .false.
-    logical                                      :: equilibrium = .false.
     logical                                      :: scaled      = .false.
-    logical                                      :: refine      = .false.
-    logical                                      :: projection  = .false.
+
+    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix in the form passed to PaStiX (kept until it is factorized)
 
     integer(kind=int_all), dimension(:), pointer :: irn => Null()
     integer(kind=int_all), dimension(:), pointer :: jcn => Null()
@@ -449,26 +506,80 @@ module mod_pastix
     integer(kind=8)                              :: block_size = 1
     integer(kind=8)                              :: nthrd = 1
 
+  contains
+    procedure :: prepare             => pastix_prepare
+    procedure :: analyze             => pastix_analyze
+    procedure :: factorize           => pastix_factorize
+    procedure :: solve               => pastix_solve
+    procedure :: finalize            => pastix_finalize
+    procedure :: release_matrix      => pastix_release_matrix
+    procedure :: takes_matrix_arrays => pastix_true
   end type type_PASTIX_SOLVER
 
   private
-  public :: type_PASTIX_SOLVER, pastix_initialize, pastix_set_mat, pastix_analyze, &
-            pastix_factorize, pastix_solve, pastix_finalize
+  public :: type_PASTIX_SOLVER
 
   contains
 
+  !> Pass the matrix to PaStiX and create the PaStiX instance on the first call
+  !! (PaStiX5 is initialized with the matrix arrays)
+  subroutine pastix_prepare(self, a_mat, rhs_vec, tag)
+    use data_structure, only: type_RHS
+    implicit none
+
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat
+    type(type_RHS),            intent(inout) :: rhs_vec
+    integer,                   intent(in)    :: tag
+
+    type(type_SP_MATRIX) :: new_mat   ! (default values of a matrix structure)
+
+    self%rhs_val => rhs_vec%val
+
+    self%ac_mat = new_mat
+    call pastix_set_mat(self, a_mat, self%ac_mat, tag)
+
+    if (.not. self%initialized) then
+      self%comm = a_mat%comm
+      call pastix_initialize(self)
+    endif
+
+  end subroutine pastix_prepare
+
+  !> The matrix isn't needed after factorization
+  subroutine pastix_release_matrix(self, a_mat)
+    use tr_module
+    implicit none
+
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat
+
+    if (associated(self%ac_mat%irn)) call tr_deallocatep(self%ac_mat%irn,"irn",CAT_DMATRIX)
+    if (associated(self%ac_mat%jcn)) call tr_deallocatep(self%ac_mat%jcn,"jcn",CAT_DMATRIX)
+    if (associated(self%ac_mat%val)) call tr_deallocatep(self%ac_mat%val,"val",CAT_DMATRIX)
+    if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn,"irn",CAT_DMATRIX)
+    if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn,"jcn",CAT_DMATRIX)
+    if (associated(a_mat%val)) call tr_deallocatep(a_mat%val,"val",CAT_DMATRIX)
+
+  end subroutine pastix_release_matrix
+
+  !> PaStiX frees the matrix arrays
+  logical function pastix_true(self)
+    class(type_PASTIX_SOLVER), intent(in) :: self
+    pastix_true = .true.
+  end function pastix_true
+
 !> Prepares matrix for PaStiX5 solver:
 !  rescale columns; convert to csc format
-  subroutine pastix_set_mat(ptss, ad_mat, ac_mat, tag)
+  subroutine pastix_set_mat(self, ad_mat, ac_mat, tag)
     use mpi_mod
     use mod_clock
     use mod_coicsr
-    use data_structure, only: type_SP_MATRIX
     use tr_module
 
     implicit none
 
-    type(type_PASTIX_SOLVER)             :: ptss
+    class(type_PASTIX_SOLVER)            :: self
     type(type_SP_MATRIX)                 :: ad_mat, ac_mat
     integer                              :: tag
     type(clcktype)                       :: t_itstart, t0, t1, t2, t3
@@ -488,17 +599,17 @@ module mod_pastix
     call MPI_COMM_RANK(comm, my_id, ierr)
     call MPI_COMM_SIZE(comm, n_mpi, ierr)
 
-    if (.not.ptss%equilibrium .and. .not. ptss%projection) then
+    if (.not.self%equilibrium .and. .not. self%projection) then
 
       call scale_by_cols(ad_mat)
-      if (associated(ptss%solution_scaling)) then
-        deallocate(ptss%solution_scaling); ptss%solution_scaling => Null()
+      if (associated(self%solution_scaling)) then
+        deallocate(self%solution_scaling); self%solution_scaling => Null()
       endif
-      allocate(ptss%solution_scaling(ad_mat%ng))
+      allocate(self%solution_scaling(ad_mat%ng))
       do k = 1, ad_mat%ng
-        ptss%solution_scaling(k) = ad_mat%column_scaling(k)
+        self%solution_scaling(k) = ad_mat%column_scaling(k)
       enddo
-      ptss%scaled = .true.
+      self%scaled = .true.
 
     endif
 
@@ -559,17 +670,17 @@ module mod_pastix
     if (tag .ge. 0)  write(*,FMT_TIMING) tag, '## Elapsed time coicsr :', tsecond
 
     ! End of matrix preparation
-    ptss%irn => ac_mat%irn
-    ptss%jcn => ac_mat%jcn
-    ptss%val => ac_mat%val
-    ptss%nblock = nblock
-    ptss%block_size = block_size
+    self%irn => ac_mat%irn
+    self%jcn => ac_mat%jcn
+    self%val => ac_mat%val
+    self%nblock = nblock
+    self%block_size = block_size
 
-    if (ptss%equilibrium .or. ptss%projection) then
+    if (self%equilibrium .or. self%projection) then
     ! combine duplicated values
       nnz = ac_mat%jcn(ac_mat%ng + 1) - 1
       call pastix_fortran_checkmatrix(check_data, ac_mat%comm, &
-       Int1, ptss%sym, Int1, ac_mat%ng, ac_mat%jcn, ac_mat%irn, ac_mat%val, -Int1, Int1)
+       Int1, self%sym, Int1, ac_mat%ng, ac_mat%jcn, ac_mat%irn, ac_mat%val, -Int1, Int1)
 
       ac_mat%nnz = ac_mat%jcn(ac_mat%ng+1) - 1
       if (ac_mat%nnz < nnz) then
@@ -582,94 +693,96 @@ module mod_pastix
   end subroutine pastix_set_mat
 
 !> Initializes PaStiX5 solver
-  subroutine pastix_initialize(ptss)
+  subroutine pastix_initialize(self)
     use mpi_mod
     use mod_clock
     use phys_module, only: pastix_maxthrd
 
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER)         :: self
     integer                           :: my_id, ierr
     type(clcktype)                    :: t_itstart, t0, t1, t2, t3
     real*8                            :: tsecond
 
-    ptss%maxthrd = pastix_maxthrd
-    call MPI_COMM_RANK(ptss%comm, my_id, ierr)
+    self%maxthrd = pastix_maxthrd
+    call MPI_COMM_RANK(self%comm, my_id, ierr)
 
-    call pastix_init_nthreads(ptss)
+    call pastix_init_nthreads(self)
 
-    if (my_id .eq. 0) write(*,'(A,i5)') ' PastiX n_threads : ', ptss%nthrd
+    if (my_id .eq. 0) write(*,'(A,i5)') ' PastiX n_threads : ', self%nthrd
 
-    if (associated(ptss%perm_vars)) deallocate(ptss%perm_vars); ptss%perm_vars  => Null()
-    if (associated(ptss%iperm_vars)) deallocate(ptss%iperm_vars); ptss%iperm_vars => Null()
+    if (associated(self%perm_vars)) deallocate(self%perm_vars); self%perm_vars  => Null()
+    if (associated(self%iperm_vars)) deallocate(self%iperm_vars); self%iperm_vars => Null()
 
-    allocate(ptss%perm_vars(ptss%nblock))
-    allocate(ptss%iperm_vars(ptss%nblock))
-    ptss%perm_vars(1:ptss%nblock) = 0
-    ptss%iperm_vars(1:ptss%nblock) = 0
+    allocate(self%perm_vars(self%nblock))
+    allocate(self%iperm_vars(self%nblock))
+    self%perm_vars(1:self%nblock) = 0
+    self%iperm_vars(1:self%nblock) = 0
 
-    ptss%iparm(IPARM_MODIFY_PARAMETER)  = API_NO          ! insert default values
-    ptss%iparm(IPARM_START_TASK)        = API_TASK_INIT   ! initializse
-    ptss%iparm(IPARM_END_TASK)          = API_TASK_INIT
+    self%iparm(IPARM_MODIFY_PARAMETER)  = API_NO          ! insert default values
+    self%iparm(IPARM_START_TASK)        = API_TASK_INIT   ! initializse
+    self%iparm(IPARM_END_TASK)          = API_TASK_INIT
 
     if (my_id .eq. 0) write(*,*) "Initializing PaStiX solver"
 
-    call pastix_fortran(ptss%idata, ptss%comm, ptss%nblock, ptss%jcn, ptss%irn, ptss%val, &
-                        ptss%perm_vars, ptss%iperm_vars, ptss%rhs_val, int1, ptss%iparm, ptss%dparm)
+    call pastix_fortran(self%idata, self%comm, self%nblock, self%jcn, self%irn, self%val, &
+                        self%perm_vars, self%iperm_vars, self%rhs_val, int1, self%iparm, self%dparm)
 
-    ptss%iparm(IPARM_VERBOSE)               = ptss%verb
-    ptss%iparm(IPARM_ITERMAX)               = ptss%iter
+    self%iparm(IPARM_VERBOSE)               = self%verb
+    self%iparm(IPARM_ITERMAX)               = self%iter
 
-    ptss%iparm(IPARM_FACTORIZATION)         = ptss%facto
-    ptss%iparm(IPARM_INCOMPLETE)            = ptss%ricar
-    ptss%iparm(IPARM_LEVEL_OF_FILL)         = ptss%iluk
-    ptss%dparm(DPARM_EPSILON_REFINEMENT)    = ptss%eps
-    ptss%dparm(DPARM_EPSILON_MAGN_CTRL)     = ptss%pivot
-    ptss%iparm(IPARM_RHS_MAKING)            = ptss%rhs
-    ptss%iparm(IPARM_SYM)                   = ptss%sym
-    ptss%iparm(IPARM_AMALGAMATION_LEVEL)    = ptss%amalg
+    self%iparm(IPARM_FACTORIZATION)         = self%facto
+    self%iparm(IPARM_INCOMPLETE)            = self%ricar
+    self%iparm(IPARM_LEVEL_OF_FILL)         = self%iluk
+    self%dparm(DPARM_EPSILON_REFINEMENT)    = self%eps
+    self%dparm(DPARM_EPSILON_MAGN_CTRL)     = self%pivot
+    self%iparm(IPARM_RHS_MAKING)            = self%rhs
+    self%iparm(IPARM_SYM)                   = self%sym
+    self%iparm(IPARM_AMALGAMATION_LEVEL)    = self%amalg
 
 #ifdef FUNNELED
-    ptss%iparm(IPARM_THREAD_COMM_MODE)      = API_THREAD_FUNNELED
+    self%iparm(IPARM_THREAD_COMM_MODE)      = API_THREAD_FUNNELED
 #else
-    ptss%iparm(IPARM_THREAD_COMM_MODE)      = API_THREAD_MULTIPLE
+    self%iparm(IPARM_THREAD_COMM_MODE)      = API_THREAD_MULTIPLE
 #endif
 
-    ptss%initialized = .true.
+    self%initialized = .true.
 
     return
 
   end subroutine pastix_initialize
 
-  subroutine pastix_finalize(ptss)
+  subroutine pastix_finalize(self)
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
 
-    ptss%iparm(IPARM_START_TASK) = API_TASK_CLEAN
-    ptss%iparm(IPARM_END_TASK)   = API_TASK_CLEAN
+    if (.not. self%initialized) return
 
-    call pastix_fortran(ptss%idata, ptss%comm, ptss%nblock, ptss%jcn, ptss%irn, ptss%val, &
-                        ptss%perm_vars, ptss%iperm_vars, ptss%rhs_val, int1, ptss%iparm, ptss%dparm)
+    self%iparm(IPARM_START_TASK) = API_TASK_CLEAN
+    self%iparm(IPARM_END_TASK)   = API_TASK_CLEAN
 
-    if (associated(ptss%perm_vars)) deallocate(ptss%perm_vars); ptss%perm_vars  => Null()
-    if (associated(ptss%iperm_vars)) deallocate(ptss%iperm_vars); ptss%iperm_vars => Null()
+    call pastix_fortran(self%idata, self%comm, self%nblock, self%jcn, self%irn, self%val, &
+                        self%perm_vars, self%iperm_vars, self%rhs_val, int1, self%iparm, self%dparm)
 
-    ptss%irn => Null()
-    ptss%jcn => Null()
-    ptss%val => Null()
-    ptss%rhs_val => Null()
+    if (associated(self%perm_vars)) deallocate(self%perm_vars); self%perm_vars  => Null()
+    if (associated(self%iperm_vars)) deallocate(self%iperm_vars); self%iperm_vars => Null()
 
-    ptss%idata = 0
-    ptss%comm  = 0
+    self%irn => Null()
+    self%jcn => Null()
+    self%val => Null()
+    self%rhs_val => Null()
 
-    ptss%scaled      = .false.
-    ptss%refine      = .false.
-    ptss%equilibrium = .false.
+    self%idata = 0
+    self%comm  = 0
 
-    ptss%initialized = .false.
-    ptss%analyzed    = .false.
+    self%scaled      = .false.
+    self%refine      = .false.
+    self%equilibrium = .false.
+
+    self%initialized = .false.
+    self%analyzed    = .false.
 
 
     return
@@ -677,51 +790,53 @@ module mod_pastix
   end subroutine pastix_finalize
 
 !> Performs matrix analyzis/reordering with PaStiX5 solver
-  subroutine pastix_analyze(ptss)
+  subroutine pastix_analyze(self, a_mat)
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
 
-    ptss%iparm(IPARM_DOF_NBR) = ptss%block_size
-    ptss%iparm(IPARM_THREAD_NBR) = ptss%nthrd
+    self%iparm(IPARM_DOF_NBR) = self%block_size
+    self%iparm(IPARM_THREAD_NBR) = self%nthrd
 
-    ptss%iparm(IPARM_START_TASK) = API_TASK_ORDERING
-    ptss%iparm(IPARM_END_TASK)   = API_TASK_ANALYSE
+    self%iparm(IPARM_START_TASK) = API_TASK_ORDERING
+    self%iparm(IPARM_END_TASK)   = API_TASK_ANALYSE
 
-    call pastix_fortran(ptss%idata, ptss%comm, ptss%nblock, ptss%jcn, ptss%irn, ptss%val, &
-                        ptss%perm_vars, ptss%iperm_vars, ptss%rhs_val, int1, ptss%iparm, ptss%dparm)
+    call pastix_fortran(self%idata, self%comm, self%nblock, self%jcn, self%irn, self%val, &
+                        self%perm_vars, self%iperm_vars, self%rhs_val, int1, self%iparm, self%dparm)
 
-    ptss%analyzed = .true.
+    self%analyzed = .true.
 
     return
 
   end subroutine pastix_analyze
 
 !> Performs matrix LU factorization with PaStiX5 solver
-  subroutine pastix_factorize(ptss)
+  subroutine pastix_factorize(self, a_mat)
 
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
 
-    ptss%iparm(IPARM_START_TASK) = API_TASK_NUMFACT
-    ptss%iparm(IPARM_END_TASK)   = API_TASK_NUMFACT
+    self%iparm(IPARM_START_TASK) = API_TASK_NUMFACT
+    self%iparm(IPARM_END_TASK)   = API_TASK_NUMFACT
 
-    call pastix_fortran(ptss%idata, ptss%comm, ptss%nblock, ptss%jcn, ptss%irn, ptss%val, &
-                        ptss%perm_vars, ptss%iperm_vars, ptss%rhs_val, int1, ptss%iparm, ptss%dparm)
+    call pastix_fortran(self%idata, self%comm, self%nblock, self%jcn, self%irn, self%val, &
+                        self%perm_vars, self%iperm_vars, self%rhs_val, int1, self%iparm, self%dparm)
 
     return
 
   end subroutine pastix_factorize
 
 !> Finds the solution with PaStiX5 solver for given RHS
-  subroutine pastix_solve(ptss,rhs_vec)
+  subroutine pastix_solve(self,rhs_vec)
     use data_structure, only: type_RHS
 
     implicit none
 
-    type(type_PASTIX_SOLVER)          :: ptss
-    type(type_RHS)                    :: rhs_vec
+    class(type_PASTIX_SOLVER), intent(inout) :: self
+    type(type_RHS),            intent(inout) :: rhs_vec
 
     integer(kind=int_all)             :: i
     ! dummy arguments to be used with pastix interface
@@ -729,24 +844,24 @@ module mod_pastix
     real(kind=8), pointer             :: val(:)
     integer :: ierr, rank
 
-    call MPI_Comm_rank(ptss%comm, rank, ierr)
+    call MPI_Comm_rank(self%comm, rank, ierr)
 
-    if (ptss%projection) then
+    if (self%projection) then
       if (rank.ne.0) allocate (rhs_vec%val(rhs_vec%n*rhs_vec%nrhs))
-      call MPI_Bcast(rhs_vec%val, rhs_vec%n*rhs_vec%nrhs, MPI_DOUBLE_PRECISION, 0, ptss%comm, ierr)
+      call MPI_Bcast(rhs_vec%val, rhs_vec%n*rhs_vec%nrhs, MPI_DOUBLE_PRECISION, 0, self%comm, ierr)
     endif
 
 
-    ptss%iparm(IPARM_START_TASK) = API_TASK_SOLVE
-    ptss%iparm(IPARM_END_TASK)   = API_TASK_SOLVE
-    if (ptss%refine) ptss%iparm(IPARM_END_TASK) = API_TASK_REFINE
+    self%iparm(IPARM_START_TASK) = API_TASK_SOLVE
+    self%iparm(IPARM_END_TASK)   = API_TASK_SOLVE
+    if (self%refine) self%iparm(IPARM_END_TASK) = API_TASK_REFINE
 
-    call pastix_fortran(ptss%idata, ptss%comm, ptss%nblock, ptss%jcn, ptss%irn, ptss%val, &
-                        ptss%perm_vars, ptss%iperm_vars, rhs_vec%val, rhs_vec%nrhs, ptss%iparm, ptss%dparm)
+    call pastix_fortran(self%idata, self%comm, self%nblock, self%jcn, self%irn, self%val, &
+                        self%perm_vars, self%iperm_vars, rhs_vec%val, rhs_vec%nrhs, self%iparm, self%dparm)
 
-    if (ptss%scaled) then
+    if (self%scaled) then
       do i=1,rhs_vec%n*rhs_vec%nrhs
-        rhs_vec%val(i) =  rhs_vec%val(i)/ptss%solution_scaling(i)
+        rhs_vec%val(i) =  rhs_vec%val(i)/self%solution_scaling(i)
       enddo
     endif
 
@@ -755,14 +870,14 @@ module mod_pastix
   end subroutine pastix_solve
 
 
-  subroutine pastix_init_nthreads(ptss)
+  subroutine pastix_init_nthreads(self)
     use mpi_mod
 #ifdef _OPENMP
     use omp_lib
 #endif
 
     implicit none
-    type(type_PASTIX_SOLVER) :: ptss
+    class(type_PASTIX_SOLVER) :: self
     integer :: nbthreads
 
 #ifdef _OPENMP
@@ -777,7 +892,7 @@ module mod_pastix
     nbthreads = 1
 #endif
 
-    ptss%nthrd = max(min(ptss%maxthrd,nbthreads),1)
+    self%nthrd = max(min(self%maxthrd,nbthreads),1)
 
     return
   end subroutine pastix_init_nthreads

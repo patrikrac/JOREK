@@ -871,6 +871,11 @@ write(*,'(1x,a)',advance='no') ' USE_DOMM            : '
   write(*,LOGI_FMT) 'use_wsmp              ', use_wsmp
   write(*,LOGI_FMT) 'use_pastix            ', use_pastix
   write(*,LOGI_FMT) 'use_strumpack         ', use_strumpack  
+  write(*,LOGI_FMT) 'use_cudss             ', use_cudss
+  write(*,LOGI_FMT) 'cudss_matching        ', cudss_matching
+  write(*,LOGI_FMT) 'cudss_hybrid_memory   ', cudss_hybrid_memory
+  write(*,LOGI_FMT) 'cudss_distribute_mat  ', cudss_distribute_matrix
+  write(*,LOGI_FMT) 'gmres_device_vectors  ', gmres_device_vectors
   write(*,LOGI_FMT) 'use_mumps_eq          ', use_mumps_eq
   write(*,LOGI_FMT) 'use_pastix_eq         ', use_pastix_eq
   write(*,LOGI_FMT) 'use_strumpack_eq      ', use_strumpack_eq  

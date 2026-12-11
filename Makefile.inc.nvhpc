@@ -46,6 +46,11 @@ USE_CUFFT               = 1
 USE_ROCFFT				      = 0
 
 
+# cuDSS GPU direct solver for the time stepping system (use_cudss = .t.); see CUDSS_HOME below
+USE_CUDSS               = 0
+# The MPI library accepts device memory (for gmres_device_vectors = .t.)
+USE_GPU_AWARE_MPI       = 0
+
 #DEFINES += -DTEST_CORE
 #DEFINES += -DINTSIZE64
 #DEFINES += -DUSEMKL
@@ -82,6 +87,19 @@ ifeq (1, $(USE_STRUMPACK))
   STRUMPACKINC = -I$(LIBDIR)/STRUMPACK/install/include $(INC_PARMETIS) $(INC_METIS)
  
   DEFINES += -DNEWSPK
+endif
+
+ifeq (1, $(USE_CUDSS))
+  # --- cuDSS (1.0.0 or newer): installation directory of the library, and the CUDA toolkit of the compiler
+  CUDSS_HOME ?= $(LIBDIR)/cudss
+  CUDA_HOME  ?= $(NVHPC_ROOT)/cuda
+  CUDSSLIB    = -L$(CUDSS_HOME)/lib -Wl,-rpath,$(CUDSS_HOME)/lib -lcudss -L$(CUDA_HOME)/lib64 -lcudart
+  CUDSSINC    = -I$(CUDSS_HOME)/include -I$(CUDA_HOME)/include
+  CUDSSFDIR   = $(CUDSS_HOME)/include/fortran
+  # At run time, for mode families with several MPI ranks (GPUs):
+  #   export CUDSS_COMM_LIB=$(CUDSS_HOME)/lib/libcudss_commlayer_openmpi.so
+  # and optionally, for a multi-threaded reordering:
+  #   export CUDSS_THREADING_LIB=$(CUDSS_HOME)/lib/libcudss_mtlayer_gomp.so
 endif
 
 # --- FFTW Library

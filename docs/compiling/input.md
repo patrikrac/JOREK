@@ -132,6 +132,11 @@ render_with_liquid: false
 | **use_mumps** | .false. | Use Mumps solver | x | x | x | x | x | x | x | x |
 | **use_pastix** | .false. | Use Pastix solver | x | x | x | x | x | x | x | x |
 | **use_strumpack** | .true. | Use Strumpack solver | x | x | x | x | x | x | x | x |
+| **use_cudss** | .false. | Use the cuDSS GPU solver for the time stepping system; the solver selected above serves the equilibrium and projection systems, and all systems in a build without `USE_CUDSS` or without a device | x | x | x | x | x | x | x | x |
+| **cudss_matching** | .true. | Matching and scaling in the cuDSS solver | x | x | x | x | x | x | x | x |
+| **cudss_hybrid_memory** | .false. | Keep the cuDSS factors in host memory (for factors that do not fit on the device) | x | x | x | x | x | x | x | x |
+| **cudss_distribute_matrix** | .true. | Pass the preconditioner matrix to cuDSS distributed by rows among the ranks of a mode family (otherwise from the first rank of the family) | x | x | x | x | x | x | x | x |
+| **gmres_device_vectors** | .false. | Keep the GMRES vectors on the device (GPU build): matrix-vector product, orthogonalization and preconditioner solves work on device memory | x | x | x | x | x | x | x | x |
 | **use_mumps_eq** | .false. | Use Mumps equilibrium solver | x | x | x | x | x | x | x | x |
 | **use_pastix_eq** | .false. | Use Pastix equilibrium solver | x | x | x | x | x | x | x | x |
 | **use_strumpack_eq** | .false. | Use Strumpack equilibrium solver | x | x | x | x | x | x | x | x |
