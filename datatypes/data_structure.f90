@@ -55,7 +55,6 @@ module data_structure
     real*8, dimension(:,:,:,:), allocatable    :: x        !< x,y,z coordinates of points and additional nodal geometry
     real*8, dimension(:,:,:,:), allocatable    :: values   !< Variable values and derivatives (contiguous)
     real*8, dimension(:,:,:,:), allocatable    :: deltas   !< Change of variable values and derivatives in last timestep (contiguous)
-    integer, dimension(:,:), allocatable       :: index    !< (n_degrees, n_nodes) index in the main matrix
   end type type_node_list_SoA
 
   type type_node_list                                                        !< type definition of a list of nodes
@@ -95,7 +94,6 @@ module data_structure
     integer, dimension(:,:), allocatable :: vertex               !< nodes of the corners
     integer, dimension(:,:), allocatable :: neighbours           !< neighbouring elements
     real*8, dimension(:,:,:), allocatable :: size               !< size of vectors at each vertex of the element
-    integer, dimension(:), allocatable :: n_sons                 !< number of son elements ("refinement")
   end type type_element_list_SoA
 
   type type_element_list                          !< type definition for a list of elements
@@ -146,6 +144,10 @@ module data_structure
   end type type_surface_list
 
   TYPE type_thread_buffer
+     !> Plane matrices and right-hand sides of the fluid models (mod_elt_matrix_contract):
+     !! (plane, row, column, kind, 1) and (plane, row, kind, 1)
+     real*8, dimension (:,:,:,:,:), allocatable :: ELM_plane
+     real*8, dimension (:,:,:,:),   allocatable :: RHS_plane
      real*8, dimension (:,:,:,:), allocatable :: ELM_p
      real*8, dimension (:,:,:,:), allocatable:: ELM_n
      real*8, dimension (:,:,:,:), allocatable:: ELM_k
@@ -171,46 +173,33 @@ module data_structure
   TYPE type_gpu_buffer
     logical                              :: allocated = .false.
     integer                              :: n_batch_elms = 0  !< number of elements per batch the buffers hold
-    real*8, dimension (:,:,:,:), pointer :: ELM_p
-    real*8, dimension (:,:,:,:), pointer:: ELM_n
-    real*8, dimension (:,:,:,:), pointer:: ELM_k
-    real*8, dimension (:,:,:,:), pointer:: ELM_kn
-    real*8, dimension (:,:,:,:), pointer:: ELM_pnn
-    real*8, dimension (:,:,:)  , pointer:: RHS_p
-    real*8, dimension (:,:,:)  , pointer:: RHS_k
-    real*8, dimension (:,:,:)  , pointer :: ELM
-    real*8, dimension (:,:,:)  , pointer :: ELM2
-    real*8, dimension (:,:)    , pointer :: RHS
-    real*8, dimension (:,:)    , pointer :: RHS2
+    !> Plane matrices and right-hand sides of the fluid models (mod_elt_matrix_contract):
+    !! (plane, row, column, kind, element) and (plane, row, kind, element)
+    real*8, dimension(:,:,:,:,:), pointer :: ELM_plane
+    real*8, dimension(:,:,:,:),   pointer :: RHS_plane
 
     real*8, dimension(:,:,:,:,:) , pointer :: eq_g, eq_s, eq_t
     real*8, dimension(:,:,:,:,:) , pointer :: eq_p, eq_pp
-    real*8, dimension(:,:,:,:,:) , pointer:: eq_ss, eq_st, eq_tt   
+    real*8, dimension(:,:,:,:,:) , pointer:: eq_ss, eq_st, eq_tt
     real*8, dimension(:,:,:,:,:) , pointer :: delta_g, delta_s, delta_t
-
-    real*8, dimension(:, :), pointer  :: synch_buff !> Only nessecary when coloring is false
 
     real*8, dimension(:), pointer :: rhs_local => null()  !< right-hand side of the local matrix rows (construct_matrix)
   END TYPE type_gpu_buffer
 
-  !> Tables of the matrix assembly (construct_matrix) that depend only on the grid, the local elements and
-  !! the matrix structure. construct_matrix builds them on the host when they are not valid or the matrix
-  !! structure is new, and on the GPU path keeps them on the device; mod_gpu invalidates them whenever the
-  !! grid or the matrix structure is (re)initialised on the device. Local elements are numbered by their
-  !! position in local_elms_grouped (on the host path the same as local_elms).
+  !> Tables of the matrix assembly (init_assembly_tables in construct_matrix) for the local elements,
+  !! numbered as in local_elms_grouped (host path: local_elms). They depend on the grid and the matrix
+  !! structure only and are rebuilt when invalid (mod_gpu) or with a new matrix pattern; kept on the device.
   type type_assembly_tables
     logical :: valid  = .false.
     integer :: n_elms = 0          !< number of local elements
-    !> Position in a_mat%val of the block (row: vertex and degree, column: vertex and degree) of each local
-    !! element, indexed (column, row, element) with (vertex, degree) -> (vertex-1)*n_degrees + degree;
-    !! 0 = not assembled (row not local, element refined further, block not in the matrix structure)
+    !> Position in a_mat%val of the block (column (vertex, degree), row (vertex, degree), element), with
+    !! (vertex, degree) -> (vertex-1)*n_degrees + degree; 0 = row not local
     integer(kind=int_all), dimension(:,:,:), allocatable :: block_position
-    !> Matrix index (node%index) of the row (vertex, degree) of each local element, 0 = not assembled
+    !> Matrix index (node%index) of the row (vertex, degree) of each local element, 0 = not a local row
     integer,               dimension(:,:),   allocatable :: row_index
     !> treat_axis: slot of each local element in axis_basis, 0 = element without an axis node
     integer,               dimension(:),     allocatable :: axis_slot
-    !> treat_axis: (n_degrees, n_degrees, vertex, slot) basis change of the degrees of freedom of the
-    !! vertices of the axis elements (Ptrans of transform_basis_for_axis_element)
+    !> treat_axis: (n_degrees, n_degrees, vertex, slot) basis change of the axis elements (axis_vertex_basis)
     real*8,                dimension(:,:,:,:), allocatable :: axis_basis
     !> treat_axis: (vertex, slot) whether the basis change of the vertex differs from the identity
     logical,               dimension(:,:),   allocatable :: axis_vertex
@@ -409,19 +398,16 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
-    if (allocated(node_list_SoA%index))  deallocate(node_list_SoA%index)
 
     ! ATTENTION: this layout follow the GPU implementation
     allocate(node_list_SoA%x(n_coord_tor, n_degrees, n_dim, node_list%n_nodes))
     allocate(node_list_SoA%values(n_tor, n_degrees, n_var_size, node_list%n_nodes))
     allocate(node_list_SoA%deltas(n_tor, n_degrees, n_var_size, node_list%n_nodes))
-    allocate(node_list_SoA%index(n_degrees, node_list%n_nodes))
 
     node_list_SoA%n_nodes = node_list%n_nodes
 
     do j = 1, node_list%n_nodes
       node_list_SoA%x(:,:,:,j)      = node_list%node(j)%x(:,:,:)
-      node_list_SoA%index(:,j)      = node_list%node(j)%index(:)
     enddo
     call update_SoA_values_and_deltas(node_list_SoA, node_list)
 
@@ -451,7 +437,6 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
-    if (allocated(node_list_SoA%index))  deallocate(node_list_SoA%index)
 
     ! Reset the node counter
     node_list_SoA%n_nodes = 0
@@ -471,13 +456,11 @@ contains
     if (allocated(element_list_SoA%vertex))     deallocate(element_list_SoA%vertex)
     if (allocated(element_list_SoA%neighbours)) deallocate(element_list_SoA%neighbours)
     if (allocated(element_list_SoA%size))       deallocate(element_list_SoA%size)
-    if (allocated(element_list_SoA%n_sons))     deallocate(element_list_SoA%n_sons)
 
     !> ATTENTION: this layout follows the gpu implementation
     allocate(element_list_SoA%vertex(element_list%n_elements, n_vertex_max))
     allocate(element_list_SoA%neighbours(element_list%n_elements, n_vertex_max))
     allocate(element_list_SoA%size(element_list%n_elements, n_vertex_max, n_degrees))
-    allocate(element_list_SoA%n_sons(element_list%n_elements))
 
     element_list_SoA%n_elements = element_list%n_elements
 
@@ -485,7 +468,6 @@ contains
       element_list_SoA%vertex(j,:)     = element_list%element(j)%vertex(:)
       element_list_SoA%neighbours(j,:) = element_list%element(j)%neighbours(:)
       element_list_SoA%size(j,:,:)     = element_list%element(j)%size(:,:)
-      element_list_SoA%n_sons(j)       = element_list%element(j)%n_sons
     enddo
 
   end subroutine init_element_list_SoA
@@ -498,7 +480,6 @@ contains
     if (allocated(element_list_SoA%vertex))     deallocate(element_list_SoA%vertex)
     if (allocated(element_list_SoA%neighbours)) deallocate(element_list_SoA%neighbours)
     if (allocated(element_list_SoA%size))       deallocate(element_list_SoA%size)
-    if (allocated(element_list_SoA%n_sons))     deallocate(element_list_SoA%n_sons)
 
     element_list_SoA%n_elements = 0
 
@@ -526,24 +507,15 @@ contains
        call tr_register_mem(sizeof(thread_struct),"thread_struct",CAT_MATELEM)
        do i = 1, nbthreads
           call tr_debug_write("Init thread_struct, thread_id=",i)
-          call tr_allocate(thread_struct(i)%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1,1, "ELM_p",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_n",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_k",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_kn",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_pnn",CAT_MATELEM)
-          call tr_allocate(thread_struct(i)%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_p",CAT_MATELEM)                                     
-          call tr_allocate(thread_struct(i)%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_k",CAT_MATELEM)                                     
-          ! (no element matrix ELM, RHS: construct_matrix adds the projected plane matrices to the global matrix
-          ! directly, one (vertex, degree) block at a time in synch_buff)
+          ! (plane matrices; construct_matrix adds their projections to the global matrix one (vertex, degree)
+          ! block at a time, in synch_buff)
+          call tr_allocate(thread_struct(i)%ELM_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, &
+                           1,n_kind,1,1,"ELM_plane",CAT_MATELEM)
+          call tr_allocate(thread_struct(i)%RHS_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_kind_rhs,1,1,"RHS_plane",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%synch_buff, 1,n_tor*n_var*n_tor*n_var,"synch_buff",CAT_MATELEM)
-          thread_struct(i)%ELM_p   = 0.d0
-          thread_struct(i)%ELM_n   = 0.d0
-          thread_struct(i)%ELM_k   = 0.d0
-          thread_struct(i)%ELM_kn  = 0.d0
-          thread_struct(i)%ELM_pnn = 0.d0
-          thread_struct(i)%RHS_p   = 0.d0
-          thread_struct(i)%RHS_k   = 0.d0
-          thread_struct(i)%synch_buff     = 0.d0
+          thread_struct(i)%ELM_plane  = 0.d0
+          thread_struct(i)%RHS_plane  = 0.d0
+          thread_struct(i)%synch_buff = 0.d0
           call tr_allocate(thread_struct(i)%eq_g   ,1,n_plane,1,n_eq_var,1,n_gauss,1,n_gauss,1,1,"eq_g",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%eq_s   ,1,n_plane,1,n_eq_var,1,n_gauss,1,n_gauss,1,1,"eq_s",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%eq_t   ,1,n_plane,1,n_eq_var,1,n_gauss,1,n_gauss,1,1,"eq_t",CAT_MATELEM)
@@ -590,14 +562,10 @@ contains
 
     !$omp target enter data map(to: gpu_struct)
 
-    call tr_allocatep(gpu_struct%ELM_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, 1, n_batch_elms, "ELM_p",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%ELM_n, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_n",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%ELM_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_k",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_kn",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_pnn",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_p",CAT_MATELEM, pzeroing=.false., pgpu=.true.)                                     
-    call tr_allocatep(gpu_struct%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_k",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    ! (no element matrices ELM, RHS: construct_matrix adds the projected plane matrices to the global matrix directly)
+    call tr_allocatep(gpu_struct%ELM_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, &
+                      1,n_kind,1,n_batch_elms,"ELM_plane",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
+    call tr_allocatep(gpu_struct%RHS_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_kind_rhs,1,n_batch_elms, &
+                      "RHS_plane",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
 
     call tr_allocatep(gpu_struct%eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_g",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_s",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
@@ -611,8 +579,6 @@ contains
     call tr_allocatep(gpu_struct%delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_s",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_t",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
 
-    !call tr_allocatep(gpu_struct%synch_buff, 1,n_tor*n_var*n_tor*n_var, 1, n_batch_elms, "synch_buff",CAT_MATELEM, pzeroing=.true., pgpu=.true.)
-
     gpu_struct%n_batch_elms = n_batch_elms
     gpu_struct%allocated    = .true.
   end subroutine new_gpu_buffer
@@ -621,13 +587,8 @@ contains
   subroutine del_thread_buffers()
     integer i
     do i = 1, nbthreads
-       call tr_deallocate(thread_struct(i)%ELM_p,"ELM_p",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%ELM_n,"ELM_n",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%ELM_k,"ELM_k",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%ELM_kn,"ELM_kn",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%ELM_pnn,"ELM_pnn",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%RHS_p,"RHS_p",CAT_MATELEM)                                     
-       call tr_deallocate(thread_struct(i)%RHS_k,"RHS_k",CAT_MATELEM)
+       call tr_deallocate(thread_struct(i)%ELM_plane,"ELM_plane",CAT_MATELEM)
+       call tr_deallocate(thread_struct(i)%RHS_plane,"RHS_plane",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%synch_buff,"synch_buff",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%eq_g   ,"eq_g",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%eq_s   ,"eq_s",CAT_MATELEM)
@@ -654,14 +615,8 @@ contains
 
 #ifdef USE_GPU
   subroutine del_gpu_buffer()
-    call tr_deallocatep(gpu_struct%ELM_p,"ELM_p",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%ELM_n,"ELM_n",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%ELM_k,"ELM_k",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%ELM_kn,"ELM_kn",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%ELM_pnn,"ELM_pnn",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%RHS_p,"RHS_p",CAT_MATELEM, pgpu=.true.)                                     
-    call tr_deallocatep(gpu_struct%RHS_k,"RHS_k",CAT_MATELEM, pgpu=.true.)
-    !call tr_deallocatep(gpu_struct%synch_buff,"synch_buff",CAT_MATELEM, pgpu=.true.)
+    call tr_deallocatep(gpu_struct%ELM_plane,"ELM_plane",CAT_MATELEM, pgpu=.true.)
+    call tr_deallocatep(gpu_struct%RHS_plane,"RHS_plane",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_g   ,"eq_g",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_s   ,"eq_s",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_t   ,"eq_t",CAT_MATELEM, pgpu=.true.)

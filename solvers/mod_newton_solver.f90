@@ -91,7 +91,7 @@ module mod_newton_solver
 
         allocate(dum_vec%val(dum_vec%n))
         call construct_matrix(mhd_sim, mhd_sim%local_elms, mhd_sim%n_local_elms, mhd_sim%local_elms_grouped, mhd_sim%group_start_idx, &
-                                mhd_sim%group_size, 1, mhd_sim%n_local_elms, a_matk, dum_vec, harmonic_matrix=.false.)
+                                mhd_sim%group_size, 1, mhd_sim%n_local_elms, a_matk, dum_vec)
         deallocate(dum_vec%val)
 
         if (inewton.eq.solver%newton%maxNewton) then

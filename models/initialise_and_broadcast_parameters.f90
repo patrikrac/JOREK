@@ -53,8 +53,15 @@ subroutine initialise_and_broadcast_parameters(my_id, filename, init_particles)
   ! --- Initialize derived reference parameters
   call initialise_reference_parameters()
 
+  ! --- SPI shares the MGI parameters: with SPI the MGI settings are switched off
+  if (using_spi .and. (JET_MGI .or. ASDEX_MGI)) then
+    if (my_id .eq. 0) write(*,*) 'WARNING: Using SPI, disabling MGI settings'
+    JET_MGI   = .false.
+    ASDEX_MGI = .false.
+  end if
+
   ! --- Assign minimum values for parallel conduction if not given
-  if (T_min_ZKpar  < -1.d10) T_min_ZKpar  = T_min   
+  if (T_min_ZKpar  < -1.d10) T_min_ZKpar  = T_min
   if (Ti_min_ZKpar < -1.d10) Ti_min_ZKpar = T_min   
   if (Te_min_ZKpar < -1.d10) Te_min_ZKpar = T_min   
   

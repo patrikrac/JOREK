@@ -3,11 +3,8 @@ module mod_boundary_matrix_open
 contains
 
 !> Natural boundary conditions (sheath): the contributions of the boundary side (vertex, direction) of one
-!! element, added on every toroidal plane to the plane matrix ELM_p and right-hand side RHS_p of the
-!! element (rows and columns n_var*(a-1) + variable, a = n_degrees*(vertex-1) + degree, as in
-!! mod_elt_matrix_contract). The terms have no toroidal derivative: the harmonics enter only through the
-!! product of the test and trial toroidal basis functions, which is the projection of the kind p (no
-!! toroidal derivative) of the plane matrices.
+!! element, added on every toroidal plane to its plane matrix and right-hand side of kind p (the terms have
+!! no toroidal derivative; layout as in mod_elt_matrix_contract).
 subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
                                 psi_bnd, R_xpoint, Z_xpoint, ELM_p, RHS_p)
 use constants

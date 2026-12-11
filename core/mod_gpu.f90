@@ -71,9 +71,8 @@ subroutine gpu_enter_nodes_elements()
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
-    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas, node_list_soa%index)
-    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size, &
-    !$omp                           element_list_soa%n_sons)
+    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas)
+    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
@@ -216,14 +215,6 @@ subroutine gpu_update_phys_module()
     use mod_coupling_settings, only: use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global
     use coupling_variables
 #ifdef USE_GPU
-    ! Host-side part of total_imp_source: with SPI the MGI settings are switched off. The CPU path does
-    ! this inside the element kernel; device code cannot write the global flags.
-    if (using_spi .and. (JET_MGI .or. ASDEX_MGI)) then
-      write(*,*) "WARNING: Using SPI, disabling MGI settings"
-      JET_MGI   = .false.
-      ASDEX_MGI = .false.
-    end if
-
     ! Every phys_module variable in a declare target list has to be in this update: a map(to:) clause on a
     ! declare target variable never transfers it (the device copy is always present).
     !$omp target update to(gamma, bootstrap_psin_cutoff, mode_coord)
@@ -237,6 +228,11 @@ subroutine gpu_update_phys_module()
     !$omp                   ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len, &
     !$omp                   num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len, &
     !$omp                   xpoint, xcase, &
+    !$omp                   D_perp_pri, D_perp_pri_z0, D_perp_pri_width, ZK_perp_pri, ZK_perp_pri_z0, ZK_perp_pri_width, &
+    !$omp                   ZK_i_perp_pri, ZK_i_perp_pri_z0, ZK_i_perp_pri_width, ZK_e_perp_pri, ZK_e_perp_pri_z0, ZK_e_perp_pri_width, &
+    !$omp                   num_v_pinch, V_pinch_gauss, V_pinch_psin, V_pinch_sig, num_v_pinch_len, &
+    !$omp                   num_nimp_bg, num_nimp_bg_len, nimp_bg_profile_type, &
+    !$omp                   num_d_perp_imp, num_d_perp_len_imp, &
     !$omp                   T_min_neg, corr_neg_temp_coef, &
     !$omp                   particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig, &
     !$omp                   edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig, &

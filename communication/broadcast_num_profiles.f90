@@ -185,6 +185,9 @@ if ( num_nimp_bg ) then
   call MPI_BCAST(num_nimp_bg_x,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_nimp_bg_prof1,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_nimp_bg_prof2,num_nimp_bg_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+#ifdef USE_GPU
+  !$omp target enter data map(always,to:num_nimp_bg_x, num_nimp_bg_prof1, num_nimp_bg_prof2)
+#endif
 end if
 
 
@@ -289,6 +292,9 @@ if ( num_v_pinch ) then
   end if
   call MPI_BCAST(num_v_pinch_x,num_v_pinch_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
   call MPI_BCAST(num_v_pinch_y,num_v_pinch_len,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+#ifdef USE_GPU
+  !$omp target enter data map(always,to:num_v_pinch_x, num_v_pinch_y)
+#endif
 end if
 
 if (NEO) then

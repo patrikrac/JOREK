@@ -29,6 +29,11 @@ module phys_module
   !$omp declare target (ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len) 
   !$omp declare target (num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len) 
   !$omp declare target (xpoint, xcase)
+  ! (private-region, pinch and background-impurity terms of the diffusivities/radiation called in the kernels)
+  !$omp declare target (D_perp_pri, D_perp_pri_z0, D_perp_pri_width, ZK_perp_pri, ZK_perp_pri_z0, ZK_perp_pri_width)
+  !$omp declare target (ZK_i_perp_pri, ZK_i_perp_pri_z0, ZK_i_perp_pri_width, ZK_e_perp_pri, ZK_e_perp_pri_z0, ZK_e_perp_pri_width)
+  !$omp declare target (num_v_pinch, V_pinch_gauss, V_pinch_psin, V_pinch_sig, num_v_pinch_len, num_v_pinch_x, num_v_pinch_y)
+  !$omp declare target (num_nimp_bg, num_nimp_bg_len, nimp_bg_profile_type, num_nimp_bg_x, num_nimp_bg_prof1, num_nimp_bg_prof2)
 
   ! Dependence in corr_neg
   !$omp declare target (T_min_neg, corr_neg_temp_coef)
