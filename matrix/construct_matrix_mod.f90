@@ -1,116 +1,225 @@
 module construct_matrix_mod
 
 #include "mod_parameters.h"
-use mod_parameters, only: n_var, n_eq_var, var_index
+use mod_parameters, only: n_var, n_eq_var, var_index, n_kind, n_kind_rhs
 
 implicit none
 
-logical  :: difference_found, rhs_problem(n_var), elm_problem(n_var,n_var)
+real*8, parameter, private :: frozen_n0_diagonal = 1.d15   !< keep_n0_const: n = 0 diagonal entries
+
+#ifdef USE_GPU
+! --- Work buffers of the GPU path, kept between calls (host and device):
+!  - filled_batch: filled blocks of the plane matrices of a batch (contract_plane),
+!  - sheath terms (open_boundary_terms_gpu): the host work plane matrix and right-hand side (zero outside
+!    the call) and the packed blocks of the boundary elements of a batch; bnd_index(:, e) holds the position
+!    in the batch, the block size m, the offset in bnd_values (m x m block, then m right-hand side entries,
+!    n_plane values each) and the m plane-matrix rows of the block
+logical, allocatable, private :: filled_batch(:,:,:,:)
+real*8,  allocatable, private :: bnd_work_elm(:,:,:), bnd_work_rhs(:,:)
+integer, allocatable, private :: bnd_index(:,:)
+real*8,  allocatable, private :: bnd_values(:)
+integer, parameter,   private :: bnd_ife = 1, bnd_size = 2, bnd_offset = 3, bnd_dof0 = 3   !< row r at bnd_dof0 + r
+integer, parameter,   private :: bnd_values_max = 2**25   !< values packed before a transfer (256 MB)
+#endif
 
 contains
 
 #ifndef USE_GPU
-  !> subroutine that will construct elementary matrices
-  subroutine elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis,         &
-       &                             Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint,   &
-       &                             omp_tid, ife, ielm, n_local_elms, node_list, i_tor_min, i_tor_max, &
-                                     aux_nodes, harmonic_matrix)
-
-    ! --- Modules
+  !> Contribution of the local element ife (= local_elms(ife), the element ielm) to the local rows of the
+  !! global matrix and right-hand side, with the buffers of the OpenMP thread omp_tid (host path): plane
+  !! matrices, sheath terms, axis basis change, Fourier transform, then per (vertex, degree) block of a
+  !! local row the projected entries in the thread's block buffer, added to val in a critical section.
+  subroutine add_element_contribution(element, ife, ielm, omp_tid, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
+                                      psi_bnd, R_xpoint, Z_xpoint, val, nnz, rhs_local, ng)
 #include "mod_parameters.h"
-    use mod_parameters,           only : unified_element_matrix
-    use phys_module,              only : bc_natural_open, bc_natural_flux, n_tor_fft_thresh, grid_to_wall, n_wall_blocks, keep_n0_const
-    USE data_structure,           only : type_element, type_node, type_node_list, thread_struct, make_deep_copy_node, init_node
-    use mod_boundary_matrix_open, only : boundary_matrix_open
-    use mod_elt_matrix_fft,   only : element_matrix_fft
-    use mpi_mod
-	
-    ! --- Routine parameters
-    type (type_element),              intent(inout)  :: element
-    type (type_node),                 intent(inout)  :: nodes(n_vertex_max)
-    logical,                          intent(in)     :: xpoint2
-    integer,                          intent(in)     :: xcase2
-    real*8,                           intent(in)     :: R_axis
-    real*8,                           intent(in)     :: Z_axis
-    real*8,                           intent(in)     :: psi_axis
-    real*8,                           intent(in)     :: psi_bnd
-    real*8,                           intent(in)     :: R_xpoint(2)
-    real*8,                           intent(in)     :: Z_xpoint(2)
-    integer,                          intent(in)     :: omp_tid
-    integer,                          intent(in)     :: ife
-    integer,                          intent(in)     :: ielm
-    integer,                          intent(in)     :: n_local_elms
-    integer,                          intent(in)     :: i_tor_min   
-    integer,                          intent(in)     :: i_tor_max   
-    TYPE (type_node_list),            intent(in)     :: node_list
-    type (type_node), optional,       intent(inout)  :: aux_nodes(n_vertex_max)
-    logical,                          intent(in)    :: harmonic_matrix
+    use phys_module,             only : bc_natural_open, treat_axis
+    use data_structure,          only : type_element, thread_struct, assembly_tables
+    use nodes_elements,          only : node_list
+    use mod_integer_types,       only : int_all
+    use mod_elt_matrix_fft,      only : element_matrix_fft
+    use mod_elt_matrix_contract, only : kind_p, kind_rhs_p, toroidal_dft, harmonic_mode_numbers, plane_entry_rhs
+    use mod_axis_treatment,      only : axis_basis_change_planes
 
-    ! -- internal parameters
-    integer :: iv, iv2, iv3, iv4, inode1, inode2, inode3, inode4, i, j
-    integer :: vertex(2), direction(n_degrees_1d), bnd1, bnd2, side1, side2
-    integer :: i_max   ! for keep_n0_const max index which should be updated
-    integer :: n_tor_local
+    integer, parameter :: nvt  = n_var*n_tor                 !< unknowns per vertex and degree (all harmonics)
+    integer, parameter :: n_vd = n_vertex_max*n_degrees      !< (vertex, degree) blocks per element
 
-# ifdef COMPARE_ELEMENT_MATRIX
-    integer  :: jvertex, jorder, jvar, jtor, ivertex, iorder, ivar, itor
-    integer  :: my_id, rank, ierr
+    type (type_element),   intent(inout) :: element
+    integer,               intent(in)    :: ife, ielm, omp_tid
+    logical,               intent(in)    :: xpoint2
+    integer,               intent(in)    :: xcase2
+    real*8,                intent(in)    :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
+    integer(kind=int_all), intent(in)    :: nnz, ng
+    real*8,                intent(inout) :: val(nnz), rhs_local(ng)
 
-    ! --- Determine ID of each MPI proc
-    call MPI_COMM_RANK(MPI_COMM_WORLD, rank, ierr)
-    my_id = rank
-# endif
- 
+    logical               :: filled(n_var, n_var, n_kind, 1)   !< filled blocks of the plane matrices
+    logical               :: touched(n_degrees, n_vertex_max)  !< (degree, vertex) pairs with sheath terms
+    real*8                :: fmode((n_tor+1)/2), blk(n_tor, n_tor), rhs_h(n_tor)
+    integer               :: a, b, r, c, k, m, row, n_frozen
+    integer(kind=int_all) :: position, row0
 
-    ! --- Call element_matrix
-    !if ( ( (i_tor_min .eq. 1) .and. (i_tor_max .eq. n_tor) .and. (n_tor .ge. n_tor_fft_thresh) )   &
-    !.or. (unified_element_matrix) ) then
-    ! (use the FFT element matrix construction or the unified one in case it has been combined
-    ! for the respective model)
-    call element_matrix_fft(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,   &
-      R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS,                &
-      thread_struct(omp_tid)%ELM_p, thread_struct(omp_tid)%ELM_n, thread_struct(omp_tid)%ELM_k,  &
-      thread_struct(omp_tid)%ELM_kn, thread_struct(omp_tid)%RHS_p, thread_struct(omp_tid)%RHS_k, &
-      thread_struct(omp_tid)%eq_g, thread_struct(omp_tid)%eq_s, thread_struct(omp_tid)%eq_t,     &
-      thread_struct(omp_tid)%eq_p, thread_struct(omp_tid)%eq_ss, thread_struct(omp_tid)%eq_st,   &
-      thread_struct(omp_tid)%eq_tt, thread_struct(omp_tid)%delta_g,                              &
-      thread_struct(omp_tid)%delta_s, thread_struct(omp_tid)%delta_t, i_tor_min, i_tor_max,      &
-      harmonic_matrix, thread_struct(omp_tid)%ELM_pnn, ielm)
-    !else
-    ! (use the element matrix by toroidal integration in case of very few harmonics or in case
-    ! of direct construction of the harmonic matrices used in preconditioning)
-    !call element_matrix(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,       &
-    !  R_xpoint, Z_xpoint, thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, omp_tid,       &
-    !  i_tor_min, i_tor_max, aux_nodes)
-    !endif
+    associate (ts => thread_struct(omp_tid))
 
-    ! --- Apply sheath boundary conditions at the targets
+    call element_matrix_fft(null(), 1, 1, 1, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
+                            ts%ELM_plane, ts%RHS_plane, filled, ts%eq_g, ts%eq_s, ts%eq_t, ts%eq_p, ts%eq_ss,        &
+                            ts%eq_st, ts%eq_tt, ts%delta_g, ts%delta_s, ts%delta_t, ielm)
+
+    ! --- Sheath boundary conditions at the targets (no toroidal derivative: kind p)
     if (bc_natural_open) then
-      ! --- Loop over the 4 nodes
+      touched = .false.
+      call add_open_boundary_terms(element, ielm, node_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
+                                   R_xpoint, Z_xpoint, ts%ELM_plane(:,:,:,kind_p,1), ts%RHS_plane(:,:,kind_rhs_p,1), &
+                                   touched)
+      if (any(touched)) filled(:,:,kind_p,1) = .true.
+    end if
+
+    if (treat_axis) &
+      call axis_basis_change_planes(1, 1, ife-1, size(assembly_tables%axis_slot), assembly_tables%axis_slot,      &
+                                    size(assembly_tables%axis_vertex, 2), assembly_tables%axis_basis,             &
+                                    assembly_tables%axis_vertex, filled, ts%ELM_plane, ts%RHS_plane)
+
+    call toroidal_dft(1, 1, filled, ts%ELM_plane, ts%RHS_plane)
+
+    ! --- Projection and assembly, one (vertex, degree) block of a local row at a time
+    call harmonic_mode_numbers(fmode)
+    n_frozen = frozen_n0_variables()
+    do a = 1, n_vd
+      row = assembly_tables%row_index(a, ife)
+      if (row == 0) cycle
+
+      row0 = int(nvt, int_all) * (row - 1)
+      do r = 1, n_var
+        call plane_entry_rhs(n_var*(a-1) + r, 1, 1, ts%RHS_plane, fmode, rhs_h)
+        do k = 1, n_tor
+          !$omp atomic
+          rhs_local(row0 + n_tor*(r-1) + k) = rhs_local(row0 + n_tor*(r-1) + k) + rhs_h(k)
+        end do
+      end do
+
+      do b = 1, n_vd
+        position = assembly_tables%block_position(b, a, ife)
+        if (position < 1) cycle
+        do c = 1, n_var
+          do r = 1, n_var
+            call element_entry_block(n_var*(a-1) + r, n_var*(b-1) + c, 1, 1, n_frozen, filled, ts%ELM_plane, fmode, blk)
+            do k = 1, n_tor
+              do m = 1, n_tor
+                ts%synch_buff(1 + block_offset(r, k, c, m)) = blk(k, m)
+              end do
+            end do
+          end do
+        end do
+        !$omp critical (construct_matrix_val)
+        val(position : position + nvt*nvt - 1) = val(position : position + nvt*nvt - 1) + ts%synch_buff(1:nvt*nvt)
+        !$omp end critical (construct_matrix_val)
+      end do
+    end do
+
+    end associate
+
+  end subroutine add_element_contribution
+#endif
+
+
+  !> Offset, in the (vertex, degree) block of val, of the entry (variable r, harmonic k) x (variable c, harmonic m)
+  integer function block_offset(r, k, c, m)
+    implicit none
+#ifdef USE_GPU
+    !$omp declare target
+#endif
+    integer, intent(in) :: r, k, c, m
+
+    block_offset = (n_tor*(r-1) + k - 1)*n_var*n_tor + n_tor*(c-1) + m - 1
+  end function block_offset
+
+
+  !> Projected block of the plane-matrix entry (i, j) of batch element ife (plane_entry_block), with the
+  !! keep_n0_const diagonal for the n_frozen first variables
+  subroutine element_entry_block(i, j, ife, max_batch_size, n_frozen, filled, ELM_plane, fmode, blk)
+    use mod_elt_matrix_contract, only : plane_entry_block
+    implicit none
+#ifdef USE_GPU
+    !$omp declare target
+#endif
+    integer, parameter :: nb = n_vertex_max*n_degrees*n_var   !< rows of a plane matrix
+
+    integer, intent(in)  :: i, j, ife, max_batch_size, n_frozen
+    logical, intent(in)  :: filled   (n_var, n_var, n_kind, max_batch_size)
+    real*8,  intent(in)  :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
+    real*8,  intent(in)  :: fmode((n_tor+1)/2)
+    real*8,  intent(out) :: blk(n_tor, n_tor)
+
+    call plane_entry_block(i, j, ife, max_batch_size, filled, ELM_plane, fmode, blk)
+    if (i == j .and. mod(i-1, n_var) + 1 <= n_frozen) blk(1, 1) = frozen_n0_diagonal
+  end subroutine element_entry_block
+
+
+  !> keep_n0_const: number of variables whose n = 0 component is frozen (all; with JECCD all but the last,
+  !! the ECCD current; none without keep_n0_const)
+  integer function frozen_n0_variables()
+    use phys_module, only: keep_n0_const
+    implicit none
+
+    frozen_n0_variables = 0
+    if (keep_n0_const) then
+      frozen_n0_variables = n_var
+#ifdef JECCD
+      frozen_n0_variables = n_var - 1
+#endif
+    end if
+  end function frozen_n0_variables
+
+
+  !> Adds the natural (sheath) boundary terms of one element to its plane matrix and right-hand side of kind
+  !! p (host path for every element, GPU path on the host for a batch). boundary_matrix_open only adds to the
+  !! rows and columns of the degrees direction(:) at the two vertices of a boundary side; these (degree,
+  !! vertex) pairs are flagged in touched.
+  subroutine add_open_boundary_terms(element, ielm, node_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
+                                     R_xpoint, Z_xpoint, ELM_p, RHS_p, touched)
+#include "mod_parameters.h"
+    use mod_parameters,           only : n_var
+    use phys_module,              only : grid_to_wall, n_wall_blocks
+    use data_structure,           only : type_element, type_node, type_node_list, make_deep_copy_node
+    use mod_boundary_matrix_open, only : boundary_matrix_open
+
+    type (type_element),   intent(inout) :: element
+    integer,               intent(in)    :: ielm
+    type (type_node_list), intent(in)    :: node_list
+    logical,               intent(in)    :: xpoint2
+    integer,               intent(in)    :: xcase2
+    real*8,                intent(in)    :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
+    real*8,                intent(inout) :: ELM_p(n_plane, n_vertex_max*n_degrees*n_var, n_vertex_max*n_degrees*n_var)
+    real*8,                intent(inout) :: RHS_p(n_plane, n_vertex_max*n_degrees*n_var)
+    logical,               intent(inout) :: touched(n_degrees, n_vertex_max)   !< (degree, vertex) pairs with terms
+
+    type (type_node) :: nodes(n_vertex_max)   !< the element nodes, starting at the first node of the side
+    integer          :: iv, iv2, iv3, iv4, inode1, inode2, inode3, inode4
+    integer          :: vertex(2), direction(n_degrees_1d), bnd1, bnd2, side1, side2
+
+      ! --- Loop over the 4 sides
       do iv = 1, n_vertex_max
-        
+
         iv2  = mod(iv, n_vertex_max) + 1
         iv3 = mod(iv2, n_vertex_max) + 1
         iv4 = mod(iv3, n_vertex_max) + 1
-        
+
         inode1 = element%vertex(iv)
         inode2 = element%vertex(iv2)
         inode3 = element%vertex(iv3)
         inode4 = element%vertex(iv4)
-        
+
         bnd1 = node_list%node(inode1)%boundary
         bnd2 = node_list%node(inode2)%boundary
-        
+
         ! --- carry on only if on boundary
         if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
-        
+
         call make_deep_copy_node(node_list%node(inode1), nodes(1))
         call make_deep_copy_node(node_list%node(inode2), nodes(2))
         call make_deep_copy_node(node_list%node(inode3), nodes(3))
         call make_deep_copy_node(node_list%node(inode4), nodes(4))
 
         vertex    = (/ iv, iv2 /)
-        
+
         if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
           side1 = 0                  ; side2 = 0
           if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
@@ -185,128 +294,29 @@ contains
           write(*,"(A,3I6)") "ERROR: There seems to be an inconsistency in direction(2) in matrix/construct_matrix_mod.f90, (direction(2) / iv / node)=", direction(2),iv,inode1
           !$omp end critical
         end if
-          
+
+        touched(direction, iv)  = .true.
+        touched(direction, iv2) = .true.
 
         ! --- Build matrix elements for boundary
-#if JOREK_MODEL == 183
-        call boundary_matrix_open(vertex, direction, element, nodes, & 
-                                  xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                  thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, i_tor_min, i_tor_max, ielm)
-#else
         call boundary_matrix_open(vertex, direction, element, nodes, &
                                   xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                  thread_struct(omp_tid)%ELM, thread_struct(omp_tid)%RHS, i_tor_min, i_tor_max)
-#endif
-       
+                                  ELM_p, RHS_p)
+
       enddo
-    endif
+
+  end subroutine add_open_boundary_terms
 
 
-    n_tor_local = i_tor_max - i_tor_min + 1
-    ! --- If keep_n0_const then the n0 component should be frozen = diagonal entries high
-    if ( keep_n0_const ) then
-    i_max =  n_degrees*n_vertex_max*n_var*n_tor_local
-# ifdef JECCD
-    ! n0 component of eccd current should not be frozen when keep_n0_const=.t. (last variable)
-    i_max = n_degrees*n_vertex_max*(n_var-1)*n_tor_local
-# endif
-    do i = 1, i_max, n_tor_local
-      thread_struct(omp_tid)%ELM(i,i,1) = 1.d15
-    enddo
-    endif
-
-    ! --- Compare the two element_matrix routines (error thresholds might need to be adapted!)
-# ifdef COMPARE_ELEMENT_MATRIX
-    ! --- Comparison is performed only for one finite element
-    if (ife .eq. n_local_elms/2) then
-
-    ! --- Call both routines
-    if (     (jorek_model .eq. 183) &
-        .or. (jorek_model .eq. 303) &
-        .or. (jorek_model .eq. 333) &
-        .or. (jorek_model .eq. 500) &
-        .or. (jorek_model .eq. 710) &
-        .or. (jorek_model .eq. 711) &
-        .or. (jorek_model .eq. 712) &
-        ) n_tor_fft_thresh = 1
-    call element_matrix_fft(element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-      thread_struct(omp_tid)%ELM2, thread_struct(omp_tid)%RHS2, omp_tid, &
-      thread_struct(omp_tid)%ELM_p, thread_struct(omp_tid)%ELM_n, thread_struct(omp_tid)%ELM_k, thread_struct(omp_tid)%ELM_kn, &
-      thread_struct(omp_tid)%RHS_p, thread_struct(omp_tid)%RHS_k,  thread_struct(omp_tid)%eq_g, thread_struct(omp_tid)%eq_s, &
-      thread_struct(omp_tid)%eq_t, thread_struct(omp_tid)%eq_p, thread_struct(omp_tid)%eq_ss, thread_struct(omp_tid)%eq_st, &
-      thread_struct(omp_tid)%eq_tt, thread_struct(omp_tid)%delta_g, thread_struct(omp_tid)%delta_s, &
-      thread_struct(omp_tid)%delta_t, i_tor_min, i_tor_max, aux_nodes, thread_struct(omp_tid)%ELM_pnn)
-    if (     (jorek_model .eq. 183) &
-        .or. (jorek_model .eq. 303) &
-        .or. (jorek_model .eq. 333) &
-        .or. (jorek_model .eq. 500) &
-        .or. (jorek_model .eq. 710) &
-        .or. (jorek_model .eq. 711) &
-        .or. (jorek_model .eq. 712) &
-        ) n_tor_fft_thresh = 300
-    call element_matrix    (element,nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-      thread_struct(omp_tid)%ELM,  thread_struct(omp_tid)%RHS,  omp_tid, i_tor_min, i_tor_max, aux_nodes)
-    
-    ! --- Compare right hand side
-    write(*,*)
-    write(*,*) 'Comparing rhs:'
-    write(*,*)
-
-    write(*,'(A)') '  #    my_id       i    ivtx iodr itor         ivar' // &
-                    '                    RHS            RHS2        RHS-RHS2'
-    do i = 1, n_tor_local*n_vertex_max*n_degrees*n_var
-    
-    if (abs(thread_struct(omp_tid)%RHS(i)-thread_struct(omp_tid)%RHS2(i)) / &
-          (abs(thread_struct(omp_tid)%RHS(i))+abs(thread_struct(omp_tid)%RHS2(i))+1.d0) .gt. 1.d-12) then
-      call decrypt_index(i, ivertex, iorder, itor, ivar)
-      write(*,'(4x,2i8,4x,3i4,7x,1i8,7x,3es16.8)') my_id, i, ivertex, iorder, ivar, itor, thread_struct(omp_tid)%RHS(i), &
-          thread_struct(omp_tid)%RHS2(i), thread_struct(omp_tid)%RHS(i)-thread_struct(omp_tid)%RHS2(i)
-      rhs_problem(ivar) = .true.
-      difference_found  = .true.
-    endif
-    
-    enddo
-    
-    ! --- Compare matrix entries
-    write(*,*)
-    write(*,*) 'Comparing elm:'
-    write(*,*)
-    write(*,'(A)') '  #    my_id       i       j    ivtx iodr itor      ivar       jvtx jodr jtor      jvar' // &
-                    '                    ELM            ELM2        ELM-ELM2'
-    do i = 1, n_tor_local*n_vertex_max*n_degrees*n_var
-    do j = 1, n_tor_local*n_vertex_max*n_degrees*n_var
-      
-      if (abs(thread_struct(omp_tid)%ELM(i,j)-thread_struct(omp_tid)%ELM2(i,j))/  &
-          !(abs(thread_struct(omp_tid)%ELM(i,j))+abs(thread_struct(omp_tid)%ELM2(i,j))+1.d0) .gt. 1.d-10) then
-            (abs(thread_struct(omp_tid)%ELM(i,j))+abs(thread_struct(omp_tid)%ELM2(i,j))+1.d0) .gt. 1.d-9) then
-
-        call decrypt_index(i, ivertex, iorder, ivar, itor)
-        call decrypt_index(j, jvertex, jorder, jvar, jtor)
-        write(*,'(4x,3i8,4x,3i4,4x,1i8,7x,3i4,4x,1i8,7x,3es16.8)') my_id, i, j, ivertex, iorder, itor, ivar, &
-                                                                                  jvertex, jorder, jtor, jvar, &
-                                                                      thread_struct(omp_tid)%ELM(i,j), thread_struct(omp_tid)%ELM2(i,j), &
-          thread_struct(omp_tid)%ELM(i,j)-thread_struct(omp_tid)%ELM2(i,j)
-        elm_problem(ivar,jvar) = .true.
-        difference_found	   = .true.
-      endif
-      
-      enddo
-    enddo
-    
-    endif
-# endif /* End of element_matrix comparison */
-
-  end subroutine elementary_matrix_build
-#endif
 
 !> Construct the main matrix from the contributions of the Bezier elements.
 !!
-!! The element contributions are determined by element_matrix(_fft). Additional
+!! The element contributions are determined by element_matrix_fft. Additional
 !! contributions from boundary conditions and the free boundary extension are
 !! added by external routine calls.
-subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_grouped, group_start_idx, group_size, n_batch, n_batch_elms_max, a_mat, rhs_vec, harmonic_matrix)
-  
-  use tr_module 
+subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_grouped, group_start_idx, group_size, n_batch, n_batch_elms_max, a_mat, rhs_vec)
+
+  use tr_module
 #include "mod_parameters.h"
   use mod_parameters
   use data_structure
@@ -315,10 +325,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   use nodes_elements
   use vacuum, only: sr
   use vacuum_response, only: vacuum_boundary_integral
-  use mod_ch_nod_rhs_elm
   use mod_boundary_matrix_open
-  use mod_elt_matrix
   use mod_elt_matrix_fft
+  use mod_elt_matrix_contract, only: toroidal_dft
   use mpi_mod
   use mod_boundary_conditions, only : boundary_conditions
   use mod_fix_axis_nodes, only : fix_nodes_on_axis
@@ -336,7 +345,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #include "r3_info.h"
 
   ! --- Routine parameters
-  logical,              intent(in)    :: harmonic_matrix
   type(type_SP_MATRIX), intent(inout) :: a_mat
   type(type_RHS),       intent(inout) :: rhs_vec
   type(type_MHD_SIM),   intent(in)    :: mhd_sim
@@ -361,43 +369,22 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     
   !--- Internal variables
   type (type_element)               :: element
-  ! Make it allocatable to fix nvfortran bug when entering in the parallel region
-  type (type_node)                  :: nodes(n_vertex_max), aux_nodes(n_vertex_max)
-  type (type_element)               :: element_father
-  type (type_node)                  :: nodes_father(n_vertex_max)
 #ifdef USE_GPU
   real*8,              pointer      :: rhs_local(:)
 #else
   real*8,              allocatable  :: rhs_local(:)
 #endif 
-  integer                           :: i, ib, ife, iv, iv2, inode, inode1, inode2, knode, j, k, l, index_ij, index_kl
-  integer                           :: index_node1, index_node2, index_min_loc, index_max_loc
-  integer(kind=int_all)             :: ijA_position
-  integer(kind=int_all)             :: index_large_i, index_large_k, ilarge2
+  integer                           :: i, ib, ife, ielm, omp_tid
+  integer(kind=int_all)             :: i_nz
   integer                           :: my_ind_min, my_ind_max
-  integer                           :: i_order, k_order, ielm
-  integer                           :: vertex(2), direction(2)
-  integer                           :: omp_nthreads, omp_tid, n_tor_local
-  integer                           :: node_out(n_vertex_max)
 #ifdef USE_GPU
-  integer                           :: node_out_batch(n_vertex_max,n_batch_elms_max)
+  logical                           :: resize_matrix   !< the matrix structure has another number of entries
+#else
+  logical                           :: keep_arrays     !< the matrix arrays of the previous call are reused
 #endif
-  integer                           :: i_father, inode_father, ios
-  integer                           :: ilarge_vp, in, ivertex, iorder, ivar, itor, jvertex, jorder, jvar, jtor
-  integer                           :: random_element, n_var_reduced, v1, v2, im, index_ij_model400_e, index_kl_model400_e
-  real*8                            :: tmp_rhs, tmp_elm, tmp_elm_v2_8
   CHARACTER(LEN=128)                :: fname
-  integer                           :: i_v(n_var)
-  integer, allocatable              :: i_harm(:)
   integer                           :: comm, ierr, counts
-
-  !--- Added internal variables
-  double precision                  :: start_time, end_time
   real*8                            :: r8
-
-
-  real*8, pointer :: xx
-  type(c_ptr) :: addr
 
   ! --- Timing call
   call r3_info_begin (r3_info_index_0, 'construct_matrix')
@@ -426,15 +413,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   ! --- Printout
   if (my_id .eq. 0) then
-    if(.NOT.harmonic_matrix) then
-      write(*,*) '****************************************'
-      write(*,*) '*       construct global matrix        *'
-      write(*,*) '****************************************'
-    else
-      write(*,*) '****************************************'
-      write(*,*) '*        construct PC matrix           *'
-      write(*,*) '****************************************'
-    endif
+    write(*,*) '****************************************'
+    write(*,*) '*       construct global matrix        *'
+    write(*,*) '****************************************'
   endif
 
   if (mhd_sim%node_list%n_values < n_eq_var) then
@@ -458,10 +439,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
   ! --- n_plane, n_var and n_eq_var have to remain the same until the end of the program.
 #ifdef USE_GPU
-  if (.not. gpu_struct%allocated) then 
-    call new_gpu_buffer(n_batch_elms_max)
-    gpu_struct%allocated = .true.
-  endif 
+  ! --- (device buffers, kept between calls; reallocated if the batch size changes)
+  if (gpu_struct%allocated .and. gpu_struct%n_batch_elms /= n_batch_elms_max) call del_gpu_buffer()
+  if (.not. gpu_struct%allocated) call new_gpu_buffer(n_batch_elms_max)
 #else
   call new_thread_buffers()
 #endif
@@ -472,68 +452,113 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Memory tracking
   call tr_print_memsize("DebConstM")
 
-  if (.not. harmonic_matrix) then
-    
-    ! --- Local min-max indices for the nodes of our local elements (local in the MPI sense)
-    do i = 1, n_local_elms
-      ielm = local_elms(i)
-
-      do iv = 1, n_vertex_max
-        if (ielm > n_elements_max) then
-          write(*,*) "WARNING: ielm, n_elements_max = ", ielm, n_elements_max
-        end if
-
-        inode = element_list%element(ielm)%vertex(iv)
-
-        if (i == 1 .and. iv == 1) then
-          index_min_loc = minval(node_list%node(iv)%index)
-          index_max_loc = maxval(node_list%node(iv)%index)
-        else
-          index_min_loc = min(index_min_loc, minval(node_list%node(iv)%index))
-          index_max_loc = max(index_max_loc, maxval(node_list%node(iv)%index))
-        end if
-      enddo
-
-    enddo
-
-    ! --- Initialise internal variables
-    difference_found = .false.
-    rhs_problem(:)   = .false.
-    elm_problem(:,:) = .false.
-
-  endif ! (.not. harmonic_matrix)
-
-
 !================================================================
 ! Allocation of the global matrix and large buffers
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
-#ifdef USE_GPU
-  ! --- Memory allocation on GPU
+  ! --- Not available in this matrix construction: stop instead of assembling a wrong matrix
+  if (refinement) then
+    if (my_id == 0) write(*,*) 'ERROR: refined grids (refinement) are not supported by the matrix construction'
+    stop
+  end if
+  if (a_mat%i_tor_max - a_mat%i_tor_min + 1 /= n_tor) then
+    if (my_id == 0) write(*,*) 'ERROR: the matrix construction supports only the full toroidal matrix (i_tor_min=1, i_tor_max=n_tor)'
+    stop
+  end if
 
-  if(a_mat%allocated .and. a_mat%reallocate) then
-    !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
-    if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX, pgpu=.false.)
-    if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX, pgpu=.false.)
-    if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX, pgpu=.false.)
-    a_mat%allocated = .false.
+#ifdef USE_GPU
+  ! --- Not available on the GPU path: stop instead of assembling a matrix without these terms
+  if (freeboundary .and. (mhd_sim%sr_n_tor /= 0)) then
+    if (my_id == 0) write(*,*) 'ERROR: free-boundary runs (vacuum response) are not supported by the GPU matrix construction'
+    stop
+  end if
+# ifdef WITH_Impurities
+  ! The impurity charge states and radiation use the ADAS tables, which are host data
+  if (my_id == 0) write(*,*) 'ERROR: impurities (with_impurities) are not supported by the GPU matrix construction'
+  stop
+# endif
+
+  ! --- Filled blocks of the plane matrices of a batch (kept between calls)
+  if (allocated(filled_batch)) then
+    if (size(filled_batch, 4) /= n_batch_elms_max) then
+      !$omp target exit data map(delete: filled_batch)
+      deallocate(filled_batch)
+    end if
+  end if
+  if (.not. allocated(filled_batch)) then
+    allocate(filled_batch(n_var, n_var, n_kind, n_batch_elms_max))
+    !$omp target enter data map(alloc: filled_batch)
+  end if
+
+  ! --- Memory allocation on GPU
+  ! --- (reallocated on request, and when the matrix structure was rebuilt with another number of entries:
+  ! --- then the assembly tables are rebuilt as well)
+  if (a_mat%allocated) then
+    resize_matrix = .false.
+    if (associated(a_mat%val)) resize_matrix = (size(a_mat%val, kind=int_all) /= a_mat%nnz)
+    if (resize_matrix) assembly_tables%valid = .false.
+    if (a_mat%reallocate .or. resize_matrix) then
+      !$omp target exit data map(delete: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
+      if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX, pgpu=.false.)
+      if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX, pgpu=.false.)
+      if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX, pgpu=.false.)
+      a_mat%allocated = .false.
+    endif
   endif
 
   if (.not. a_mat%allocated) then
     call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
     call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
-    call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false., pgpu=.false.) 
+    call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
 
     !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
-    a_mat%allocated = .true.
+    a_mat%allocated     = .true.
     a_mat%device_mapped = .true.
+    a_mat%pattern_valid = .false.
   endif
 
-  !--- Set the a_mat values to zero
-  !$omp target teams distribute parallel do map(to: a_mat%irn(:), a_mat%jcn(:), a_mat%val(:))
+#else
+  ! --- Memory allocation on CPU
+  ! --- (kept between calls; (re)allocated when they are new or have another size (new matrix structure),
+  ! --- on request, and when a solver has taken them over: a_mat%allocated reset or the arrays moved away)
+  keep_arrays = a_mat%allocated .and. (.not. a_mat%reallocate) .and. associated(a_mat%irn) &
+                .and. associated(a_mat%jcn) .and. associated(a_mat%val)
+  if (keep_arrays) keep_arrays = (size(a_mat%val, kind=int_all) == a_mat%nnz)
+  if (.not. keep_arrays) then
+    if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
+    if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
+    if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
+    call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.)
+    a_mat%allocated     = .true.
+    a_mat%pattern_valid = .false.
+  end if
+
+  a_mat%device_mapped = .false.
+#endif
+
+  ! --- Assembly tables and matrix pattern (irn, jcn; in free-boundary runs with the vacuum blocks): they
+  ! --- depend on the grid, the local elements and the matrix structure only and are rebuilt when invalidated
+  ! --- (mod_gpu), for other local elements and for new matrix arrays. Every call only resets the values.
+  if (.not. assembly_tables%valid .or. assembly_tables%n_elms /= n_local_elms .or. .not. a_mat%pattern_valid) then
+#ifdef USE_GPU
+    call init_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
+#else
+    call init_assembly_tables(a_mat, local_elms, n_local_elms)
+#endif
+    call set_matrix_pattern(a_mat)
+    if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0)) &
+      call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
+#ifdef USE_GPU
+    !$omp target update to(a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+#endif
+    a_mat%pattern_valid = .true.
+  end if
+
+#ifdef USE_GPU
+  !$omp target teams distribute parallel do map(to: a_mat%val(:))
   do i = 1, a_mat%nnz
-    a_mat%irn(i) = 0
-    a_mat%jcn(i) = 0
     a_mat%val(i) = 0.0d0
   enddo
   !$omp end target teams distribute parallel do
@@ -550,7 +575,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     rhs_vec%allocated = .true.
   endif
 
-  call tr_allocatep(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu=.true.)
+  ! --- (kept on the device between calls, see del_gpu_buffer)
+  if (associated(gpu_struct%rhs_local)) then
+    if (size(gpu_struct%rhs_local, kind=int_all) /= a_mat%ng) &
+      call tr_deallocatep(gpu_struct%rhs_local, "rhs_local", CAT_DMATRIX, pgpu=.true.)
+  end if
+  if (.not. associated(gpu_struct%rhs_local)) &
+    call tr_allocatep(gpu_struct%rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX, pzeroing=.false., pgpu=.true.)
+  rhs_local => gpu_struct%rhs_local
 
   !--- Set the rhs_vec and rhs_local values to zero
   !$omp target teams distribute parallel do map(to: rhs_vec%val(:), rhs_local(:))
@@ -561,20 +593,11 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end target teams distribute parallel do
 
 #else
-  ! --- Memory allocation on CPU 
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
-
-  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
-
-  a_mat%device_mapped = .false.
-  
-  a_mat%irn(1:a_mat%nnz) = 0
-  a_mat%jcn(1:a_mat%nnz) = 0
-  a_mat%val(1:a_mat%nnz) = 0.0d0
+  !$omp parallel do
+  do i_nz = 1, a_mat%nnz
+    a_mat%val(i_nz) = 0.0d0
+  end do
+  !$omp end parallel do
 
   rhs_vec%n  = a_mat%ng
   if (.not.associated(rhs_vec%val)) call tr_allocatep(rhs_vec%val, Int1, rhs_vec%n, "rhs", CAT_DMATRIX)
@@ -582,10 +605,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   call tr_allocate(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX)
   rhs_local  = 0.d0
-
-  if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0 ) ) then
-    call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
-  endif
 #endif
 
 #if JOREK_MODEL == 183
@@ -597,262 +616,61 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call init_boundary_ndotB(node_list%n_nodes, n_plane, n_tor)   ! storage is indexed by GLOBAL node index
 #endif
 
+!===============================================================
+! Contributions of the local elements to the local rows of the global matrix and right-hand side. The
+! element matrices are not formed: their entries go to val and rhs_local directly.
+!===============================================================
 #ifndef USE_GPU
-  ! --- Declare shared and private variables for CPU omp threading
+  ! --- CPU: one element per OpenMP thread at a time (add_element_contribution)
   !$omp parallel default(none) &
-  !$omp   shared(n_batch, group_size,group_start_idx, local_elms_grouped,n_local_elms,local_elms,element_list,node_list, aux_node_list,                                &
-  !$omp          my_ind_min, my_ind_max,xpoint2,xcase2,R_axis,Z_axis,psi_axis,psi_bnd,Z_xpoint,harmonic_matrix,  &
-  !$omp          a_mat, rhs_local, rhs_vec,                                                               &
-  !$omp          R_xpoint,my_id,bc_natural_open,bc_natural_flux,refinement,thread_struct,n_tor_fft_thresh,     &
-  !$omp          difference_found,rhs_problem,elm_problem, treat_axis) &
-  !$omp   private(ife,ielm,iv,inode,element, i,inode1,i_order,index_node1, n_tor_local,   &
-  !$omp           index_large_i,j,index_ij,k,knode,k_order,index_node2,index_large_k,ijA_position,         &
-  !$omp           l,index_kl,ilarge2,iv2,vertex,direction,inode2,omp_nthreads,omp_tid,                     &
-  !$omp           i_father,element_father, inode_father, node_out, ivertex, iorder,          &
-  !$omp           ivar, itor, jvertex, jorder, jvar, jtor, random_element, n_var_reduced, v1, v2, im,      &
-  !$omp           index_ij_model400_e, index_kl_model400_e,  tmp_rhs, tmp_elm, tmp_elm_v2_8,    &
-  !$omp           i_v, i_harm                                                                              ) &
-  !$omp   firstprivate(nodes, aux_nodes, nodes_father)
-
-! --- omp id (not used in case of GPU acceleration)
+  !$omp   shared(n_local_elms, local_elms, element_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
+  !$omp          R_xpoint, Z_xpoint, a_mat, rhs_local)                                                         &
+  !$omp   private(ife, ielm, element, omp_tid)
 # ifdef _OPENMP
-  omp_nthreads = omp_get_num_threads()
-  omp_tid      = 1+omp_get_thread_num()
+  omp_tid = 1 + omp_get_thread_num()
 # else
-  omp_nthreads = 1
-  omp_tid      = 1
+  omp_tid = 1
 # endif
-#endif
 
-  n_tor_local = a_mat%i_tor_max - a_mat%i_tor_min + 1
-  if(treat_axis) then
-     do i = 1, n_var
-       i_v(i) = i
-     enddo
-     if (.not. allocated(i_harm)) allocate(i_harm(n_tor_local))
-     do i = a_mat%i_tor_min, a_mat%i_tor_max
-       i_harm(i) = i
-     enddo
-  endif
-
-
-!===============================================================
-! Memory operations on the GPU
-!===============================================================
-#ifdef USE_GPU
-  !$omp target data map(to: xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, i_v, i_harm, node_out_batch) 
-#endif
-
-!===============================================================
-! Start of the matrix construction routine
-! On the CPU we have n_btach = 1
-!===============================================================
-  do ib = 1, n_batch
-    !Only process batch if it contains elements
-    if (group_size(ib) == 0) cycle 
-  
-  ! Loop over all elements in case of CPU 
-#ifndef USE_GPU
-    !$omp do schedule(runtime)
-    do ife = 1, n_local_elms
-      ! --- Get element
-      ielm = local_elms(ife)
-      element = element_list%element(ielm)
-      
-      ! --- Define nodes (mhd_sim% depends on whether our element has been refined)
-      if (refinement .and. .not. harmonic_matrix) then
-
-        i_father = element_list%element(ielm)%father
-
-      if (i_father .ne. 0) then
-      element_father = element_list%element(i_father)
-      do iv = 1, n_vertex_max
-        inode_father = element_father%vertex(iv)
-        call make_deep_copy_node(node_list%node(inode_father), nodes_father(iv))
-      enddo
-     endif
-
-    else
-       
-      do iv = 1, n_vertex_max
-        inode   = element%vertex(iv)
-        call make_deep_copy_node(node_list%node(inode), nodes(iv))
-        call make_deep_copy_node(aux_node_list%node(inode), aux_nodes(iv))
-      enddo
-
-      endif
-#endif
-
-  ! First stage ========================================================
-  ! Compute the element matrices
-#ifdef USE_GPU
-    call element_matrix_fft(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-      gpu_struct%ELM, gpu_struct%RHS, gpu_struct%ELM_p, gpu_struct%ELM_n, gpu_struct%ELM_k, gpu_struct%ELM_kn, gpu_struct%RHS_p, gpu_struct%RHS_k, &
-      gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st,   &
-      gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t, a_mat%i_tor_min, a_mat%i_tor_max, &
-      harmonic_matrix, gpu_struct%ELM_pnn)
-#else
-    call elementary_matrix_build(element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis,        &
-      psi_bnd, R_xpoint, Z_xpoint, omp_tid, ife, ielm, n_local_elms, node_list, a_mat%i_tor_min, a_mat%i_tor_max, aux_nodes, harmonic_matrix)
-#endif
-
-    ! Transform basis functions for the axis nodes. mhd_sim% will solve for new degrees of freedom at the axis.
-#ifdef USE_GPU
-    if(treat_axis) then
-      call transform_basis_for_axis_element_gpu(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), gpu_struct%ELM, gpu_struct%RHS, i_v, n_var, i_harm, n_tor_local, harmonic_matrix)
-    endif
-#else    
-    if(treat_axis .and. (nodes(1)%axis_node .or. nodes(2)%axis_node .or. nodes(3)%axis_node .or. nodes(4)%axis_node) ) then
-      call transform_basis_for_axis_element(nodes, ielm, thread_struct(omp_tid)%ELM(:,:,1), thread_struct(omp_tid)%RHS(:,1), i_v, n_var, i_harm, n_tor_local)
-    endif
-#endif
-
-#ifdef USE_GPU
-    if (refinement .and. .not. harmonic_matrix) then   
-      call ch_nod_rhs_elm_gpu(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), gpu_struct%ELM, gpu_struct%RHS, node_out_batch, harmonic_matrix)
-    endif
-#else
-    ! --- Define element nodes (depends if it's refined)
-    if (refinement .and. .not. harmonic_matrix) then   
-      call ch_nod_rhs_elm(ielm,element,nodes,element_father,nodes_father, &
-              thread_struct(omp_tid)%ELM(:,:,1), thread_struct(omp_tid)%RHS(:,1),node_out)
-    else
-      do i=1, n_vertex_max
-        node_out(i) = element%vertex(i)   
-      enddo 
-    endif
-#endif
-
-
-  ! Second stage ===============================================
-  ! Assembly into the global matrix
-#ifdef USE_GPU
-    !$omp target teams distribute map(to: element_list%element, node_list%node, a_mat%irn, a_mat%jcn, a_mat%val, rhs_local, gpu_struct%RHS, gpu_struct%ELM) &
-    !$omp private(ife, ielm, element, i_father, element_father, inode_father, nodes_father, inode, nodes, aux_nodes, &
-    !$omp         node_out, inode1, index_node1, index_large_i, index_ij, knode, index_node2, index_large_k, index_kl, ilarge2, ijA_position, &
-    !$omp         i, i_order, j, k, k_order, l)
-    do ife = 1, group_size(ib)
-
-      ielm = local_elms_grouped(group_start_idx(ib)+ife)
-      element = element_list%element(ielm)
-
-      if (refinement .and. .not. harmonic_matrix) then   
-        do i=1, n_vertex_max
-          node_out(i) = node_out_batch(i,ife)
-        enddo 
-      else
-        do i=1, n_vertex_max
-          node_out(i) = element%vertex(i)   
-        enddo 
-      endif
-#endif
-
-      ! --- We only look at non-refined elements
-      if ((.not. refinement) .or. (refinement .and. (element%n_sons .eq. 0))) then
-#ifdef USE_GPU
-        !$omp parallel do collapse(2) private(i, i_order, inode1, index_node1, index_large_i, j, index_ij) &
-        !$omp shared(node_out)
-#endif
-        do i=1,n_vertex_max
-          do i_order = 1, n_degrees
-
-            inode1 = node_out(i)
-            index_node1 = node_list%node(inode1)%index(i_order)
-            index_large_i = n_tor_local * n_var * (index_node1 - 1)
-
-            if (index_node1 < my_ind_min .or. index_node1 > my_ind_max) cycle
-
-              do j = 1, n_var * n_tor_local
-
-              index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
-
-#ifdef USE_GPU
-              !$omp atomic update
-              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + gpu_struct%RHS(index_ij,ife) 
-#else
-              !$omp atomic 
-              rhs_local(index_large_i+j) = rhs_local(index_large_i+j) + thread_struct(omp_tid)%RHS(index_ij,1)
-              !$omp end atomic
-#endif
-            enddo
-          enddo
-        enddo ! n_vertex_max
-#ifdef USE_GPU
-      !$omp parallel do collapse(4) private(inode1, knode, index_node1, index_node2, index_large_i, index_large_k, index_ij, index_kl, ijA_position, ilarge2, j, l) & 
-      !$omp                         shared(node_out)
-#endif
-        do i=1,n_vertex_max
-          do i_order = 1, n_degrees
-              do k=1,n_vertex_max
-                do k_order = 1, n_degrees
-                  inode1 = node_out(i)
-                  knode = node_out(k)
-
-                  index_node1 = node_list%node(inode1)%index(i_order)
-                  index_node2 = node_list%node(knode)%index(k_order)
-                  
-                  if (index_node1 < my_ind_min .or. index_node1 > my_ind_max) cycle
-
-                  index_large_i = n_tor_local * n_var * (index_node1 - 1)
-                  index_large_k = n_tor_local * n_var * (index_node2 - 1)
-
-                  call locate_irn_jcn(index_node1, index_node2, my_ind_min, my_ind_max, ijA_position, a_mat)
-
-#ifndef USE_GPU
-                  thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0  
-#endif
-
-                  do j = 1, n_var * n_tor_local
-                    
-                    do l = 1, n_var * n_tor_local
-
-                      index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
-
-                      index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
-
-                      ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
-            
-                      a_mat%irn(ilarge2) = index_large_i	+ j
-                      a_mat%jcn(ilarge2) = index_large_k	+ l
-                      
-#ifdef USE_GPU 
-                      !$omp atomic update
-                      a_mat%val(ilarge2) = a_mat%val(ilarge2) + gpu_struct%ELM(index_ij,index_kl,ife)
-#else
-                      thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
-                        thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
-#endif
-                    enddo ! n_var * n_tor_local
-
-                  enddo ! n_var * n_tor_local
-                  
-#ifndef USE_GPU
-                  !$omp critical
-                  a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) = &
-                    a_mat%val(ijA_position : ijA_position + n_var*n_tor_local*n_var*n_tor_local - 1) +  &
-                    thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local)
-                  !$omp end critical 
-#endif
-
-                enddo ! n_degrees
-              enddo ! n_vertex_max
-
-          enddo ! n_degrees
-
-        enddo ! n_vertex_max
-        
-      end if
-
-    end do ! Element Loop for the entire assembly process (CPU) or for the addition to the global matrix (GPU)
-#ifdef USE_GPU
-    !$omp end target teams distribute
-#else
-    !$omp end do
-#endif
-  enddo !< n_batch
-
-#ifndef USE_GPU
+  !$omp do schedule(runtime)
+  do ife = 1, n_local_elms
+    ielm    = local_elms(ife)
+    element = element_list%element(ielm)
+    call add_element_contribution(element, ife, ielm, omp_tid, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
+                                  R_xpoint, Z_xpoint, a_mat%val, a_mat%nnz, rhs_local, a_mat%ng)
+  end do
+  !$omp end do
   !$omp end parallel
+
+#else
+  ! --- GPU: one batch of elements at a time
+  !$omp target data map(to: xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint)
+
+  do ib = 1, n_batch
+    if (group_size(ib) == 0) cycle
+
+    call element_matrix_fft(local_elms_grouped, n_batch_elms_max, group_size(ib), group_start_idx(ib), xpoint2, xcase2, &
+      R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, gpu_struct%ELM_plane, gpu_struct%RHS_plane, filled_batch,  &
+      gpu_struct%eq_g, gpu_struct%eq_s, gpu_struct%eq_t, gpu_struct%eq_p, gpu_struct%eq_ss, gpu_struct%eq_st,          &
+      gpu_struct%eq_tt, gpu_struct%delta_g, gpu_struct%delta_s, gpu_struct%delta_t)
+
+    if (bc_natural_open) &
+      call open_boundary_terms_gpu(gpu_struct%ELM_plane, gpu_struct%RHS_plane, filled_batch, n_batch_elms_max,   &
+                                   local_elms_grouped, group_start_idx(ib), group_size(ib), xpoint2, xcase2,     &
+                                   R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint)
+
+    if (treat_axis) &
+      call axis_basis_change_planes(group_size(ib), n_batch_elms_max, group_start_idx(ib), size(assembly_tables%axis_slot), &
+                                    assembly_tables%axis_slot, size(assembly_tables%axis_vertex, 2),                     &
+                                    assembly_tables%axis_basis, assembly_tables%axis_vertex, filled_batch,               &
+                                    gpu_struct%ELM_plane, gpu_struct%RHS_plane)
+
+    call toroidal_dft(group_size(ib), n_batch_elms_max, filled_batch, gpu_struct%ELM_plane, gpu_struct%RHS_plane)
+    call assemble_plane_matrices_gpu(a_mat%val, a_mat%nnz, rhs_local, a_mat%ng, gpu_struct%ELM_plane,           &
+                                     gpu_struct%RHS_plane, filled_batch, n_batch_elms_max, group_start_idx(ib), &
+                                     group_size(ib), n_local_elms, assembly_tables%block_position,              &
+                                     assembly_tables%row_index)
+  enddo !< n_batch
 #endif
 
 
@@ -894,43 +712,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                                   resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
   endif
 
-  if ( .not. harmonic_matrix ) then 
-    ! --- Summarise element_matrix comparison
-# ifdef COMPARE_ELEMENT_MATRIX
-    call MPI_Barrier(MPI_COMM_WORLD,ierr)
-    if ( difference_found ) then
-      write(*,*)
-      write(*,'(i3,a)') my_id, ' ERROR: DIFFERENCES BETWEEN ELEMENT_MATRIX AND ELEMENT_MATRIX_FFT!'
-      do i = 1, n_var
-        if ( rhs_problem(i) ) write(*,'(i5," rhs_ij_",i1)') my_id, i
-      end do
-      write(*,*)
-      do i = 1, n_var
-        do j = 1, n_var
-          if ( elm_problem(i,j) ) write(*,'(i5," amat_",2i1)') my_id, i, j
-        end do
-      end do
-      write(*,*)
-      write(*,*)
-    else
-      write(*,*)
-      write(*,'(i3,a)') my_id, ' BOTH ELEMENT_MATRIX ROUTINES SEEM TO BE CONSISTENT.'
-      write(*,*)
-    end if
-    call MPI_Barrier(MPI_COMM_WORLD,ierr)
-    if ( difference_found ) stop
-# endif
-
 # ifdef NORMTRACE
-    ! --- For debugging purpose
-
-    call tr_locvnorms("cm_Rhs",rhs_vec%val,a_mat%ng)
-    if (my_id .eq. 0) then
-      write(fname,'(A,I6.6)')"rhs",index_now
-      call tr_vdump(fname,rhs_vec%val,a_mat%ng)
-    end if
+  ! --- For debugging purpose
+  call tr_locvnorms("cm_Rhs",rhs_vec%val,a_mat%ng)
+  if (my_id .eq. 0) then
+    write(fname,'(A,I6.6)')"rhs",index_now
+    call tr_vdump(fname,rhs_vec%val,a_mat%ng)
+  end if
 # endif
-  endif
 #endif
 
   counts = a_mat%ng
@@ -973,9 +762,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp end target data
 #endif
 
-#ifdef USE_GPU
-  call tr_deallocatep(RHS_local,"RHS_local",CAT_DMATRIX,pgpu=.true.)
-#else
+#ifndef USE_GPU
   call tr_deallocate(RHS_local,"RHS_local",CAT_DMATRIX)
 #endif
   
@@ -990,11 +777,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   call tr_debug_write("ndof",a_mat%ng)
   
-  ! --- Free the buffers (ELM-RHS etc.) 
-#ifdef USE_GPU
-  call del_gpu_buffer()
-  gpu_struct%allocated = .false.
-#else
+  ! --- Free the buffers (ELM-RHS etc.); the device buffers (gpu_struct) are kept for the next call
+#ifndef USE_GPU
   call del_thread_buffers()
 #endif
 
@@ -1003,6 +787,400 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   call tr_print_memsize("EndConstM")
 
 end subroutine construct_matrix
+
+
+#ifdef USE_GPU
+!> Sheath boundary terms of the elements of a batch (kind p). boundary_matrix_open is a host routine: the
+!! terms of an element go into a host work plane matrix, the touched block (rows and columns of the touched
+!! (degree, vertex) pairs, all variables and planes) and its right-hand side are packed and reset there, and
+!! the packed blocks of the batch are added on the device by one kernel per bnd_values_max values.
+subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size, local_elms_grouped, batch_start, &
+                                   n_batch_elms, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,              &
+                                   R_xpoint, Z_xpoint)
+  use nodes_elements, only: element_list, node_list
+  implicit none
+
+  integer, parameter :: nb = n_vertex_max*n_degrees*n_var   !< rows of a plane matrix
+
+  integer,                        intent(in)    :: max_batch_size
+  real*8,                         intent(inout) :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
+  real*8,                         intent(inout) :: RHS_plane(n_plane, nb, n_kind_rhs, max_batch_size)
+  logical,                        intent(inout) :: filled(n_var, n_var, n_kind, max_batch_size)
+  integer, dimension(:), pointer                :: local_elms_grouped
+  integer,                        intent(in)    :: batch_start, n_batch_elms
+  logical,                        intent(in)    :: xpoint2
+  integer,                        intent(in)    :: xcase2
+  real*8,                         intent(in)    :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
+
+  logical :: touched(n_degrees, n_vertex_max)
+  integer :: rows(nb)
+  integer :: ife, ielm, iv, io, j, m, r, c, n_bnd, n_values, n_elm_values
+
+  call prepare_open_boundary_buffers(nb, max_batch_size)
+
+  n_bnd    = 0
+  n_values = 0
+  do ife = 1, n_batch_elms
+    ielm = local_elms_grouped(batch_start + ife)
+
+    touched = .false.
+    call add_open_boundary_terms(element_list%element(ielm), ielm, node_list, xpoint2, xcase2, R_axis, Z_axis, &
+                                 psi_axis, psi_bnd, R_xpoint, Z_xpoint, bnd_work_elm, bnd_work_rhs, touched)
+    if (.not. any(touched)) cycle   ! no boundary side
+
+    ! --- Plane-matrix rows of the touched (vertex, degree) pairs, all variables of each
+    m = 0
+    do iv = 1, n_vertex_max
+      do io = 1, n_degrees
+        if (.not. touched(io, iv)) cycle
+        do j = 1, n_var
+          m = m + 1
+          rows(m) = n_var*((iv-1)*n_degrees + io - 1) + j
+        end do
+      end do
+    end do
+
+    ! --- Pack the block and the right-hand side entries (n_plane values each), reset them in the work matrix
+    n_elm_values = n_plane*m*(m+1)
+    if (n_bnd > 0 .and. n_values + n_elm_values > bnd_values_max) then
+      call add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size, n_bnd, n_values)
+      n_bnd    = 0
+      n_values = 0
+    end if
+    call reserve_open_boundary_values(n_values + n_elm_values)
+
+    n_bnd = n_bnd + 1
+    bnd_index(bnd_ife,    n_bnd) = ife
+    bnd_index(bnd_size,   n_bnd) = m
+    bnd_index(bnd_offset, n_bnd) = n_values
+    bnd_index(bnd_dof0+1:bnd_dof0+m, n_bnd) = rows(1:m)
+    do c = 1, m
+      do r = 1, m
+        bnd_values(n_values + n_plane*((c-1)*m + r - 1) + 1 : n_values + n_plane*((c-1)*m + r)) = &
+          bnd_work_elm(:, rows(r), rows(c))
+        bnd_work_elm(:, rows(r), rows(c)) = 0.d0
+      end do
+    end do
+    do r = 1, m
+      bnd_values(n_values + n_plane*(m*m + r - 1) + 1 : n_values + n_plane*(m*m + r)) = bnd_work_rhs(:, rows(r))
+      bnd_work_rhs(:, rows(r)) = 0.d0
+    end do
+    n_values = n_values + n_elm_values
+
+#ifdef GPU_DEBUG
+    ! (terms outside the touched block would be lost)
+    if (any(bnd_work_elm /= 0.d0) .or. any(bnd_work_rhs /= 0.d0)) then
+      write(*,*) 'ERROR: open_boundary_terms_gpu: boundary terms outside the rows/columns of the side, element ', ielm
+      stop
+    end if
+#endif
+  end do
+
+  if (n_bnd > 0) call add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size, n_bnd, n_values)
+
+end subroutine open_boundary_terms_gpu
+
+
+!> Buffers of open_boundary_terms_gpu, allocated on first use: the work plane matrix and right-hand side
+!! (zeroed once) and bnd_index for max_batch_size boundary elements (host and device)
+subroutine prepare_open_boundary_buffers(nb, max_batch_size)
+  implicit none
+  integer, intent(in) :: nb, max_batch_size
+
+  if (.not. allocated(bnd_work_elm)) then
+    allocate(bnd_work_elm(n_plane, nb, nb), bnd_work_rhs(n_plane, nb))
+    bnd_work_elm = 0.d0
+    bnd_work_rhs = 0.d0
+  end if
+
+  if (allocated(bnd_index)) then
+    if (size(bnd_index, 2) < max_batch_size) then
+      !$omp target exit data map(delete: bnd_index)
+      deallocate(bnd_index)
+    end if
+  end if
+  if (.not. allocated(bnd_index)) then
+    allocate(bnd_index(bnd_dof0 + nb, max_batch_size))
+    !$omp target enter data map(alloc: bnd_index)
+  end if
+
+end subroutine prepare_open_boundary_buffers
+
+
+!> Room for n_values packed values in bnd_values: grown when needed, keeping the values packed so far
+!! on the host (the device copy is filled before each kernel)
+subroutine reserve_open_boundary_values(n_values)
+  implicit none
+  integer, intent(in) :: n_values
+
+  real*8, allocatable :: values(:)
+  integer             :: n_old
+
+  n_old = 0
+  if (allocated(bnd_values)) then
+    if (size(bnd_values) >= n_values) return
+    n_old = size(bnd_values)
+    !$omp target exit data map(delete: bnd_values)
+  end if
+
+  allocate(values(max(n_values, min(2*n_old, bnd_values_max))))
+  if (n_old > 0) values(1:n_old) = bnd_values(1:n_old)
+  call move_alloc(values, bnd_values)
+  !$omp target enter data map(alloc: bnd_values)
+
+end subroutine reserve_open_boundary_values
+
+
+!> Copy the packed boundary blocks of open_boundary_terms_gpu to the device and add them to the batch
+subroutine add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size, n_bnd, n_values)
+  implicit none
+
+  integer, parameter :: nb = n_vertex_max*n_degrees*n_var
+
+  integer, intent(in)    :: max_batch_size, n_bnd, n_values
+  real*8,  intent(inout) :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
+  real*8,  intent(inout) :: RHS_plane(n_plane, nb, n_kind_rhs, max_batch_size)
+  logical, intent(inout) :: filled(n_var, n_var, n_kind, max_batch_size)
+
+  !$omp target update to(bnd_index(:, 1:n_bnd), bnd_values(1:n_values))
+  call open_boundary_blocks_kernel(ELM_plane, RHS_plane, filled, max_batch_size, size(bnd_index, 1), n_bnd, &
+                                   bnd_index, n_values, bnd_values, maxval(bnd_index(bnd_size, 1:n_bnd)))
+
+end subroutine add_open_boundary_blocks
+
+
+!> Device kernel of add_open_boundary_blocks: adds the packed blocks and right-hand sides (layout: bnd_index)
+!! to kind p and marks these blocks filled. One flat loop over (element, value k), k = (c-1)*m + r for the
+!! block entries, then the m right-hand side entries; a nested loop with per-team bounds is executed
+!! incompletely by ifx 2023.
+subroutine open_boundary_blocks_kernel(ELM_plane, RHS_plane, filled, max_batch_size, n_index, n_bnd, bnd_idx, &
+                                       n_values, values, m_max)
+  use mod_elt_matrix_contract, only: kind_p, kind_rhs_p
+  implicit none
+
+  integer, parameter :: nb = n_vertex_max*n_degrees*n_var
+
+  integer, intent(in)    :: max_batch_size, n_index, n_bnd, n_values
+  real*8,  intent(inout) :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
+  real*8,  intent(inout) :: RHS_plane(n_plane, nb, n_kind_rhs, max_batch_size)
+  logical, intent(inout) :: filled(n_var, n_var, n_kind, max_batch_size)
+  integer, intent(in)    :: bnd_idx(n_index, n_bnd)
+  real*8,  intent(in)    :: values(n_values)
+  integer, intent(in)    :: m_max                  !< largest block size m of the packed elements
+
+  integer :: e, k, ife, m, offset, r, c, mp
+
+  !$omp target teams distribute parallel do collapse(2) private(ife, m, offset, r, c, mp)
+  do e = 1, n_bnd
+    do k = 1, m_max*(m_max+1)
+      m = bnd_idx(bnd_size, e)
+      if (k > m*(m+1)) cycle
+      ife    = bnd_idx(bnd_ife, e)
+      offset = bnd_idx(bnd_offset, e) + n_plane*(k-1)
+      if (k <= m*m) then
+        c = (k-1)/m + 1
+        r = k - (c-1)*m
+        do mp = 1, n_plane
+          ELM_plane(mp, bnd_idx(bnd_dof0+r, e), bnd_idx(bnd_dof0+c, e), kind_p, ife) = &
+            ELM_plane(mp, bnd_idx(bnd_dof0+r, e), bnd_idx(bnd_dof0+c, e), kind_p, ife) + values(offset + mp)
+        end do
+      else
+        r = k - m*m
+        do mp = 1, n_plane
+          RHS_plane(mp, bnd_idx(bnd_dof0+r, e), kind_rhs_p, ife) = &
+            RHS_plane(mp, bnd_idx(bnd_dof0+r, e), kind_rhs_p, ife) + values(offset + mp)
+        end do
+      end if
+    end do
+  end do
+  !$omp end target teams distribute parallel do
+
+  !$omp target teams distribute parallel do collapse(3)
+  do e = 1, n_bnd
+    do c = 1, n_var
+      do r = 1, n_var
+        filled(r, c, kind_p, bnd_idx(bnd_ife, e)) = .true.
+      end do
+    end do
+  end do
+  !$omp end target teams distribute parallel do
+
+end subroutine open_boundary_blocks_kernel
+
+
+!> Projection onto the toroidal harmonics and assembly of the plane matrices of one batch after toroidal_dft
+!! (device): one thread per plane-matrix entry (i, j) of an element adds its harmonic block to the (vertex,
+!! degree) block of val (element_entry_block, assembly tables), one per right-hand side entry its harmonics.
+!! Elements of a batch may share rows, so the sums are atomic.
+subroutine assemble_plane_matrices_gpu(val, nnz, rhs_local, ng, ELM_plane, RHS_plane, filled, max_batch_size, &
+                                       batch_start, n_batch_elms, n_elms, block_position, row_index)
+  use mod_integer_types
+  use mod_elt_matrix_contract, only: harmonic_mode_numbers, plane_entry_rhs
+  implicit none
+
+  integer, parameter :: nvt  = n_var*n_tor                 !< unknowns per vertex and degree (all harmonics)
+  integer, parameter :: n_vd = n_vertex_max*n_degrees      !< (vertex, degree) blocks per element
+  integer, parameter :: nb   = n_vd*n_var                  !< rows of a plane matrix
+
+  integer(kind=int_all), intent(in)    :: nnz, ng
+  real*8,                intent(inout) :: val(nnz), rhs_local(ng)
+  integer,               intent(in)    :: max_batch_size, batch_start, n_batch_elms, n_elms
+  real*8,                intent(in)    :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
+  real*8,                intent(in)    :: RHS_plane(n_plane, nb, n_kind_rhs, max_batch_size)
+  logical,               intent(in)    :: filled   (n_var, n_var, n_kind, max_batch_size)
+  integer(kind=int_all), intent(in)    :: block_position(n_vd, n_vd, n_elms)
+  integer,               intent(in)    :: row_index(n_vd, n_elms)
+
+  real*8                :: fmode((n_tor+1)/2), blk(n_tor, n_tor), rhs_h(n_tor)
+  integer               :: ife, i, j, a, b, r, c, k, m, n_frozen
+  integer(kind=int_all) :: position, row0
+
+  call harmonic_mode_numbers(fmode)
+  n_frozen = frozen_n0_variables()
+
+  !$omp target data map(to: fmode)
+
+  ! --- Matrix: one thread per plane-matrix entry (i, j) = ((a, r), (b, c)) of an element
+  !$omp target teams distribute parallel do collapse(3) private(a, b, r, c, k, m, position, blk)
+  do ife = 1, n_batch_elms
+    do j = 1, nb
+      do i = 1, nb
+        a = (i-1)/n_var + 1
+        r = i - n_var*(a-1)
+        b = (j-1)/n_var + 1
+        c = j - n_var*(b-1)
+        position = block_position(b, a, batch_start + ife)
+        if (position < 1) cycle
+        if (.not. (any(filled(r, c, :, ife)) .or. (i == j .and. r <= n_frozen))) cycle   ! (adds nothing)
+        call element_entry_block(i, j, ife, max_batch_size, n_frozen, filled, ELM_plane, fmode, blk)
+        do k = 1, n_tor
+          do m = 1, n_tor
+            !$omp atomic update
+            val(position + block_offset(r, k, c, m)) = val(position + block_offset(r, k, c, m)) + blk(k, m)
+          end do
+        end do
+      end do
+    end do
+  end do
+  !$omp end target teams distribute parallel do
+
+  ! --- Right-hand side: one thread per plane right-hand side entry i = (a, r) of an element
+  !$omp target teams distribute parallel do collapse(2) private(a, r, k, row0, rhs_h)
+  do ife = 1, n_batch_elms
+    do i = 1, nb
+      a = (i-1)/n_var + 1
+      r = i - n_var*(a-1)
+      if (row_index(a, batch_start + ife) == 0) cycle
+      row0 = int(nvt, int_all) * (row_index(a, batch_start + ife) - 1)
+      call plane_entry_rhs(i, ife, max_batch_size, RHS_plane, fmode, rhs_h)
+      do k = 1, n_tor
+        !$omp atomic update
+        rhs_local(row0 + n_tor*(r-1) + k) = rhs_local(row0 + n_tor*(r-1) + k) + rhs_h(k)
+      end do
+    end do
+  end do
+  !$omp end target teams distribute parallel do
+
+  !$omp end target data
+
+end subroutine assemble_plane_matrices_gpu
+#endif
+
+
+!> Assembly tables (type_assembly_tables) of the local elements, numbered as in local_elms_grouped (host
+!! path: local_elms), copied to the device on the GPU path. The nodes of an element are its vertices.
+subroutine init_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
+  use data_structure
+  use nodes_elements,     only: element_list, node_list
+  use phys_module,        only: treat_axis
+  use mod_locate_irn_jcn, only: locate_irn_jcn
+  use mod_axis_treatment, only: init_axis_basis
+  implicit none
+
+  integer, parameter :: n_vd = n_vertex_max*n_degrees   !< (vertex, degree) blocks per element
+
+  type(type_SP_MATRIX)                       :: a_mat
+  integer, dimension(:), pointer             :: local_elms_grouped
+  integer,                        intent(in) :: n_local_elms
+
+  integer               :: node_out(n_vertex_max)
+  integer               :: k, ielm, iv, io, jv, jo, a, b, index_node1, index_node2
+  integer(kind=int_all) :: position
+
+  call del_assembly_tables(assembly_tables)
+  allocate(assembly_tables%block_position(n_vd, n_vd, n_local_elms), assembly_tables%row_index(n_vd, n_local_elms))
+  assembly_tables%block_position = 0
+  assembly_tables%row_index      = 0
+
+  do k = 1, n_local_elms
+    ielm = local_elms_grouped(k)
+    node_out(:) = element_list%element(ielm)%vertex(:)
+
+    do iv = 1, n_vertex_max
+      do io = 1, n_degrees
+        a = (iv-1)*n_degrees + io
+        index_node1 = node_list%node(node_out(iv))%index(io)
+        if (index_node1 < a_mat%my_ind_min .or. index_node1 > a_mat%my_ind_max) cycle
+        assembly_tables%row_index(a, k) = index_node1
+        do jv = 1, n_vertex_max
+          do jo = 1, n_degrees
+            b = (jv-1)*n_degrees + jo
+            index_node2 = node_list%node(node_out(jv))%index(jo)
+            call locate_irn_jcn(index_node1, index_node2, a_mat%my_ind_min, a_mat%my_ind_max, position, a_mat)
+            if (position < 1) then
+              write(*,*) 'ERROR: init_assembly_tables: block not in the matrix structure, nodes ', index_node1, index_node2
+              stop
+            end if
+            assembly_tables%block_position(b, a, k) = position
+          end do
+        end do
+      end do
+    end do
+  end do
+#ifdef USE_GPU
+  !$omp target enter data map(to: assembly_tables%block_position, assembly_tables%row_index)
+#endif
+
+  if (treat_axis) call init_axis_basis(local_elms_grouped, n_local_elms, assembly_tables)
+
+  assembly_tables%n_elms = n_local_elms
+  assembly_tables%valid  = .true.
+
+end subroutine init_assembly_tables
+
+
+!> Row and column indices (irn, jcn) of all entries of the local matrix rows (on the host), from the matrix
+!! structure of global_matrix_structure: the block of the node pair (row node, irn_jcn) at ijA_index holds
+!! block_size^2 entries, row by row, in the order the assembly adds them. Written once per matrix structure
+!! (a_mat%pattern_valid); the assembly of both paths then only adds to val.
+subroutine set_matrix_pattern(a_mat)
+  use data_structure, only: type_SP_MATRIX
+  use mod_integer_types
+  implicit none
+
+  type(type_SP_MATRIX), intent(inout) :: a_mat
+
+  integer(kind=int_all) :: position, row0, col0
+  integer               :: i_local, jb, j, l, bs
+
+  bs = a_mat%block_size
+  !$omp parallel do private(row0, jb, position, col0, j, l)
+  do i_local = 1, size(a_mat%ijA_size)
+    row0 = int(bs, int_all) * (a_mat%my_ind_min + i_local - 2)   ! (node index - 1) * block_size
+    do jb = 1, a_mat%ijA_size(i_local)
+      position = a_mat%ijA_index(i_local, jb)
+      col0     = int(bs, int_all) * (a_mat%irn_jcn(i_local, jb) - 1)
+      do j = 1, bs
+        do l = 1, bs
+          a_mat%irn(position + (j-1)*bs + l - 1) = row0 + j
+          a_mat%jcn(position + (j-1)*bs + l - 1) = col0 + l
+        end do
+      end do
+    end do
+  end do
+  !$omp end parallel do
+
+end subroutine set_matrix_pattern
 
 
 !> Helps to interprete an element matrix index

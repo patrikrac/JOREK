@@ -103,6 +103,9 @@ module mod_impurity
     real*8              :: aux1, aux2
     integer             :: left, mid, right
     real*8              :: leftvalue, rightvalue
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     if  ( .not. num_nimp_bg .or. nimp_bg_profile_type(i_imp) == 0 ) then
       ! Previous behavior, uniform density
@@ -249,15 +252,19 @@ module mod_impurity
       Lrad = 0.
       if (present(dLrad_dT)) dLrad_dT = 0.
     end if  
+#ifndef USE_GPU
     if (Lrad/=Lrad) then
       write(*,*) "WARNING: Lrad ", Lrad
       stop
     end if
+#endif
     if (present(dLrad_dT)) then
+#ifndef USE_GPU
       if (dLrad_dT/=dLrad_dT) then
         write(*,*) "WARNING: dLrad_dT ", dLrad_dT
         stop
       endif
+#endif
     end if
   end subroutine radiation_function_linear
 

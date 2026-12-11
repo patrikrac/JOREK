@@ -139,6 +139,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in) :: psin, Z
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     if ( num_d_perp ) then
       
@@ -214,6 +217,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in)  :: psin, Z
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_perp ) then
@@ -256,6 +262,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in)  :: psin, Z
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_i_perp ) then
@@ -299,6 +308,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in)  :: psin, Z
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_e_perp ) then
@@ -339,6 +351,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in)  :: psin 
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_i_perp ) then
@@ -367,6 +382,9 @@ module diffusivities
     implicit none
     
     real*8, intent(in)  :: psin 
+#ifdef USE_GPU
+    !$omp declare target
+#endif
     
     
     if ( num_zk_e_perp ) then
@@ -774,6 +792,9 @@ module diffusivities
     implicit none
 
     real*8, intent(in) :: psin
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     if ( num_v_pinch ) then
       get_vpinch = interpolProf(num_v_pinch_x, num_v_pinch_y, num_v_pinch_len, psin)

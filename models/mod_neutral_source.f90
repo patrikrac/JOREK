@@ -37,7 +37,9 @@ module mod_neutral_source
     real*8  :: dt_open, N_barlitre, DMV_inj_frac
     integer :: k
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
     c0_D = sqrt(8.3145d0*293.d0/4.d-3*(7.d0/5.d0))  ! Sound speed of Deuterium
 
@@ -45,11 +47,13 @@ module mod_neutral_source
     ns_shape = source_shape(R,Z,phi,ns_R,ns_Z,ns_phi,ns_radius,ns_deltaphi,&
          psi,ns_psi,ns_grad_psi,ns_delta_minor_rad)
 
-    ! To detect NaNs
+#ifndef USE_GPU
+    ! To detect NaNs (no Fortran I/O in device code)
     if (ns_shape /= ns_shape) then
        write(*,*) 'ERROR in mod_neutral_source: ns_shape = ', ns_shape
        stop
     end if
+#endif
 
     ! Volume used for normalization:
     ! if finite, the input value for source_volume will be used as this will correspond to the numerically integrated gas source volume
@@ -158,9 +162,11 @@ module mod_neutral_source
       rhon_source = 0.
     endif
 
+#ifndef USE_GPU
     if (rhon_source < 0.) then
       write(*,*) 'PROBLEM: Negative neutral source!'
     end if
+#endif
 
     return
   end subroutine neutral_source
@@ -197,7 +203,9 @@ module mod_neutral_source
     real*8     :: spi_psi_tmp_drift
     real*8     :: spi_grad_psi_tmp_drift
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
     source_neutral_arr       = 0.d0
     if (present(source_neutral_drift_arr)) then
@@ -275,11 +283,13 @@ module mod_neutral_source
         spi_psi_tmp_drift = 0.d0
         spi_grad_psi_tmp_drift = 0.d0
         
+#ifndef USE_GPU
         if (ns_delta_minor_rad /= 0.) then
-         ! For non-SPI cases this should be 0. (not in use), otherwise the source_shape would be 0 with zeros spi_grad_psi etc.   
+         ! For non-SPI cases this should be 0. (not in use), otherwise the source_shape would be 0 with zeros spi_grad_psi etc.
           write(*,*) 'Error in mod_neutral_source: ns_delta_minor_rad/=0. not implemented for non-SPI cases!!'
           stop
         end if
+#endif
 
 
         call neutral_source(ns_amplitude(i_inj),ns_R(i_inj),ns_Z(i_inj),ns_phi(i_inj),spi_psi_tmp,spi_grad_psi_tmp, &

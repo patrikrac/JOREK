@@ -6,7 +6,6 @@ public :: gpu_mpi_init
 public :: gpu_enter_nodes_elements, gpu_update_nodes_elements
 public :: gpu_enter_aux_nodes, gpu_update_aux_nodes
 public :: gpu_init_batches
-public :: gpu_init_fft
 public :: gpu_update_phys_module_kinetic, gpu_update_phys_module
 
 contains
@@ -51,9 +50,16 @@ subroutine gpu_mpi_init(my_id, my_gpu_id)
     write(*,*) "------------------------------------------------"
   endif
 
+  if (omp_get_num_devices() == 0) then
+    ! No device visible (or OMP_TARGET_OFFLOAD=DISABLED): the target regions run on the host
+    if (my_id == 0) write(*,*) "WARNING: no offload device found, the GPU code path runs on the host"
+    my_gpu_id = 0
+    return
+  end if
+
   my_gpu_id = mod(node_rank, omp_get_num_devices())
 
-  ! --- Set the appropriate GPU as device 
+  ! --- Set the appropriate GPU as device
   call omp_set_default_device(my_gpu_id)
 #endif
 
@@ -61,6 +67,7 @@ end subroutine gpu_mpi_init
 
 subroutine gpu_enter_nodes_elements()
     use nodes_elements
+    use data_structure, only: assembly_tables
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
@@ -68,6 +75,9 @@ subroutine gpu_enter_nodes_elements()
     !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
+
+    ! (new grid: the matrix assembly tables hold node data, the next construct_matrix rebuilds them)
+    assembly_tables%valid = .false.
 
 end subroutine gpu_enter_nodes_elements
 
@@ -109,6 +119,7 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     use phys_module
     use mod_simulation_data, only: type_MHD_SIM
     use mod_sparse_matrix, only: type_SP_MATRIX
+    use data_structure, only: assembly_tables
 
 
     type(type_MHD_SIM),     intent(inout)           :: mhd_sim
@@ -157,7 +168,10 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     !$omp target enter data map(to: mhd_sim)
     !$omp target enter data map(to: mhd_sim%local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
 
- 
+    ! (new matrix structure and element grouping: the next construct_matrix rebuilds the assembly tables
+    ! and rewrites the matrix pattern)
+    assembly_tables%valid = .false.
+
     ! Print various metrics about the setup for each process (for debugging and user information) 
     if (mhd_sim%my_id >= 0) then
       write(*,*) '**************************************'
@@ -180,94 +194,12 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     mhd_sim%group_start_idx(1) = 0
     mhd_sim%group_size => group_size
     mhd_sim%group_size(1) = mhd_sim%n_local_elms
+
+    ! (new local elements: the next construct_matrix rebuilds the assembly tables)
+    assembly_tables%valid = .false.
 #endif
 end subroutine gpu_init_batches
 
-
-subroutine gpu_init_fft(mhd_sim)
-    use mod_simulation_data, only: type_MHD_SIM
-    use mod_parameters
-    use phys_module
-    use iso_c_binding
-
-#ifdef USE_CUFFT
-    use cufft !< CuFFT for better FFT performance on NVIDIA GPUs
-    use cudafor
-#endif
-
-#ifdef USE_ROCFFT
-    use hipfort 
-    use hipfort_rocfft !< RocFFT for better FFT performance on AMD GPUs
-    use hipfort_rocfft_enums
-#endif
-
-    type(type_MHD_SIM), intent(inout)   :: mhd_sim
-
-#ifdef USE_CUFFT
-    integer(c_int)    :: cufft_error
-    integer(c_int)    :: cufft_version
-#endif
-
-#ifdef USE_ROCFFT
-    integer                     :: rocfft_error
-    character(kind=c_char, len=30), target  :: rocfft_version 
-    integer(c_size_t), target      :: rocfft_size(1)
-    integer(c_size_t)              :: rocfft_batch_elm, rocfft_batch_rhs
-#endif
-    integer                        :: my_gpu
-
-#ifdef USE_GPU
-    my_gpu = mhd_sim%my_gpu_id
-# ifdef USE_CUFFT
-    ! --- Initialize CuFFT
-    cufft_error = cufftGetVersion(cufft_version)
-    write(*,*) '******************************************************'
-    write(*,*) "Running CuFFT version: ", cufft_version
-    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-    write(*,*) '******************************************************'
-    cufft_error = cufftPlan1d(cufft_plan_elm, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees) 
-    if(cufft_error .ne. CUFFT_SUCCESS) then
-      print *, "Failed to plan CuFFT. Error code: ", cufft_error
-      call exit(1)
-   endif
-   cufft_error = cudaSetDevice(my_gpu)
-   ! Plan the fft for the rhs with a smaller batchsize
-   cufft_error = cufftPlan1d(cufft_plan_rhs, n_plane, CUFFT_D2Z, mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees) 
-   if(cufft_error .ne. CUFFT_SUCCESS) then
-     print *, "Failed to plan CuFFT. Error code: ", cufft_error
-     call exit(1)
-   endif  
-# endif
-# ifdef USE_ROCFFT
-    ! --- Initialize ROCFFT
-    rocfft_error = rocfft_setup_()
-    rocfft_error = rocfft_get_version_string_(C_LOC(rocfft_version), len(rocfft_version))
-    write(*,*) '******************************************************'
-    write(*,*) "Running ROCFFT version: ", trim(rocfft_version(1:scan(rocfft_version, c_null_char)-1))
-    write(*,*) "Planning batchsize: ",  mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees
-    write(*,*) '******************************************************'
-    rocfft_error = hipsetdevice_(my_gpu)
-    rocfft_size(1) = n_plane
-    rocfft_batch_elm = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees*n_vertex_max*n_var*n_degrees)
-    rocfft_error =  rocfft_plan_create_(rocfft_plan_elm, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), rocfft_batch_elm, c_null_ptr)
-
-    if(rocfft_error .ne. rocfft_status_success) then
-      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
-      call exit(1)
-    endif
-    rocfft_batch_rhs = int(mhd_sim%max_batch_size*n_vertex_max*n_var*n_degrees)
-    rocfft_error =  rocfft_plan_create_(rocfft_plan_rhs, rocfft_placement_notinplace, rocfft_transform_type_real_forward, rocfft_precision_double, &
-                                          1, c_loc(rocfft_size), rocfft_batch_rhs, c_null_ptr)
-
-    if(rocfft_error .ne. rocfft_status_success) then
-      print *, "Failed to plan ROCFFT. Error code: ", rocfft_error
-      call exit(1)
-    endif
-# endif
-#endif
-
-end subroutine gpu_init_fft
 
   !> update the target physical module variables
 subroutine gpu_update_phys_module_kinetic()
@@ -279,7 +211,13 @@ end subroutine gpu_update_phys_module_kinetic
 
 subroutine gpu_update_phys_module()
     use phys_module
+    use pellet_module,         only: total_pellet_volume
+    use mod_coupling_settings, only: use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global
+    use coupling_variables
 #ifdef USE_GPU
+    ! Every phys_module variable in a declare target list has to be in this update: a map(to:) clause on a
+    ! declare target variable never transfers it (the device copy is always present).
+    !$omp target update to(gamma, bootstrap_psin_cutoff, mode_coord)
     !$omp target update to(n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const, &
     !$omp                   eta, eta_ohmic, eta_T_dependent, T_max_eta, T_max_eta_ohm, visco, visco_t_dependent, &
     !$omp                   F0, mode, keep_current_prof, D_par, ZK_par, D_prof_neg, D_prof_neg_thresh, ZK_prof_neg, ZK_prof_neg_thresh, &
@@ -290,9 +228,16 @@ subroutine gpu_update_phys_module()
     !$omp                   ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len, &
     !$omp                   num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len, &
     !$omp                   xpoint, xcase, &
+    !$omp                   D_perp_pri, D_perp_pri_z0, D_perp_pri_width, ZK_perp_pri, ZK_perp_pri_z0, ZK_perp_pri_width, &
+    !$omp                   ZK_i_perp_pri, ZK_i_perp_pri_z0, ZK_i_perp_pri_width, ZK_e_perp_pri, ZK_e_perp_pri_z0, ZK_e_perp_pri_width, &
+    !$omp                   num_v_pinch, V_pinch_gauss, V_pinch_psin, V_pinch_sig, num_v_pinch_len, &
+    !$omp                   num_nimp_bg, num_nimp_bg_len, nimp_bg_profile_type, &
+    !$omp                   num_d_perp_imp, num_d_perp_len_imp, &
     !$omp                   T_min_neg, corr_neg_temp_coef, &
     !$omp                   particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig, &
     !$omp                   edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig, &
+    !$omp                   privparticlesource, privparticlesource_z0, privparticlesource_width, &
+    !$omp                   keep_current_prof_open, keep_current_psin_cutoff, keep_current_psin_sig, keep_current_z_sig, &
     !$omp                   heatsource, heatsource_psin, heatsource_sig, heatsource_gauss, heatsource_gauss_psin, heatsource_gauss_sig, &
     !$omp                   heatsource_i, heatsource_i_psin, heatsource_i_sig, heatsource_gauss_i, heatsource_gauss_i_psin, heatsource_gauss_i_sig, &
     !$omp                   heatsource_e, heatsource_e_psin, heatsource_e_sig, heatsource_gauss_e, heatsource_gauss_e_psin, heatsource_gauss_e_sig, &
@@ -321,6 +266,33 @@ subroutine gpu_update_phys_module()
     !$omp                   V_0, V_1, V_coef, &
     !$omp                   num_rot, num_rot_len, &
     !$omp                   T_min, ne_SI_min, Te_eV_min, rho_min_neg, corr_neg_dens_coef, rho_min, rn0_min)
+    ! (the parameters of the weak form, see the list in phys_module)
+    !$omp target update to(bootstrap, NEO, tauIC, Wdia, thermalization, use_sc, use_pellet, energy_teleported, &
+    !$omp                   implicit_heat_source, constant_imp_source, normalized_velocity_profile, delta_n_convection, &
+    !$omp                   visco_old_setup, visco_heating, visco_par, visco_par_num, visco_par_par, visco_par_heating, &
+    !$omp                   tgnum_u, tgnum_rho, tgnum_T, tgnum_Ti, tgnum_Te, tgnum_vpar, tgnum_rhoimp, &
+    !$omp                   D_perp_num, D_perp_num_tanh, D_perp_num_tanh_psin, D_perp_num_tanh_sig, Dn_perp_num, &
+    !$omp                   D_prof_tot_neg_thresh, D_prof_imp_neg_thresh, D_par_imp, D_perp_imp, &
+    !$omp                   D_neutral_x, D_neutral_y, D_neutral_p, &
+    !$omp                   ZK_perp_num, ZK_perp_num_tanh, ZK_perp_num_tanh_psin, ZK_perp_num_tanh_sig, &
+    !$omp                   ZK_i_perp_num, ZK_i_perp_num_tanh, ZK_i_perp_num_tanh_psin, ZK_i_perp_num_tanh_sig, &
+    !$omp                   ZK_e_perp_num, ZK_e_perp_num_tanh, ZK_e_perp_num_tanh_psin, ZK_e_perp_num_tanh_sig, &
+    !$omp                   ZK_par_max, ZK_par_neg, ZK_par_neg_thresh, T_min_ZKpar, Ti_min_ZKpar, Te_min_ZKpar, &
+    !$omp                   ZK_i_par, ZK_i_par_neg, ZK_i_par_neg_thresh, ZK_i_prof_neg, ZK_i_prof_neg_thresh, &
+    !$omp                   ZK_e_par, ZK_e_par_neg, ZK_e_par_neg_thresh, ZK_e_prof_neg, ZK_e_prof_neg_thresh, &
+    !$omp                   use_ZKperp_times_density, ZKperp_density_floor, &
+    !$omp                   pellet_amplitude, pellet_R, pellet_Z, pellet_phi, pellet_radius, pellet_sig, pellet_length, &
+    !$omp                   pellet_psi, pellet_delta_psi, pellet_theta, pellet_ellipse, pellet_density, pellet_particles)
+    ! (the impurity profile tables num_d_perp_*_imp are not updated: impurities are not supported on the GPU path)
+    !$omp target update to(total_pellet_volume)
+    !$omp target update to(use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global)
+    !$omp target update to(rho_idx_kin, mom_par_idx_kin, P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin, &
+    !$omp                   PI_RR_idx_kin, PI_ZZ_idx_kin, PI_PHIPHI_idx_kin, PI_RZ_idx_kin, PI_RPHI_idx_kin, PI_ZPHI_idx_kin)
+#ifdef WITH_TiTe
+    !$omp target update to(E_Te_idx_kin, E_Ti_idx_kin)
+#else
+    !$omp target update to(E_idx_kin)
+#endif
 #endif
   end subroutine gpu_update_phys_module
 

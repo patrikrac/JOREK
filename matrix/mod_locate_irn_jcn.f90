@@ -38,13 +38,17 @@ enddo
 
 if (.not.found_index) then
 
+#ifdef USE_GPU
+  ! No I/O in device code: return the sentinel 0, the caller skips the block.
+  ijA_position = 0
+#else
   write(*,*) ' FATAL locate_irn_jcn : index not found ',index_node1,index_node2
 
   do i=1,a_mat%ijA_size(index1_local)           ! replace by binary search?
-
     write(*,*) i, a_mat%irn_jcn(index1_local,i)
- stop
   enddo
+  stop
+#endif
 
 endif
 

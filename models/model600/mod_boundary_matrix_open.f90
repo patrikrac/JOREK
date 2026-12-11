@@ -2,12 +2,11 @@ module mod_boundary_matrix_open
   implicit none
 contains
 
+!> Natural boundary conditions (sheath): the contributions of the boundary side (vertex, direction) of one
+!! element, added on every toroidal plane to its plane matrix and right-hand side of kind p (the terms have
+!! no toroidal derivative; layout as in mod_elt_matrix_contract).
 subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
-                                psi_bnd, R_xpoint, Z_xpoint, ELM, RHS, i_tor_min, i_tor_max)
-!---------------------------------------------------------------------
-! calculates the matrix contribution of the boundaries of one element
-! implements the natural boundary conditions
-!---------------------------------------------------------------------
+                                psi_bnd, R_xpoint, Z_xpoint, ELM_p, RHS_p)
 use constants
 #include "mod_parameters.h"
   use mod_parameters
@@ -23,8 +22,6 @@ implicit none
 
 type (type_element)   :: element
 type (type_node)      :: nodes(n_vertex_max)        ! the two nodes containing the boundary nodes
-integer, intent(in)   :: i_tor_min   
-integer, intent(in)   :: i_tor_max   
 
 real*8     :: x_g(n_gauss), x_s(n_gauss), x_t(n_gauss), x_ss(n_gauss)
 real*8     :: y_g(n_gauss), y_s(n_gauss), y_t(n_gauss), y_ss(n_gauss)
@@ -33,13 +30,13 @@ real*8     :: eq_g(n_plane,n_var,n_gauss), eq_s(n_plane,n_var,n_gauss), eq_p(n_p
 real*8     :: eq_t(n_plane,n_var,n_gauss), eq_ss(n_plane,n_var,n_gauss)
 real*8     :: delta_g(n_plane,n_var,n_gauss), delta_s(n_plane,n_var,n_gauss)
 
-real*8     :: ELM(n_vertex_max*n_var*n_degrees*n_tor,n_vertex_max*n_var*n_degrees*n_tor)
-real*8     :: RHS(n_vertex_max*n_var*n_degrees*n_tor)
+real*8     :: ELM_p(n_plane, n_vertex_max*n_degrees*n_var, n_vertex_max*n_degrees*n_var)
+real*8     :: RHS_p(n_plane, n_vertex_max*n_degrees*n_var)
 real*8     :: rhs_ij(n_var), amat(n_var,n_var)
 
 integer    :: vertex(2), direction(2), direction_perp(2), bnd_type1, bnd_type2
 integer    :: i, j, j2, j3, ms, mt, mp, k, l, l2, l3, index_ij, index_kl, index, xcase2, is
-integer    :: in, im, ij1, ij2, ij3, ij4, ij5, ij6, ij7, ij8, kl1, kl2, kl3, kl4, kl5, kl6, kl7, kl8, i_var, k_var
+integer    :: in, i_var, k_var
 real*8     :: ws, xjac,  dl, BigR, phi, eps_cyl, Btot
 real*8     :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
 real*8     :: rhs_ij_5, rhs_ij_6, rhs_ij_7, rhs_ij_8
@@ -60,7 +57,6 @@ real*8     :: c_1, c_2, c_3, c_angle, neutral_source
 real*8     :: element_size_ij, element_size_kl, element_size_perp
 real*8     :: grad_t(2), B0_R, B0_Z, factor_cs_bnd_integral
 logical    :: xpoint2
-integer    :: n_tor_local 
 logical    :: apply_natural_bc(0:n_var)
 
 type (type_node)         :: tmp_node
@@ -191,7 +187,6 @@ enddo
 delta_g = delta_g * tstep / tstep_prev
 delta_s = delta_s * tstep / tstep_prev
 
-n_tor_local = i_tor_max - i_tor_min +1
 !--------------------------------------------------- sum over the Gaussian integration points
 do ms=1, n_gauss
 
@@ -328,9 +323,8 @@ do ms=1, n_gauss
         j2 = direction(j)
         element_size_ij = element%size(vertex(i),j2)
 
-        do im=i_tor_min, i_tor_max
-
-          v   =  H1(i,j,ms) * element_size_ij * HZ(im,mp)         ! test function
+        ! (the toroidal basis function of the test harmonic is applied by the projection)
+          v   =  H1(i,j,ms) * element_size_ij                     ! test function
 
           ! --- Neutral sources
 #ifdef WITH_Neutrals
@@ -369,11 +363,11 @@ do ms=1, n_gauss
 # endif 
 
 #endif 
-          index_ij = n_tor_local*n_var*n_degrees*(vertex(i)-1) + n_tor_local * n_var * (j2-1) + im - i_tor_min +1  ! index in the ELM matrix
+          index_ij = n_var*(n_degrees*(vertex(i)-1) + j2 - 1)    ! row of variable 0 in the plane matrix
 
           do i_var = 1, n_var
             if ( .not. apply_natural_bc(i_var) ) cycle
-            RHS(index_ij+(i_var-1)*(n_tor_local)) = RHS(index_ij+(i_var-1)*(n_tor_local)) + rhs_ij(i_var) * ws
+            RHS_p(mp, index_ij+i_var) = RHS_p(mp, index_ij+i_var) + rhs_ij(i_var) * ws
           enddo
 
 
@@ -387,12 +381,11 @@ do ms=1, n_gauss
               l3 = direction_perp(j)
               element_size_perp = - element%size(vertex(k),direction_perp(1)) * 3.d0
 
-              do in = i_tor_min, i_tor_max                                              ! loop over toroidal harmonics
-
-                psi    = H1(k,l,ms)    * element_size_kl * HZ(in,mp)
-                psi_s  = H1_s(k,l,ms)  * element_size_kl * HZ(in,mp)
-                psi_ss = H1_ss(k,l,ms) * element_size_kl * HZ(in,mp)
-                psi_t  = H1(k,l,ms)    * element_size_kl * HZ(in,mp) * element_size_perp
+              ! (the toroidal basis function of the trial harmonic is applied by the projection)
+                psi    = H1(k,l,ms)    * element_size_kl
+                psi_s  = H1_s(k,l,ms)  * element_size_kl
+                psi_ss = H1_ss(k,l,ms) * element_size_kl
+                psi_t  = H1(k,l,ms)    * element_size_kl * element_size_perp
 
                 rho   = psi
                 rho_s = psi_s
@@ -491,27 +484,23 @@ do ms=1, n_gauss
 # endif 
 
 #endif 
-                index_kl = n_tor_local*n_var*n_degrees*(vertex(k)-1) + n_tor_local * n_var * (l2-1) + in - i_tor_min +1  ! index in the ELM matrix
+                index_kl = n_var*(n_degrees*(vertex(k)-1) + l2 - 1)    ! column of variable 0 in the plane matrix
 
-                ! --- Add contributions to ELM matrix                 
+                ! --- Add contributions to the plane matrix
                 do k_var = 1, n_var
                   do i_var = 1, n_var
 
                     if ( .not. apply_natural_bc(i_var) ) cycle
 
-                    ELM(index_ij+(i_var-1)*(n_tor_local),index_kl+(k_var-1)*(n_tor_local)) = &
-                    ELM(index_ij+(i_var-1)*(n_tor_local),index_kl+(k_var-1)*(n_tor_local))   &
-                      + amat(i_var,k_var) * ws
+                    ELM_p(mp, index_ij+i_var, index_kl+k_var) = ELM_p(mp, index_ij+i_var, index_kl+k_var) &
+                                                              + amat(i_var,k_var) * ws
 
                   enddo
                 enddo
 
-
-              enddo
             enddo
           enddo
 
-        enddo
       enddo
     enddo
 

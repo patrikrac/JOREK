@@ -242,7 +242,8 @@ endif
 
 ifeq (1, $(USE_GPU))
   ifeq ($(COMPILER_FAMILY), intel)
-    FLAGS += -qopenmp -qopenmp-targets=spir64
+    # -fopenmp-targets is the spelling both ifx and icx accept (ifx reads -qopenmp-targets as plain -qopenmp)
+    FLAGS += -fiopenmp -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), nvidia)
     FLAGS += -mp=gpu -Minfo=mp -gpu=cc90
     ifeq (1, $(USE_CUSPARSE))
@@ -271,6 +272,12 @@ ifeq (1, $(USE_GPU))
     ARCH := gfx942
     FLAGS += "-DHIPFORT_ARCH=\"$(ARCH)\""
   endif
+endif
+
+# The MPI library accepts device memory (GPU-aware MPI): vectors of the iterative solver that live
+# on the device (gmres_device_vectors = .t.) are then communicated without a copy to the host
+ifeq (1, $(USE_GPU_AWARE_MPI))
+  DEFINES  := $(DEFINES) -DUSE_GPU_AWARE_MPI
 endif
 
 ifeq (1, $(USE_GPU_TEST))
@@ -375,6 +382,26 @@ ifeq (1, $(USE_STRUMPACK))
   LIBS     := $(LIBS) $(STRUMPACKLIB)
   INCLUDES := $(INCLUDES) $(STRUMPACKINC)
   EXTRA_FLAGS := $(EXTRA_FLAGS) -lstdc++ #-std=c++14
+endif
+
+# cuDSS GPU direct solver (version 1.0.0 or newer), used for the time stepping system with
+# use_cudss = .t.; one of the host solvers above is needed besides it (other systems, fallback).
+# Makefile.inc provides:
+#   CUDSSLIB    link line of the cuDSS library
+#   CUDSSINC    include paths of cudss.h and of the CUDA toolkit headers it includes
+#   CUDSSFDIR   directory of the Fortran interface of cuDSS (<cuDSS>/include/fortran): it is shipped
+#               as source and compiled with the code
+ifeq (1, $(USE_CUDSS))
+  ifneq (1, $(USE_GPU))
+    ifneq (1, $(USE_CUDSS_HOST))
+      # (USE_CUDSS_HOST=1: tests with a host implementation of the cuDSS interface)
+      $(error USE_CUDSS=1 requires USE_GPU=1)
+    endif
+  endif
+  DEFINES    := $(DEFINES) -DUSE_CUDSS
+  LIBS       := $(LIBS) $(CUDSSLIB)
+  INCLUDES   := $(INCLUDES) $(CUDSSINC)
+  EXTRA_DIRS := $(EXTRA_DIRS) $(CUDSSFDIR)
 endif
 
 ifeq (1, $(USE_STD_BESSELK))
