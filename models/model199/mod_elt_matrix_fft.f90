@@ -2,33 +2,26 @@ module mod_elt_matrix_fft
     implicit none
     contains
 
-  !> Element matrices and right-hand sides of model 199, for a batch of elements (device path: one
-  !! GPU group, local_elms(batch_start+1 : batch_start+n_batch_elms)) or for one element (host path:
+  !> Plane matrices and right-hand sides of model 199, for a batch of elements (device path: one GPU
+  !! group, local_elms(batch_start+1 : batch_start+n_batch_elms)) or for one element (host path:
   !! ielm_opt, one call per OpenMP thread):
   !!  1. geometry, fields on all toroidal planes and the source functions at the Gauss points,
   !!  2. for each toroidal plane: the weak-form coefficients at every Gauss point (point_coefficients,
   !!     which holds all the physics of the model) and their contraction with the basis functions into
-  !!     the plane matrices ELM_p, ELM_n, ELM_k, ELM_kn and RHS_p, RHS_k (contract_plane),
-  !!  3. projection of the plane matrices onto the toroidal harmonics: FFT projection (ELM_apply_fft)
-  !!     for the global matrix, direct summation (project_harmonics) for few harmonics and for the
-  !!     harmonic matrices of the preconditioner (i_tor_min..i_tor_max).
-  !! See mod_elt_matrix_contract for the coefficient form.
+  !!     the plane matrices ELM_p, ELM_n, ELM_k, ELM_kn and RHS_p, RHS_k (contract_plane), with the
+  !!     filled blocks of each element (filled; ELM_pnn is not used and never filled).
+  !! The projection onto the toroidal harmonics and the assembly follow in construct_matrix. See
+  !! mod_elt_matrix_contract for the coefficient form.
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                ELM, RHS, ELM_p, ELM_n, ELM_k, ELM_kn, RHS_p, RHS_k, &
-                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, &
-                                i_tor_min, i_tor_max, harmonic_matrix, ELM_pnn, ielm_opt)
+                                ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, filled, &
+                                eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, ielm_opt)
 #include "mod_parameters.h"
     use mod_parameters,          only: n_var
     use gauss,                   only: n_gauss
-    use phys_module,             only: tstep, tstep_prev, time_evol_theta, time_evol_zeta, n_tor_fft_thresh, &
+    use phys_module,             only: tstep, tstep_prev, time_evol_theta, time_evol_zeta, &
                                        keep_current_prof, gamma
     use mod_sources,             only: sources
-    use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, gauss_point_data, contract_plane, project_harmonics
-#ifdef USE_GPU
-    use mod_elm_apply_fft_gpu,   only: ELM_apply_fft
-#else
-    use mod_elm_apply_fft,       only: ELM_apply_fft
-#endif
+    use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, gauss_point_data, contract_plane
     implicit none
 
     integer, parameter :: n_basis   = n_vertex_max*n_degrees   !< basis functions of an element
@@ -40,14 +33,11 @@ module mod_elt_matrix_fft
     logical,                intent(in)  :: xpoint2
     integer,                intent(in)  :: xcase2
     real*8,                 intent(in)  :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
-    real*8, dimension(n_tor*nb, n_tor*nb, max_batch_size) :: ELM
-    real*8, dimension(n_tor*nb, max_batch_size)           :: RHS
     real*8, dimension(n_plane, nb, nb, max_batch_size)    :: ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn
     real*8, dimension(n_plane, nb, max_batch_size)        :: RHS_p, RHS_k
+    logical, dimension(n_var, n_var, n_kind, max_batch_size) :: filled
     real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
     real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: delta_g, delta_s, delta_t
-    integer,                intent(in)  :: i_tor_min, i_tor_max
-    logical,                intent(in)  :: harmonic_matrix
     integer, optional,      intent(in)  :: ielm_opt
 
     ! --- Gauss-point data of the batch
@@ -61,7 +51,6 @@ module mod_elt_matrix_fft
     real*8, allocatable :: coef(:,:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
 
     integer :: ife, ms, mt, mp, ia
-    logical :: use_fft
     real*8  :: theta, zeta
 
 #ifdef USE_GPU
@@ -149,26 +138,8 @@ module mod_elt_matrix_fft
       !$omp end target teams distribute parallel do
 #endif
       call contract_plane(mp, n_batch_elms, max_batch_size, kinds_199, basis_size, coef, coef_rhs, &
-                          ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k)
+                          ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, filled)
     end do
-
-    ! ------------------------------------------------------------------------------------------------
-    ! 3. Projection onto the toroidal harmonics
-    ! ------------------------------------------------------------------------------------------------
-    use_fft = (i_tor_min == 1) .and. (i_tor_max == n_tor) .and. (n_tor > n_tor_fft_thresh)
-    if (use_fft) then
-#ifdef USE_GPU
-      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, n_batch_elms, max_batch_size, &
-                         with_pnn=.false.)
-#else
-      ELM(:,:,1:n_batch_elms) = 0.d0   ! (the host projection adds)
-      RHS(:,1:n_batch_elms)   = 0.d0
-      call ELM_apply_fft(RHS, RHS_p, RHS_k, ELM, ELM_p, ELM_n, ELM_k, ELM_kn, n_batch_elms, max_batch_size)
-#endif
-    else
-      call project_harmonics(n_batch_elms, max_batch_size, i_tor_min, i_tor_max, kinds_199, &
-                             ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, ELM, RHS)
-    end if
 
 #ifdef USE_GPU
     !$omp end target data

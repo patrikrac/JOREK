@@ -67,9 +67,7 @@ end subroutine gpu_mpi_init
 
 subroutine gpu_enter_nodes_elements()
     use nodes_elements
-#ifdef USE_GPU
-    use data_structure, only: gpu_assembly
-#endif
+    use data_structure, only: assembly_tables
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
@@ -77,10 +75,10 @@ subroutine gpu_enter_nodes_elements()
     !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size, &
     !$omp                           element_list_soa%n_sons)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
+#endif
 
     ! (new grid: the matrix assembly tables hold node data, the next construct_matrix rebuilds them)
-    gpu_assembly%valid = .false.
-#endif
+    assembly_tables%valid = .false.
 
 end subroutine gpu_enter_nodes_elements
 
@@ -122,9 +120,7 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     use phys_module
     use mod_simulation_data, only: type_MHD_SIM
     use mod_sparse_matrix, only: type_SP_MATRIX
-#ifdef USE_GPU
-    use data_structure, only: gpu_assembly
-#endif
+    use data_structure, only: assembly_tables
 
 
     type(type_MHD_SIM),     intent(inout)           :: mhd_sim
@@ -175,7 +171,7 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
 
     ! (new matrix structure and element grouping: the next construct_matrix rebuilds the assembly tables
     ! and rewrites the matrix pattern)
-    gpu_assembly%valid = .false.
+    assembly_tables%valid = .false.
 
     ! Print various metrics about the setup for each process (for debugging and user information) 
     if (mhd_sim%my_id >= 0) then
@@ -199,6 +195,9 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     mhd_sim%group_start_idx(1) = 0
     mhd_sim%group_size => group_size
     mhd_sim%group_size(1) = mhd_sim%n_local_elms
+
+    ! (new local elements: the next construct_matrix rebuilds the assembly tables)
+    assembly_tables%valid = .false.
 #endif
 end subroutine gpu_init_batches
 

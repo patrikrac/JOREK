@@ -193,12 +193,12 @@ module data_structure
     real*8, dimension(:), pointer :: rhs_local => null()  !< right-hand side of the local matrix rows (construct_matrix)
   END TYPE type_gpu_buffer
 
-#ifdef USE_GPU
-  !> Tables of the GPU matrix assembly (construct_matrix) that depend only on the grid, the local elements
-  !! and the matrix structure. construct_matrix builds them on the host when they are not valid and keeps
-  !! them on the device; mod_gpu invalidates them whenever the grid or the matrix structure is
-  !! (re)initialised on the device. Local elements are numbered by their position in local_elms_grouped.
-  type type_gpu_assembly_tables
+  !> Tables of the matrix assembly (construct_matrix) that depend only on the grid, the local elements and
+  !! the matrix structure. construct_matrix builds them on the host when they are not valid or the matrix
+  !! structure is new, and on the GPU path keeps them on the device; mod_gpu invalidates them whenever the
+  !! grid or the matrix structure is (re)initialised on the device. Local elements are numbered by their
+  !! position in local_elms_grouped (on the host path the same as local_elms).
+  type type_assembly_tables
     logical :: valid  = .false.
     integer :: n_elms = 0          !< number of local elements
     !> Position in a_mat%val of the block (row: vertex and degree, column: vertex and degree) of each local
@@ -214,8 +214,7 @@ module data_structure
     real*8,                dimension(:,:,:,:), allocatable :: axis_basis
     !> treat_axis: (vertex, slot) whether the basis change of the vertex differs from the identity
     logical,               dimension(:,:),   allocatable :: axis_vertex
-  end type type_gpu_assembly_tables
-#endif
+  end type type_assembly_tables
 
 
   !> One shard of a shattered pellet (or the complete pellet if unshattered)
@@ -299,9 +298,7 @@ module data_structure
   integer                                         , public :: nbthreads
   TYPE(type_thread_buffer), dimension(:), pointer  ,public :: thread_struct => NULL()
   TYPE(type_gpu_buffer)                            ,public :: gpu_struct
-#ifdef USE_GPU
-  type(type_gpu_assembly_tables)                   ,public :: gpu_assembly
-#endif
+  type(type_assembly_tables)                       ,public :: assembly_tables
 
 contains
 
@@ -530,8 +527,8 @@ contains
           call tr_allocate(thread_struct(i)%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,1,"ELM_pnn",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_p",CAT_MATELEM)                                     
           call tr_allocate(thread_struct(i)%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,1,"RHS_k",CAT_MATELEM)                                     
-          call tr_allocate(thread_struct(i)%ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"ELM",CAT_MATELEM)       
-          call tr_allocate(thread_struct(i)%RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,1,1,"RHS",CAT_MATELEM)
+          ! (no element matrix ELM, RHS: construct_matrix adds the projected plane matrices to the global matrix
+          ! directly, one (vertex, degree) block at a time in synch_buff)
           call tr_allocate(thread_struct(i)%synch_buff, 1,n_tor*n_var*n_tor*n_var,"synch_buff",CAT_MATELEM)
           thread_struct(i)%ELM_p   = 0.d0
           thread_struct(i)%ELM_n   = 0.d0
@@ -540,8 +537,6 @@ contains
           thread_struct(i)%ELM_pnn = 0.d0
           thread_struct(i)%RHS_p   = 0.d0
           thread_struct(i)%RHS_k   = 0.d0
-          thread_struct(i)%ELM     = 0.d0
-          thread_struct(i)%RHS     = 0.d0
           thread_struct(i)%synch_buff     = 0.d0
           call tr_allocate(thread_struct(i)%eq_g   ,1,n_plane,1,n_eq_var,1,n_gauss,1,n_gauss,1,1,"eq_g",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%eq_s   ,1,n_plane,1,n_eq_var,1,n_gauss,1,n_gauss,1,1,"eq_s",CAT_MATELEM)
@@ -595,9 +590,8 @@ contains
     call tr_allocatep(gpu_struct%ELM_kn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_kn",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%ELM_pnn,1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"ELM_pnn",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%RHS_p, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_p",CAT_MATELEM, pzeroing=.false., pgpu=.true.)                                     
-    call tr_allocatep(gpu_struct%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_k",CAT_MATELEM, pzeroing=.false., pgpu=.true.)                                     
-    call tr_allocatep(gpu_struct%ELM,   1,n_tor*n_vertex_max*n_degrees*n_var,1,n_tor*n_vertex_max*n_degrees*n_var,1,n_batch_elms,"ELM",CAT_MATELEM, pzeroing=.false., pgpu=.true.)       
-    call tr_allocatep(gpu_struct%RHS,   1,n_tor*n_vertex_max*n_degrees*n_var,1, n_batch_elms,"RHS",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
+    call tr_allocatep(gpu_struct%RHS_k, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_batch_elms,"RHS_k",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
+    ! (no element matrices ELM, RHS: construct_matrix adds the projected plane matrices to the global matrix directly)
 
     call tr_allocatep(gpu_struct%eq_g   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_g",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%eq_s   ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_s",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
@@ -627,9 +621,7 @@ contains
        call tr_deallocate(thread_struct(i)%ELM_kn,"ELM_kn",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%ELM_pnn,"ELM_pnn",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%RHS_p,"RHS_p",CAT_MATELEM)                                     
-       call tr_deallocate(thread_struct(i)%RHS_k,"RHS_k",CAT_MATELEM)                                     
-       call tr_deallocate(thread_struct(i)%ELM,"ELM",CAT_MATELEM)
-       call tr_deallocate(thread_struct(i)%RHS,"RHS",CAT_MATELEM)
+       call tr_deallocate(thread_struct(i)%RHS_k,"RHS_k",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%synch_buff,"synch_buff",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%eq_g   ,"eq_g",CAT_MATELEM)
        call tr_deallocate(thread_struct(i)%eq_s   ,"eq_s",CAT_MATELEM)
@@ -662,9 +654,7 @@ contains
     call tr_deallocatep(gpu_struct%ELM_kn,"ELM_kn",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%ELM_pnn,"ELM_pnn",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%RHS_p,"RHS_p",CAT_MATELEM, pgpu=.true.)                                     
-    call tr_deallocatep(gpu_struct%RHS_k,"RHS_k",CAT_MATELEM, pgpu=.true.)                                     
-    call tr_deallocatep(gpu_struct%ELM,"ELM",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%RHS,"RHS",CAT_MATELEM, pgpu=.true.)
+    call tr_deallocatep(gpu_struct%RHS_k,"RHS_k",CAT_MATELEM, pgpu=.true.)
     !call tr_deallocatep(gpu_struct%synch_buff,"synch_buff",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_g   ,"eq_g",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_s   ,"eq_s",CAT_MATELEM, pgpu=.true.)
@@ -685,34 +675,44 @@ contains
     gpu_struct%n_batch_elms = 0
     gpu_struct%allocated    = .false.
   end subroutine del_gpu_buffer
+#endif
 
-  !> Free the tables of the GPU matrix assembly (host and device) and mark them invalid
-  subroutine del_gpu_assembly_tables(tables)
-    type(type_gpu_assembly_tables), intent(inout) :: tables
+  !> Free the tables of the matrix assembly (host, and device on the GPU path) and mark them invalid
+  subroutine del_assembly_tables(tables)
+    type(type_assembly_tables), intent(inout) :: tables
 
     if (allocated(tables%block_position)) then
+#ifdef USE_GPU
       !$omp target exit data map(delete: tables%block_position)
+#endif
       deallocate(tables%block_position)
     end if
     if (allocated(tables%row_index)) then
+#ifdef USE_GPU
       !$omp target exit data map(delete: tables%row_index)
+#endif
       deallocate(tables%row_index)
     end if
     if (allocated(tables%axis_slot)) then
+#ifdef USE_GPU
       !$omp target exit data map(delete: tables%axis_slot)
+#endif
       deallocate(tables%axis_slot)
     end if
     if (allocated(tables%axis_basis)) then
+#ifdef USE_GPU
       !$omp target exit data map(delete: tables%axis_basis)
+#endif
       deallocate(tables%axis_basis)
     end if
     if (allocated(tables%axis_vertex)) then
+#ifdef USE_GPU
       !$omp target exit data map(delete: tables%axis_vertex)
+#endif
       deallocate(tables%axis_vertex)
     end if
     tables%n_elms = 0
     tables%valid  = .false.
-  end subroutine del_gpu_assembly_tables
-#endif
+  end subroutine del_assembly_tables
 
 end module data_structure
