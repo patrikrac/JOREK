@@ -124,8 +124,9 @@ module mod_sparse
 # ifdef USE_GPU
         ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
         !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
-        a_mat%allocated = .false.
 # endif
+        ! (the solver takes over the matrix arrays: the next construct_matrix allocates them again)
+        a_mat%allocated = .false.
         solver%spss%equilibrium = solver%equilibrium
         call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
 #endif
@@ -136,6 +137,8 @@ module mod_sparse
       ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
       !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
 # endif
+        ! (the solver takes over the matrix arrays: the next construct_matrix allocates them again)
+        a_mat%allocated = .false.
         solver%ptss%equilibrium = solver%equilibrium
         solver%ptss%refine = .true.
         call solve_pastix_all(solver%ptss, a_mat, rhs_vec, solver%solve_only, tag)

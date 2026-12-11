@@ -37,6 +37,9 @@ module mod_sparse_matrix
     integer                                      :: nmpi = 1
     logical                                      :: allocated = .false.
     logical                                      :: reallocate = .false.
+    !> irn and jcn hold the pattern of the current matrix structure (written once by construct_matrix;
+    !! reset by global_matrix_structure, by reset, and when the arrays are reallocated)
+    logical                                      :: pattern_valid = .false.
     logical                                      :: scaled = .false.
     logical                                      :: row_distributed = .false.
     logical                                      :: col_distributed = .false.
@@ -218,6 +221,7 @@ module mod_sparse_matrix
     self%reduced = .false.
     self%bcsr_mapped = .false.
     self%device_mapped = .false.
+    self%pattern_valid = .false.
     
   end subroutine reset
   

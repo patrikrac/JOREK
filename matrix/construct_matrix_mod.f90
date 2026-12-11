@@ -335,7 +335,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: i, ib, ife, iv, iv2, inode, inode1, inode2, knode, j, k, l, index_ij, index_kl
   integer                           :: index_node1, index_node2, index_min_loc, index_max_loc
   integer(kind=int_all)             :: ijA_position
-  integer(kind=int_all)             :: index_large_i, index_large_k, ilarge2
+  integer(kind=int_all)             :: index_large_i, i_nz
   integer                           :: my_ind_min, my_ind_max
   integer                           :: i_order, k_order, ielm
   integer                           :: vertex(2), direction(2)
@@ -343,8 +343,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer                           :: node_out(n_vertex_max)
 #ifdef USE_GPU
   integer                           :: node_out_batch(n_vertex_max,n_batch_elms_max)
-  logical                           :: write_pattern   !< irn and jcn have to be (re)written
   logical                           :: resize_matrix   !< the matrix structure has another number of entries
+#else
+  logical                           :: keep_arrays     !< the matrix arrays of the previous call are reused
 #endif
   integer                           :: i_father, inode_father, ios
   integer                           :: ilarge_vp, in, ivertex, iorder, ivar, itor, jvertex, jorder, jvar, jtor
@@ -503,30 +504,30 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     endif
   endif
 
-  write_pattern = .false.
   if (.not. a_mat%allocated) then
     call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
     call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
     call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false., pgpu=.false.)
 
     !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
-    a_mat%allocated = .true.
+    a_mat%allocated     = .true.
     a_mat%device_mapped = .true.
-    write_pattern = .true.
+    a_mat%pattern_valid = .false.
   endif
 
   ! --- Assembly tables (block positions, matrix rows, axis basis changes): depend on the grid and the matrix
   ! --- structure only, rebuilt when mod_gpu has invalidated them
   if (.not. gpu_assembly%valid .or. gpu_assembly%n_elms /= n_local_elms) then
     call init_gpu_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
-    write_pattern = .true.
+    a_mat%pattern_valid = .false.
   end if
 
   ! --- The row and column indices depend on the matrix structure only: written (host and device) when it
   ! --- or the arrays are new. Every call only resets the values.
-  if (write_pattern) then
+  if (.not. a_mat%pattern_valid) then
     call set_matrix_pattern(a_mat)
     !$omp target update to(a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+    a_mat%pattern_valid = .true.
   end if
 
   !$omp target teams distribute parallel do map(to: a_mat%val(:))
@@ -566,19 +567,39 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
 #else
   ! --- Memory allocation on CPU 
-  if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
-  if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
-  if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
-
-  call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX)
-  call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX)
+  ! --- (kept between calls; (re)allocated when they are new or have another size (new matrix structure),
+  ! --- on request, and when a solver has taken them over: a_mat%allocated reset or the arrays moved away)
+  keep_arrays = a_mat%allocated .and. (.not. a_mat%reallocate) .and. associated(a_mat%irn) &
+                .and. associated(a_mat%jcn) .and. associated(a_mat%val)
+  if (keep_arrays) keep_arrays = (size(a_mat%val, kind=int_all) == a_mat%nnz)
+  if (.not. keep_arrays) then
+    if (associated(a_mat%irn)) call tr_deallocatep(a_mat%irn, "irn", CAT_DMATRIX)
+    if (associated(a_mat%jcn)) call tr_deallocatep(a_mat%jcn, "jcn", CAT_DMATRIX)
+    if (associated(a_mat%val)) call tr_deallocatep(a_mat%val, "val", CAT_DMATRIX)
+    call tr_allocatep(a_mat%irn, Int1, a_mat%nnz, "irn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%jcn, Int1, a_mat%nnz, "jcn", CAT_DMATRIX, pzeroing=.false.)
+    call tr_allocatep(a_mat%val, Int1, a_mat%nnz, "val", CAT_DMATRIX, pzeroing=.false.)
+    a_mat%allocated     = .true.
+    a_mat%pattern_valid = .false.
+  end if
 
   a_mat%device_mapped = .false.
   
-  a_mat%irn(1:a_mat%nnz) = 0
-  a_mat%jcn(1:a_mat%nnz) = 0
-  a_mat%val(1:a_mat%nnz) = 0.0d0
+  ! --- The row and column indices depend on the matrix structure only: written when it or the arrays are
+  ! --- new (in free-boundary runs, the vacuum blocks by global_matrix_structure_vacuum after the pattern).
+  ! --- Every call only resets the values.
+  if (.not. a_mat%pattern_valid) then
+    call set_matrix_pattern(a_mat)
+    if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0)) &
+      call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
+    a_mat%pattern_valid = .true.
+  end if
+
+  !$omp parallel do
+  do i_nz = 1, a_mat%nnz
+    a_mat%val(i_nz) = 0.0d0
+  end do
+  !$omp end parallel do
 
   rhs_vec%n  = a_mat%ng
   if (.not.associated(rhs_vec%val)) call tr_allocatep(rhs_vec%val, Int1, rhs_vec%n, "rhs", CAT_DMATRIX)
@@ -586,10 +607,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   call tr_allocate(rhs_local, Int1, a_mat%ng, "rhs_local", CAT_DMATRIX)
   rhs_local  = 0.d0
-
-  if (mhd_sim%freeboundary .and. (mhd_sim%sr_n_tor /= 0 ) ) then
-    call global_matrix_structure_vacuum(mhd_sim%node_list, mhd_sim%bnd_node_list, a_mat, i_tor_min=1, i_tor_max=n_tor)
-  endif
 #endif
 
 #if JOREK_MODEL == 183
@@ -610,8 +627,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !$omp          R_xpoint,my_id,bc_natural_open,bc_natural_flux,refinement,thread_struct,n_tor_fft_thresh,     &
   !$omp          difference_found,rhs_problem,elm_problem, treat_axis) &
   !$omp   private(ife,ielm,iv,inode,element, i,inode1,i_order,index_node1, n_tor_local,   &
-  !$omp           index_large_i,j,index_ij,k,knode,k_order,index_node2,index_large_k,ijA_position,         &
-  !$omp           l,index_kl,ilarge2,iv2,vertex,direction,inode2,omp_nthreads,omp_tid,                     &
+  !$omp           index_large_i,j,index_ij,k,knode,k_order,index_node2,ijA_position,                       &
+  !$omp           l,index_kl,iv2,vertex,direction,inode2,omp_nthreads,omp_tid,                             &
   !$omp           i_father,element_father, inode_father, node_out, ivertex, iorder,          &
   !$omp           ivar, itor, jvertex, jorder, jvar, jtor, random_element, n_var_reduced, v1, v2, im,      &
   !$omp           index_ij_model400_e, index_kl_model400_e,  tmp_rhs, tmp_elm, tmp_elm_v2_8,    &
@@ -779,9 +796,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
                   if (index_node1 < my_ind_min .or. index_node1 > my_ind_max) cycle
 
-                  index_large_i = n_tor_local * n_var * (index_node1 - 1)
-                  index_large_k = n_tor_local * n_var * (index_node2 - 1)
-
+                  ! (the row and column indices of the block were written with the pattern, set_matrix_pattern)
                   call locate_irn_jcn(index_node1, index_node2, my_ind_min, my_ind_max, ijA_position, a_mat)
 
                   thread_struct(omp_tid)%synch_buff(1:n_var*n_tor_local*n_var*n_tor_local) = 0.d0
@@ -793,11 +808,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
                       index_ij = n_tor_local * n_var * n_degrees * (i-1) + n_tor_local * n_var * (i_order-1) + j   ! index in the ELM matrix
 
                       index_kl = n_tor_local * n_var * n_degrees * (k-1) +  n_tor_local * n_var * (k_order-1) + l   ! index in the ELM matrix
-
-                      ilarge2 = ijA_position - 1 + (j-1) * n_var * n_tor_local + l
-
-                      a_mat%irn(ilarge2) = index_large_i	+ j
-                      a_mat%jcn(ilarge2) = index_large_k	+ l
 
                       thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) = &
                         thread_struct(omp_tid)%synch_buff((j-1)*n_var*n_tor_local+l) + thread_struct(omp_tid)%ELM(index_ij,index_kl,1)
@@ -1355,11 +1365,13 @@ subroutine init_gpu_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
   gpu_assembly%valid  = .true.
 
 end subroutine init_gpu_assembly_tables
+#endif
 
 
 !> Row and column indices (irn, jcn) of all entries of the local matrix rows (on the host), from the matrix
 !! structure of global_matrix_structure: the block of the node pair (row node, irn_jcn) at ijA_index holds
-!! block_size^2 entries, row by row, in the order the assembly adds them.
+!! block_size^2 entries, row by row, in the order the assembly adds them. Written once per matrix structure
+!! (a_mat%pattern_valid); the assembly of both paths then only adds to val.
 subroutine set_matrix_pattern(a_mat)
   use data_structure, only: type_SP_MATRIX
   use mod_integer_types
@@ -1371,6 +1383,7 @@ subroutine set_matrix_pattern(a_mat)
   integer               :: i_local, jb, j, l, bs
 
   bs = a_mat%block_size
+  !$omp parallel do private(row0, jb, position, col0, j, l)
   do i_local = 1, size(a_mat%ijA_size)
     row0 = int(bs, int_all) * (a_mat%my_ind_min + i_local - 2)   ! (node index - 1) * block_size
     do jb = 1, a_mat%ijA_size(i_local)
@@ -1384,9 +1397,9 @@ subroutine set_matrix_pattern(a_mat)
       end do
     end do
   end do
+  !$omp end parallel do
 
 end subroutine set_matrix_pattern
-#endif
 
 
 !> Helps to interprete an element matrix index
