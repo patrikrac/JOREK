@@ -6,28 +6,22 @@ module mod_elt_matrix_fft
   
 #include "corr_neg_include.f90"
   
-  !> Plane matrices and right-hand sides of model 600, for a batch of elements (device path: one GPU
-  !! group, local_elms(batch_start+1 : batch_start+n_batch_elms)) or for one element (host path:
-  !! ielm_opt, one call per OpenMP thread):
-  !!  1. geometry, fields on all toroidal planes and the profile/source functions at the Gauss points,
-  !!  2. for each toroidal plane: the weak-form coefficients at every Gauss point (point_coefficients,
-  !!     which holds all the physics of the model) and their contraction with the basis functions into
-  !!     the plane matrices ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn and RHS_p, RHS_k (contract_plane), with
-  !!     the filled blocks of each element (filled).
-  !! The projection onto the toroidal harmonics and the assembly follow in construct_matrix. See
-  !! mod_elt_matrix_contract for the coefficient form.
+  !> Plane matrices, right-hand sides and filled blocks of model 600 (mod_elt_matrix_contract) for a batch
+  !! of elements, local_elms(batch_start+1 : batch_start+n_batch_elms) (device path), or for the element
+  !! ielm_opt (host path): Gauss-point data and profiles, then per toroidal plane the weak-form coefficients
+  !! (point_coefficients, all the physics of the model) contracted with the basis functions (contract_plane).
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, filled, &
+                                ELM_plane, RHS_plane, filled, &
                                 eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, ielm_opt)
 #include "mod_parameters.h"
-    use mod_parameters,          only: n_var
+    use mod_parameters,          only: n_var, n_kind, n_kind_rhs
     use gauss,                   only: n_gauss
     use phys_module,             only: tstep, tstep_prev, time_evol_theta, time_evol_zeta,                &
                                        keep_current_prof, V_0, num_rot, NEO, num_neo_file, amu_neo_const,     &
                                        aki_neo_const, n_aux_var
     use mod_model_settings,      only: var_psi
     use mod_sources
-    use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, gauss_point_data, contract_plane
+    use mod_elt_matrix_contract, only: n_ref, gauss_point_data, contract_plane
     implicit none
 
     integer, parameter :: n_basis = n_vertex_max*n_degrees   !< basis functions of an element
@@ -38,9 +32,9 @@ module mod_elt_matrix_fft
     logical,                intent(in)  :: xpoint2
     integer,                intent(in)  :: xcase2
     real*8,                 intent(in)  :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
-    real*8, dimension(n_plane, nb, nb, max_batch_size)    :: ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn
-    real*8, dimension(n_plane, nb, max_batch_size)        :: RHS_p, RHS_k
-    logical, dimension(n_var, n_var, n_kind, max_batch_size) :: filled
+    real*8, dimension(n_plane, nb, nb, n_kind, max_batch_size) :: ELM_plane
+    real*8, dimension(n_plane, nb, n_kind_rhs, max_batch_size) :: RHS_plane
+    logical, dimension(n_var, n_var, n_kind, max_batch_size)   :: filled
     real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
     real*8, dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: delta_g, delta_s, delta_t
     integer, optional,      intent(in)  :: ielm_opt
@@ -208,7 +202,7 @@ module mod_elt_matrix_fft
       !$omp end target teams distribute parallel do
 #endif
       call contract_plane(mp, n_batch_elms, max_batch_size, n_kind, basis_size, coef, coef_rhs, &
-                          ELM_p, ELM_n, ELM_k, ELM_kn, ELM_pnn, RHS_p, RHS_k, filled)
+                          ELM_plane, RHS_plane, filled)
     end do
 
 #ifdef USE_GPU
@@ -218,13 +212,9 @@ module mod_elt_matrix_fft
   end subroutine element_matrix_fft
 
 
-  !> The physics of model 600: the coefficients of the linearised weak form at the Gauss point (ms, mt)
-  !! of batch element ife on toroidal plane mp, for the test reference value ia and all trial reference
-  !! values (see mod_elt_matrix_contract):
-  !!   coef(ib, ia, ms, mt, :, :, kind, ife)  from amat, amat_n, amat_k, amat_kn, amat_nn
-  !!   coef_rhs(ia, ms, mt, :, kind, ife)     from rhs_ij, rhs_ij_k
-  !! The test and trial functions are probed with unit reference values, everything else is the weak
-  !! form as written. Shared by the host and the device path.
+  !> The physics of model 600: the weak-form coefficients (mod_elt_matrix_contract) at the Gauss point
+  !! (ms, mt) of batch element ife on plane mp for the test reference value ia, from amat ... amat_nn and
+  !! rhs_ij, rhs_ij_k with unit test and trial reference values. Host and device path.
   subroutine point_coefficients(ife, ielm, ms, mt, mp, ia, n_batch_elms, max_batch_size, n_aux,           &
                                 theta, zeta, h_e, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,    &
                                 R_xpoint, Z_xpoint,                                                      &
@@ -257,7 +247,8 @@ use corr_neg
   use mod_sources
   use mod_model_settings
   use mod_plasma_functions
-  use mod_elt_matrix_contract, only: n_ref, n_kind, n_kind_rhs, ref_g, ref_s, ref_t, ref_ss, ref_st, ref_tt
+  use mod_elt_matrix_contract, only: n_ref, ref_g, ref_s, ref_t, ref_ss, ref_st, ref_tt, kind_p, kind_n, kind_k, &
+                                     kind_kn, kind_nn, kind_rhs_p, kind_rhs_k, physical_derivatives
   implicit none
 #ifdef USE_GPU
   !$omp declare target
@@ -2088,9 +2079,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 hv(ia) = 1.d0
 
                 v   = hv(ref_g)
-                v_x = (  y_t(ms,mt,ife) * hv(ref_s) - y_s(ms,mt,ife) * hv(ref_t) ) / xjac
-                v_y = (- x_t(ms,mt,ife) * hv(ref_s) + x_s(ms,mt,ife) * hv(ref_t) ) / xjac
-
                 v_s = hv(ref_s)
                 v_t = hv(ref_t)
                 v_p = hv(ref_g)
@@ -2098,23 +2086,12 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 v_ss = hv(ref_ss)
                 v_tt = hv(ref_tt)
                 v_st = hv(ref_st)
-    
-                v_xx = (v_ss * y_t(ms,mt,ife)**2 - 2.d0*v_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + v_tt * y_s(ms,mt,ife)**2    &
-                      + v_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                          &
-                      + v_t * (y_st(ms,mt,ife)*y_s(ms,mt,ife) - y_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )  / xjac**2             &   
-                      - xjac_x * (v_s * y_t(ms,mt,ife) - v_t * y_s(ms,mt,ife)) / xjac**2
-    
-                v_yy = (v_ss * x_t(ms,mt,ife)**2 - 2.d0*v_st * x_s(ms,mt,ife)*x_t(ms,mt,ife) + v_tt * x_s(ms,mt,ife)**2    &
-                      + v_s * (x_st(ms,mt,ife)*x_t(ms,mt,ife) - x_tt(ms,mt,ife)*x_s(ms,mt,ife) )                          &
-                      + v_t * (x_st(ms,mt,ife)*x_s(ms,mt,ife) - x_ss(ms,mt,ife)*x_t(ms,mt,ife) ) )  / xjac**2             &   
-                      - xjac_y * (- v_s * x_t(ms,mt,ife) + v_t * x_s(ms,mt,ife) ) / xjac**2
-    
-                v_xy = (- v_ss * y_t(ms,mt,ife)*x_t(ms,mt,ife) - v_tt * x_s(ms,mt,ife)*y_s(ms,mt,ife)                      &
-                      + v_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt,ife)*x_s(ms,mt,ife)  )                         &
-                      - v_s  * (x_st(ms,mt,ife)*y_t(ms,mt,ife) - x_tt(ms,mt,ife)*y_s(ms,mt,ife) )                         &
-                      - v_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) )  )  / xjac**2           &
-                      - xjac_x * (- v_s * x_t(ms,mt,ife) + v_t * x_s(ms,mt,ife) )   / xjac**2
-    
+
+                call physical_derivatives(hv, x_s(ms,mt,ife), x_t(ms,mt,ife), y_s(ms,mt,ife), y_t(ms,mt,ife),           &
+                                          x_ss(ms,mt,ife), x_st(ms,mt,ife), x_tt(ms,mt,ife), y_ss(ms,mt,ife),          &
+                                          y_st(ms,mt,ife), y_tt(ms,mt,ife), xjac, xjac_x, xjac_y,                     &
+                                          v_x, v_y, v_xx, v_yy, v_xy)
+
                 Bgrad_rho_star   = ( v_x  * ps0_y - v_y  * ps0_x ) / BigR                         
                 Bgrad_rho_k_star = ( F0 / BigR * v_p )           / BigR                           
                 Bgrad_rho        = ( F0 / BigR * r0_p +  r0_x * ps0_y - r0_y * ps0_x ) / BigR
@@ -2812,8 +2789,8 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 !###################################################################################################
     
                 ! --- Right-hand side coefficients of test reference value ia
-                coef_rhs(ia, ms, mt, :, 1, ife) = rhs_ij  (1:n_var)
-                coef_rhs(ia, ms, mt, :, 2, ife) = rhs_ij_k(1:n_var)
+                coef_rhs(ia, ms, mt, :, kind_rhs_p, ife) = rhs_ij  (1:n_var)
+                coef_rhs(ia, ms, mt, :, kind_rhs_k, ife) = rhs_ij_k(1:n_var)
 
                 enddo ! max_terms_loop for diagnostic purposes
 
@@ -2826,33 +2803,18 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                       hp(ib) = 1.d0
     
                       psi   = hp(ref_g)
-
-                      psi_x = (   y_t(ms,mt,ife) * hp(ref_s) - y_s(ms,mt,ife) * hp(ref_t) ) / xjac
-                      psi_y = ( - x_t(ms,mt,ife) * hp(ref_s) + x_s(ms,mt,ife) * hp(ref_t) ) / xjac
-
                       psi_p  = hp(ref_g)
                       psi_s  = hp(ref_s)
                       psi_t  = hp(ref_t)
                       psi_ss = hp(ref_ss)
                       psi_tt = hp(ref_tt)
                       psi_st = hp(ref_st)
-    
-                      psi_xx = (psi_ss * y_t(ms,mt,ife)**2 - 2.d0*psi_st * y_s(ms,mt,ife)*y_t(ms,mt,ife) + psi_tt * y_s(ms,mt,ife)**2  &
-                            + psi_s * (y_st(ms,mt,ife)*y_t(ms,mt,ife) - y_tt(ms,mt,ife)*y_s(ms,mt,ife) )                              &
-                            + psi_t * (y_st(ms,mt,ife)*y_s(ms,mt,ife) - y_ss(ms,mt,ife)*y_t(ms,mt,ife) ) )    / xjac**2               & 
-                            - xjac_x * (psi_s * y_t(ms,mt,ife) - psi_t * y_s(ms,mt,ife)) / xjac**2
-    
-                      psi_yy = (psi_ss * x_t(ms,mt,ife)**2 - 2.d0*psi_st * x_s(ms,mt,ife)*x_t(ms,mt,ife) + psi_tt * x_s(ms,mt,ife)**2  &
-                            + psi_s * (x_st(ms,mt,ife)*x_t(ms,mt,ife) - x_tt(ms,mt,ife)*x_s(ms,mt,ife) )                              &
-                            + psi_t * (x_st(ms,mt,ife)*x_s(ms,mt,ife) - x_ss(ms,mt,ife)*x_t(ms,mt,ife) ) )       / xjac**2            & 
-                            - xjac_y * (- psi_s * x_t(ms,mt,ife) + psi_t * x_s(ms,mt,ife) ) / xjac**2
-    
-                      psi_xy = (- psi_ss * y_t(ms,mt,ife)*x_t(ms,mt,ife) - psi_tt * x_s(ms,mt,ife)*y_s(ms,mt,ife)                      &
-                            + psi_st * (y_s(ms,mt,ife)*x_t(ms,mt,ife)  + y_t(ms,mt,ife)*x_s(ms,mt,ife)  )                             &
-                            - psi_s  * (x_st(ms,mt,ife)*y_t(ms,mt,ife) - x_tt(ms,mt,ife)*y_s(ms,mt,ife) )                             &
-                            - psi_t  * (x_st(ms,mt,ife)*y_s(ms,mt,ife) - x_ss(ms,mt,ife)*y_t(ms,mt,ife) )  )  / xjac**2               & 
-                            - xjac_x * (- psi_s * x_t(ms,mt,ife) + psi_t * x_s(ms,mt,ife) )   / xjac**2
-    
+
+                      call physical_derivatives(hp, x_s(ms,mt,ife), x_t(ms,mt,ife), y_s(ms,mt,ife), y_t(ms,mt,ife),     &
+                                                x_ss(ms,mt,ife), x_st(ms,mt,ife), x_tt(ms,mt,ife), y_ss(ms,mt,ife),    &
+                                                y_st(ms,mt,ife), y_tt(ms,mt,ife), xjac, xjac_x, xjac_y,               &
+                                                psi_x, psi_y, psi_xx, psi_yy, psi_xy)
+
                       psi_xpp = psi_x
                       psi_ypp = psi_y
     
@@ -5232,11 +5194,11 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
     
                       ! --- Matrix coefficients of test reference value ia and trial reference value ib,
                       ! --- by kind (see mod_elt_matrix_contract)
-                      coef(ib, ia, ms, mt, :, :, 1, ife) = amat   (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, 2, ife) = amat_n (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, 3, ife) = amat_k (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, 4, ife) = amat_kn(1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, 5, ife) = amat_nn(1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, kind_p,  ife) = amat   (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, kind_n,  ife) = amat_n (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, kind_k,  ife) = amat_k (1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, kind_kn, ife) = amat_kn(1:n_var, 1:n_var)
+                      coef(ib, ia, ms, mt, :, :, kind_nn, ife) = amat_nn(1:n_var, 1:n_var)
 
                 enddo ! ib: trial reference values
 

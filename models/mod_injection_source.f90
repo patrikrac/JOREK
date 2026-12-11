@@ -331,15 +331,7 @@ module mod_injection_source
 
     if (using_spi) then
 
-#ifndef USE_GPU
-      ! (GPU builds do this once on the host, in gpu_update_phys_module: device code must not write it)
-      if (JET_MGI .or. ASDEX_MGI) then
-        write(*,*) "WARNING: Using SPI, disabling MGI settings"
-        JET_MGI = .false.
-        ASDEX_MGI = .false.
-      end if
-#endif
-
+      ! (with SPI the MGI settings are switched off in initialise_and_broadcast_parameters)
       n_spi_begin = 1
 
       do i_inj = 1,n_inj

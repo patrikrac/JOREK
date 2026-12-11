@@ -71,9 +71,8 @@ subroutine gpu_enter_nodes_elements()
 
 #ifdef USE_GPU
     !!$omp target enter data map(to: element_list, element_list%element, node_list, node_list%node, bnd_node_list, bnd_elm_list)
-    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas, node_list_soa%index)
-    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size, &
-    !$omp                           element_list_soa%n_sons)
+    !$omp target enter data map(to: node_list_soa, node_list_soa%x, node_list_soa%values, node_list_soa%deltas)
+    !$omp target enter data map(to: element_list_soa, element_list_soa%vertex, element_list_soa%neighbours, element_list_soa%size)
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
@@ -216,14 +215,6 @@ subroutine gpu_update_phys_module()
     use mod_coupling_settings, only: use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global
     use coupling_variables
 #ifdef USE_GPU
-    ! Host-side part of total_imp_source: with SPI the MGI settings are switched off. The CPU path does
-    ! this inside the element kernel; device code cannot write the global flags.
-    if (using_spi .and. (JET_MGI .or. ASDEX_MGI)) then
-      write(*,*) "WARNING: Using SPI, disabling MGI settings"
-      JET_MGI   = .false.
-      ASDEX_MGI = .false.
-    end if
-
     ! Every phys_module variable in a declare target list has to be in this update: a map(to:) clause on a
     ! declare target variable never transfers it (the device copy is always present).
     !$omp target update to(gamma, bootstrap_psin_cutoff, mode_coord)
