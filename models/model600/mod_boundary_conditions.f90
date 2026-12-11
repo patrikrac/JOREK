@@ -43,6 +43,7 @@ use mpi_mod
 use mod_basisfunctions
 use mod_interp
 use mod_integer_types
+use nodes_elements, only: node_list_SoA   ! (node values on the device: the allocatable values of node_list are host data)
 use mod_node_indices
 
 implicit none
@@ -175,7 +176,7 @@ do ib = 1, n_batch
 #ifdef USE_GPU
 !TODO: Fix private variable list
 !$omp target update to(group_start_idx(ib))
-!$omp target teams distribute parallel do map(to: node_list%node, a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+!$omp target teams distribute parallel do map(to: node_list%node, node_list_SoA, node_list_SoA%values, a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
 !$omp                                     private(T0, Ti0, Te0, Vpar0, bigR, R_s, R_t, Z, Z_s, Z_t, R_tt, Z_tt, ps0, ps0_s, ps0_t, ps0_tt, ps0_x, ps0_y, direction, xjac, &
 !$omp                                               ps0_b, T0_b, Ti0_b, Te0_b, u0_b, Vpar0_b, Vpar0_bb, T0_bb, Ti0_bb, Te0_bb, u0_bb, R_b, Z_b, R_bb, Z_bb, ps0_bb, grad_b, &
 !$omp                                               Btot, grad_psi, u0_s, u0_t, u0_x, u0_y, element_size_s, element_size_t, element_size_0, element_size_3, H1, H1_s, H1_ss, &
@@ -251,7 +252,10 @@ do i=1, group_size(ib) !=== do elements
       R_center = node_list%node(inode3)%x(1,1,1)
       Z_center = node_list%node(inode3)%x(1,1,2)
 
-      normal_direction = (/R_mid - R_center, Z_mid - Z_center /) / norm2((/R_mid - R_center, Z_mid - Z_center /))
+      ! (componentwise: array constructors make heap temporaries in device code, which exhaust the device heap)
+      normal_direction(1) = R_mid - R_center
+      normal_direction(2) = Z_mid - Z_center
+      normal_direction    = normal_direction / sqrt(normal_direction(1)**2 + normal_direction(2)**2)
 
       bnd_type = node_list%node(inode)%boundary
 
@@ -435,10 +439,10 @@ do i=1, group_size(ib) !=== do elements
 # endif
 
           ! --- Determine the direction of the BCs and apply smoothing factors if requested
-          ps0       = node_list%node(inode)%values(1,1,var_psi)
-          ps0_b     = node_list%node(inode)%values(1,iv_dir,var_psi)  * element_size_0 
-          ps0_s     = node_list%node(inode)%values(1,2,var_psi)       * element_size_s
-          ps0_t     = node_list%node(inode)%values(1,3,var_psi)       * element_size_t
+          ps0       = node_list_SoA%values(1,1,var_psi,inode)
+          ps0_b     = node_list_SoA%values(1,iv_dir,var_psi,inode)  * element_size_0 
+          ps0_s     = node_list_SoA%values(1,2,var_psi,inode)       * element_size_s
+          ps0_t     = node_list_SoA%values(1,3,var_psi,inode)       * element_size_t
 
           BigR      = node_list%node(inode)%x(1,1,1)
           R_b       = node_list%node(inode)%x(1,iv_dir,1) * element_size_0
@@ -450,10 +454,10 @@ do i=1, group_size(ib) !=== do elements
           Z_t       = node_list%node(inode)%x(1,3,2)      * element_size_t    
           Z         = node_list%node(inode)%x(1,1,2)
           
-          ps0_bb = element_list%element(ielm)%size(iv ,1)      * node_list%node(inode )%values(1,1,var_psi)      * H1_ss(1,1) &
-                 + element_list%element(ielm)%size(iv ,iv_dir) * node_list%node(inode )%values(1,iv_dir,var_psi) * H1_ss(1,2) &
-                 + element_list%element(ielm)%size(iv2,1)      * node_list%node(inode2)%values(1,1,var_psi)      * H1_ss(2,1) &
-                 + element_list%element(ielm)%size(iv2,iv_dir) * node_list%node(inode2)%values(1,iv_dir,var_psi) * H1_ss(2,2)
+          ps0_bb = element_list%element(ielm)%size(iv ,1)      * node_list_SoA%values(1,1,var_psi,inode)      * H1_ss(1,1) &
+                 + element_list%element(ielm)%size(iv ,iv_dir) * node_list_SoA%values(1,iv_dir,var_psi,inode) * H1_ss(1,2) &
+                 + element_list%element(ielm)%size(iv2,1)      * node_list_SoA%values(1,1,var_psi,inode2)      * H1_ss(2,1) &
+                 + element_list%element(ielm)%size(iv2,iv_dir) * node_list_SoA%values(1,iv_dir,var_psi,inode2) * H1_ss(2,2)
 
           R_bb = + element_list%element(ielm)%size(iv ,1)      * node_list%node(inode )%x(1,1,1)      * H1_ss(1,1)  &
                  + element_list%element(ielm)%size(iv ,iv_dir) * node_list%node(inode )%x(1,iv_dir,1) * H1_ss(1,2)  &
@@ -465,14 +469,14 @@ do i=1, group_size(ib) !=== do elements
                  + element_list%element(ielm)%size(iv2,1)      * node_list%node(inode2)%x(1,1,     2) * H1_ss(2,1)  &
                  + element_list%element(ielm)%size(iv2,iv_dir) * node_list%node(inode2)%x(1,iv_dir,2) * H1_ss(2,2)  
 
-          ps2_b     = node_list%node(inode2)%values(1,iv_dir,var_psi) * element_size_2 
+          ps2_b     = node_list_SoA%values(1,iv_dir,var_psi,inode2) * element_size_2 
           
           xjac  =  R_s*Z_t - R_t*Z_s
           ps0_x = (   Z_t * ps0_s - Z_s * ps0_t ) / xjac
           ps0_y = ( - R_t * ps0_s + R_s * ps0_t ) / xjac
 
-          grad_s = (/  Z_t,  -R_t /) / xjac
-          grad_t = (/ -Z_s,   R_s /) / xjac
+          grad_s(1) =  Z_t / xjac;  grad_s(2) = -R_t / xjac
+          grad_t(1) = -Z_s / xjac;  grad_t(2) =  R_s / xjac
 
           if (s_constant_boundary) then
             grad_b = grad_s
@@ -480,16 +484,16 @@ do i=1, group_size(ib) !=== do elements
             grad_b = grad_t
           endif
 
-          normal     = dot_product(grad_b,normal_direction) * grad_b      ! outward pointing normal
-          normal     = normal / norm2(normal)
-          direction  = sign(1.d0,dot_product((/ps0_y,-ps0_x/),normal))
+          normal     = (grad_b(1)*normal_direction(1) + grad_b(2)*normal_direction(2)) * grad_b   ! outward pointing normal
+          normal     = normal / sqrt(normal(1)**2 + normal(2)**2)
+          direction  = sign(1.d0, ps0_y*normal(1) - ps0_x*normal(2))
           
           grad_psi = sqrt(ps0_x**2 + ps0_y**2)
           Btot     = sqrt(F0**2 + ps0_x**2 + ps0_y**2) / BigR
           dl       = sqrt(R_b**2 + Z_b**2)
           dl_b     = (R_b*R_bb + Z_b*Z_bb) / dl
 
-          bn     = dot_product( (/ps0_y,-ps0_x/), normal ) /  (BigR*Btot)  ! B�n/Btot
+          bn     = (ps0_y*normal(1) - ps0_x*normal(2)) /  (BigR*Btot)  ! B�n/Btot
           bn_b   = 1.d0 / (Btot*dl*BigR) * (ps0_bb - ps0_b * dl_b /dl )
 
           bn_1 = + ps0_b/(BigR*Btot*dl)
@@ -528,17 +532,17 @@ do i=1, group_size(ib) !=== do elements
           ! --- not take derivatives of psi into account. Vpar, T and U are the
           ! --- only variables that will be used for the linearisation
           if ( with_TiTe ) then
-            Ti0        = max(node_list%node(inode)%values(1,1,var_Ti), T_min)
-            Ti0_b      = node_list%node(inode)%values(1,iv_dir,var_Ti)    * element_size_0 
+            Ti0        = max(node_list_SoA%values(1,1,var_Ti,inode), T_min)
+            Ti0_b      = node_list_SoA%values(1,iv_dir,var_Ti,inode)    * element_size_0 
 
-            Te0        = max(node_list%node(inode)%values(1,1,var_Te), T_min)
-            Te0_b      = node_list%node(inode)%values(1,iv_dir,var_Te)    * element_size_0
+            Te0        = max(node_list_SoA%values(1,1,var_Te,inode), T_min)
+            Te0_b      = node_list_SoA%values(1,iv_dir,var_Te,inode)    * element_size_0
 
             T0   = Ti0 + Te0
             T0_b = Ti0_b + Te0_b
           else
-            T0        = max(node_list%node(inode)%values(1,1,var_T), T_min)
-            T0_b      = node_list%node(inode)%values(1,iv_dir,var_T)    * element_size_0
+            T0        = max(node_list_SoA%values(1,1,var_T,inode), T_min)
+            T0_b      = node_list_SoA%values(1,iv_dir,var_T,inode)    * element_size_0
 
             Ti0   = T0   / 2.d0
             Ti0_b = T0_b / 2.d0
@@ -546,23 +550,23 @@ do i=1, group_size(ib) !=== do elements
             Te0_b = T0_b / 2.d0
           end if
 
-          Vpar0     = node_list%node(inode)%values(1,1,var_Vpar)
-          Vpar0_b   = node_list%node(inode)%values(1,iv_dir,var_Vpar) * element_size_0 
+          Vpar0     = node_list_SoA%values(1,1,var_Vpar,inode)
+          Vpar0_b   = node_list_SoA%values(1,iv_dir,var_Vpar,inode) * element_size_0 
 
-          u0_b      = node_list%node(inode)%values(1,iv_dir,var_u)    * element_size_0 
+          u0_b      = node_list_SoA%values(1,iv_dir,var_u,inode)    * element_size_0 
 
 # if n_order >= 5
 #  ifdef WITH_TiTe
-            Ti0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Ti)   * element_size_3 
-            Te0_bb    = node_list%node(inode)%values(1,iv_dir+3,var_Te)   * element_size_3 
+            Ti0_bb    = node_list_SoA%values(1,iv_dir+3,var_Ti,inode)   * element_size_3 
+            Te0_bb    = node_list_SoA%values(1,iv_dir+3,var_Te,inode)   * element_size_3 
             T0_bb     = Ti0_bb + Te0_bb
 #  else
-            T0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_T)    * element_size_3 
+            T0_bb     = node_list_SoA%values(1,iv_dir+3,var_T,inode)    * element_size_3 
             Ti0_bb = T0_bb / 2.d0
             Te0_bb = T0_bb / 2.d0
 #  endif
-          Vpar0_bb  = node_list%node(inode)%values(1,iv_dir+3,var_Vpar) * element_size_3 
-          u0_bb     = node_list%node(inode)%values(1,iv_dir+3,var_u)    * element_size_3 
+          Vpar0_bb  = node_list_SoA%values(1,iv_dir+3,var_Vpar,inode) * element_size_3 
+          u0_bb     = node_list_SoA%values(1,iv_dir+3,var_u,inode)    * element_size_3 
 # endif
 
           ! --- Mach1 BC's and derivatives

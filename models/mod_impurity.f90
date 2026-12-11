@@ -103,6 +103,9 @@ module mod_impurity
     real*8              :: aux1, aux2
     integer             :: left, mid, right
     real*8              :: leftvalue, rightvalue
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     if  ( .not. num_nimp_bg .or. nimp_bg_profile_type(i_imp) == 0 ) then
       ! Previous behavior, uniform density

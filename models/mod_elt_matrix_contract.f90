@@ -6,7 +6,8 @@
 !! term (kind_p ... kind_nn: no toroidal derivative, d/dphi on the trial / test function / both, d2/dphi2 on
 !! the trial function; right-hand side: kind_rhs_p, kind_rhs_k). A model evaluates its weak form with unit
 !! reference values and returns the coefficients
-!!   coef(beta, alpha, ms, mt, r, c, kind, ife)  (trial value beta, test value alpha, equation r, variable c)
+!!   coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife)  (trial value beta, test value alpha, equation r,
+!!                                       variable c; the Gauss points are one dimension: nvfortran allows 7)
 !!   coef_rhs(alpha, ms, mt, r, kind, ife)
 !! This module
 !!  - contracts them with the basis functions into the plane matrices (contract_plane)
@@ -118,7 +119,7 @@ contains
                                                                                          eq_ss, eq_st, eq_tt
     real*8,  intent(out), dimension(n_plane, n_var, n_gauss, n_gauss, max_batch_size) :: delta_g, delta_s, delta_t
     real*8,  intent(out), dimension(n_plane, n_var, n_gauss, n_gauss, n_batch_elms)   :: eq_spp, eq_tpp
-    real*8,  intent(out), dimension(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms)   :: eq_aux_g, eq_aux_s, &
+    real*8,  intent(out), dimension(n_plane, max(1,n_aux), n_gauss, n_gauss, n_batch_elms) :: eq_aux_g, eq_aux_s, &
                                                                                          eq_aux_t, eq_aux_p
 
     integer :: ife, ielm, iv, id, inode, inode2, ms, mt, mp, k, in
@@ -291,7 +292,8 @@ contains
     integer, intent(in)    :: mp, n_batch_elms, max_batch_size
     integer, intent(in)    :: n_kind_used                    !< 5, or 4 for models without d2/dphi2 terms
     real*8,  intent(in)    :: basis_size(n_basis, n_batch_elms)  !< element size factor of each basis function
-    real*8,  intent(in)    :: coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms)
+  ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+    real*8,  intent(in)    :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
     real*8,  intent(in)    :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
     real*8,  intent(inout) :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
     real*8,  intent(inout) :: RHS_plane(n_plane, nb, n_kind_rhs, max_batch_size)
@@ -336,7 +338,7 @@ contains
               do ms = 1, n_gauss
                 do alpha = 1, n_ref
                   do beta = 1, n_ref
-                    if (coef(beta, alpha, ms, mt, r, c, kind, ife) /= 0.d0) then
+                    if (coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife) /= 0.d0) then
                       used(alpha, 1, r, c, kind, ife) = .true.
                       used(beta,  2, r, c, kind, ife) = .true.
                     end if
@@ -376,7 +378,7 @@ contains
                     t(beta) = 0.d0
                     do ia = 1, n_alpha
                       alpha = alphas(ia)
-                      t(beta) = t(beta) + href(alpha, a, ms, mt) * coef(beta, alpha, ms, mt, r, c, kind, ife)
+                      t(beta) = t(beta) + href(alpha, a, ms, mt) * coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife)
                     end do
                   end do
                   do ib = 1, n_beta
@@ -419,7 +421,7 @@ contains
                   do ia = 1, n_alpha
                     alpha = alphas(ia)
                     do a = 1, n_basis
-                      ta(a, beta) = ta(a, beta) + href(alpha, a, ms, mt) * coef(beta, alpha, ms, mt, r, c, kind, ife)
+                      ta(a, beta) = ta(a, beta) + href(alpha, a, ms, mt) * coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife)
                     end do
                   end do
                 end do

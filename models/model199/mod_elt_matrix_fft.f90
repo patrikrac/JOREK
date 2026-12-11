@@ -42,7 +42,7 @@ module mod_elt_matrix_fft
     real*8, allocatable, dimension(:,:,:,:,:) :: eq_spp, eq_tpp, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
     real*8, allocatable, dimension(:,:,:)     :: current_source, particle_source, heat_source
     ! --- Weak-form coefficients of one plane
-    real*8, allocatable :: coef(:,:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
+    real*8, allocatable :: coef(:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
 
     integer :: ife, ms, mt, mp, ia
     real*8  :: theta, zeta
@@ -71,11 +71,11 @@ module mod_elt_matrix_fft
              y_g (n_gauss, n_gauss, n_batch_elms), y_s (n_gauss, n_gauss, n_batch_elms), y_t (n_gauss, n_gauss, n_batch_elms), &
              y_ss(n_gauss, n_gauss, n_batch_elms), y_st(n_gauss, n_gauss, n_batch_elms), y_tt(n_gauss, n_gauss, n_batch_elms))
     allocate(eq_spp(n_plane, n_var, n_gauss, n_gauss, n_batch_elms), eq_tpp(n_plane, n_var, n_gauss, n_gauss, n_batch_elms), &
-             eq_aux_g(n_plane, 0, n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, 0, n_gauss, n_gauss, n_batch_elms),   &
-             eq_aux_t(n_plane, 0, n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, 0, n_gauss, n_gauss, n_batch_elms))
+             eq_aux_g(n_plane, 1, n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, 1, n_gauss, n_gauss, n_batch_elms),   &
+             eq_aux_t(n_plane, 1, n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, 1, n_gauss, n_gauss, n_batch_elms))
     allocate(current_source(n_gauss, n_gauss, n_batch_elms), particle_source(n_gauss, n_gauss, n_batch_elms), &
              heat_source   (n_gauss, n_gauss, n_batch_elms))
-    allocate(coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms), &
+    allocate(coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms), &
              coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms))
 
 #ifdef USE_GPU
@@ -169,7 +169,8 @@ module mod_elt_matrix_fft
       integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
       integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
       integer, intent(in) :: n_batch_elms, max_batch_size
-      real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms)
+      ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+      real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
       real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
 
       ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
@@ -587,43 +588,43 @@ module mod_elt_matrix_fft
   
                     ! --- Matrix coefficients of test reference value ia and trial reference value ib,
                     ! --- by kind (see mod_elt_matrix_contract)
-                    coef(ib, ia, ms, mt, :, :, :, ife) = 0.d0
-                    coef(ib, ia, ms, mt, 1, 1, kind_p,  ife) = amat_11
-                    coef(ib, ia, ms, mt, 1, 2, kind_p,  ife) = amat_12
-                    coef(ib, ia, ms, mt, 1, 2, kind_n,  ife) = amat_12_n
-                    coef(ib, ia, ms, mt, 1, 3, kind_p,  ife) = amat_13
-                    coef(ib, ia, ms, mt, 1, 6, kind_p,  ife) = amat_16
+                    coef(ib, ia, ms + n_gauss*(mt-1), :, :, :, ife) = 0.d0
+                    coef(ib, ia, ms + n_gauss*(mt-1), 1, 1, kind_p,  ife) = amat_11
+                    coef(ib, ia, ms + n_gauss*(mt-1), 1, 2, kind_p,  ife) = amat_12
+                    coef(ib, ia, ms + n_gauss*(mt-1), 1, 2, kind_n,  ife) = amat_12_n
+                    coef(ib, ia, ms + n_gauss*(mt-1), 1, 3, kind_p,  ife) = amat_13
+                    coef(ib, ia, ms + n_gauss*(mt-1), 1, 6, kind_p,  ife) = amat_16
 
-                    coef(ib, ia, ms, mt, 2, 1, kind_p,  ife) = amat_21
-                    coef(ib, ia, ms, mt, 2, 2, kind_p,  ife) = amat_22
-                    coef(ib, ia, ms, mt, 2, 3, kind_p,  ife) = amat_23
-                    coef(ib, ia, ms, mt, 2, 3, kind_n,  ife) = amat_23_n
-                    coef(ib, ia, ms, mt, 2, 4, kind_p,  ife) = amat_24
-                    coef(ib, ia, ms, mt, 2, 5, kind_p,  ife) = amat_25
-                    coef(ib, ia, ms, mt, 2, 6, kind_p,  ife) = amat_26
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 1, kind_p,  ife) = amat_21
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 2, kind_p,  ife) = amat_22
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 3, kind_p,  ife) = amat_23
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 3, kind_n,  ife) = amat_23_n
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 4, kind_p,  ife) = amat_24
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 5, kind_p,  ife) = amat_25
+                    coef(ib, ia, ms + n_gauss*(mt-1), 2, 6, kind_p,  ife) = amat_26
 
-                    coef(ib, ia, ms, mt, 3, 1, kind_p,  ife) = amat_31
-                    coef(ib, ia, ms, mt, 3, 3, kind_p,  ife) = amat_33
+                    coef(ib, ia, ms + n_gauss*(mt-1), 3, 1, kind_p,  ife) = amat_31
+                    coef(ib, ia, ms + n_gauss*(mt-1), 3, 3, kind_p,  ife) = amat_33
 
-                    coef(ib, ia, ms, mt, 4, 2, kind_p,  ife) = amat_42
-                    coef(ib, ia, ms, mt, 4, 4, kind_p,  ife) = amat_44
+                    coef(ib, ia, ms + n_gauss*(mt-1), 4, 2, kind_p,  ife) = amat_42
+                    coef(ib, ia, ms + n_gauss*(mt-1), 4, 4, kind_p,  ife) = amat_44
 
-                    coef(ib, ia, ms, mt, 5, 1, kind_p,  ife) = amat_51
-                    coef(ib, ia, ms, mt, 5, 1, kind_k,  ife) = amat_51_k
-                    coef(ib, ia, ms, mt, 5, 2, kind_p,  ife) = amat_52
-                    coef(ib, ia, ms, mt, 5, 5, kind_p,  ife) = amat_55
-                    coef(ib, ia, ms, mt, 5, 5, kind_n,  ife) = amat_55_n
-                    coef(ib, ia, ms, mt, 5, 5, kind_k,  ife) = amat_55_k
-                    coef(ib, ia, ms, mt, 5, 5, kind_kn, ife) = amat_55_kn
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 1, kind_p,  ife) = amat_51
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 1, kind_k,  ife) = amat_51_k
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 2, kind_p,  ife) = amat_52
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 5, kind_p,  ife) = amat_55
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 5, kind_n,  ife) = amat_55_n
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 5, kind_k,  ife) = amat_55_k
+                    coef(ib, ia, ms + n_gauss*(mt-1), 5, 5, kind_kn, ife) = amat_55_kn
 
-                    coef(ib, ia, ms, mt, 6, 1, kind_p,  ife) = amat_61
-                    coef(ib, ia, ms, mt, 6, 1, kind_k,  ife) = amat_61_k
-                    coef(ib, ia, ms, mt, 6, 2, kind_p,  ife) = amat_62
-                    coef(ib, ia, ms, mt, 6, 3, kind_p,  ife) = amat_63
-                    coef(ib, ia, ms, mt, 6, 6, kind_p,  ife) = amat_66
-                    coef(ib, ia, ms, mt, 6, 6, kind_n,  ife) = amat_66_n
-                    coef(ib, ia, ms, mt, 6, 6, kind_k,  ife) = amat_66_k
-                    coef(ib, ia, ms, mt, 6, 6, kind_kn, ife) = amat_66_kn
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 1, kind_p,  ife) = amat_61
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 1, kind_k,  ife) = amat_61_k
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 2, kind_p,  ife) = amat_62
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 3, kind_p,  ife) = amat_63
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 6, kind_p,  ife) = amat_66
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 6, kind_n,  ife) = amat_66_n
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 6, kind_k,  ife) = amat_66_k
+                    coef(ib, ia, ms + n_gauss*(mt-1), 6, 6, kind_kn, ife) = amat_66_kn
 
               enddo ! ib: trial reference values
 

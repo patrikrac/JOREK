@@ -1446,7 +1446,7 @@ subroutine initialise_particles_re_gaussian(sim, group_num, rng, space_pdf, ener
   type is (particle_kinetic_relativistic)
     !$omp parallel do default(none) &
     !$omp private(E, B, psi, U, B_cart, B_norm, e1, e2, gyro_angle, j) &
-    !$omp shared (sim, tstep_particles, p_par, p_perp, num_part)
+    !$omp shared (sim, tstep_particles, p_par, p_perp, num_part, particles)
     do j=1,num_part
 
       ! Extract magnetic field and convert to cartesian coordinates

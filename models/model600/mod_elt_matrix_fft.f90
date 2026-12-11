@@ -49,7 +49,7 @@ module mod_elt_matrix_fft
     real*8, allocatable, dimension(:,:,:)     :: V_source, dV_dpsi_source, dV_dz_source, eq_zne, eq_zT, eq_zTi, eq_zTe
     real*8, allocatable, dimension(:,:,:)     :: dn_dpsi, dT_dpsi, dTi_dpsi, dTe_dpsi, amu_neo_prof, aki_neo_prof
     ! --- Weak-form coefficients of one plane
-    real*8, allocatable :: coef(:,:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
+    real*8, allocatable :: coef(:,:,:,:,:,:,:), coef_rhs(:,:,:,:,:,:)
 
     integer :: ife, ms, mt, mp, ia, n_aux
     real*8  :: theta, zeta
@@ -67,7 +67,7 @@ module mod_elt_matrix_fft
 #else
     ielm_batch(1) = ielm_opt
 #endif
-    n_aux = n_aux_var
+    n_aux = n_aux_var   ! (the eq_aux_* arrays get at least one aux variable: see point_coefficients)
 
     ! --- Time integration (theta scheme; zeta corrected for a variable time step)
     theta = time_evol_theta
@@ -79,8 +79,8 @@ module mod_elt_matrix_fft
              y_g (n_gauss, n_gauss, n_batch_elms), y_s (n_gauss, n_gauss, n_batch_elms), y_t (n_gauss, n_gauss, n_batch_elms), &
              y_ss(n_gauss, n_gauss, n_batch_elms), y_st(n_gauss, n_gauss, n_batch_elms), y_tt(n_gauss, n_gauss, n_batch_elms))
     allocate(eq_spp  (n_plane, n_var, n_gauss, n_gauss, n_batch_elms), eq_tpp  (n_plane, n_var, n_gauss, n_gauss, n_batch_elms), &
-             eq_aux_g(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), &
-             eq_aux_t(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, n_aux, n_gauss, n_gauss, n_batch_elms))
+             eq_aux_g(n_plane, max(1,n_aux), n_gauss, n_gauss, n_batch_elms), eq_aux_s(n_plane, max(1,n_aux), n_gauss, n_gauss, n_batch_elms), &
+             eq_aux_t(n_plane, max(1,n_aux), n_gauss, n_gauss, n_batch_elms), eq_aux_p(n_plane, max(1,n_aux), n_gauss, n_gauss, n_batch_elms))
     allocate(current_source(n_gauss, n_gauss, n_batch_elms), particle_source(n_gauss, n_gauss, n_batch_elms), &
              heat_source   (n_gauss, n_gauss, n_batch_elms), heat_source_i  (n_gauss, n_gauss, n_batch_elms), &
              heat_source_e (n_gauss, n_gauss, n_batch_elms), V_source       (n_gauss, n_gauss, n_batch_elms), &
@@ -90,7 +90,7 @@ module mod_elt_matrix_fft
              dn_dpsi       (n_gauss, n_gauss, n_batch_elms), dT_dpsi        (n_gauss, n_gauss, n_batch_elms), &
              dTi_dpsi      (n_gauss, n_gauss, n_batch_elms), dTe_dpsi       (n_gauss, n_gauss, n_batch_elms), &
              amu_neo_prof  (n_gauss, n_gauss, n_batch_elms), aki_neo_prof   (n_gauss, n_gauss, n_batch_elms))
-    allocate(coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms), &
+    allocate(coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms), &
              coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms))
 
 #ifdef USE_GPU
@@ -259,7 +259,8 @@ use corr_neg
   integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
   integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
   integer, intent(in) :: n_batch_elms, max_batch_size, n_aux
-  real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss, n_gauss, n_var, n_var, n_kind, n_batch_elms)
+  ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+  real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
   real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
 
   ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
@@ -361,7 +362,9 @@ use corr_neg
   real*8     :: Srec_T, dSrec_dT                                ! Recombination rate and its derivative wrt. temperature
   real*8     :: coef_rec_1                                      ! Recombination rate parameters
   !   -Radiation from injected gas/impurities
-  real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) radiation rate and its derivative wrt. temperature
+  ! (a named constant, not an array constructor: constructors make heap temporaries in device code)
+real*8, parameter :: rho_corr_range(2) = (/ 0.d-5, 1.d-5 /)
+real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) radiation rate and its derivative wrt. temperature
   real*8     :: LradDcont_T, dLradDcont_dT                      ! Continuum (Brem.) radiation rate and its derivative wrt. T
   real*8     :: LradDcont_corr, dLradDcont_dT_corr              ! LradDcont_T corrected for potential extra counting of dielectronic cascade energy loss
                                                                 ! (see mod_atomic_coeff_deuterium for more details)
@@ -442,7 +445,9 @@ real*8     :: dZK_prof_drho, dZKe_prof_drho, dZKi_prof_drho
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,n_batch_elms)   :: eq_spp, eq_tpp
-  real*8, dimension(n_plane,n_aux,n_gauss,n_gauss,n_batch_elms)   :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
+  ! (at least one aux variable: without kinetic coupling n_aux_var = 0, and nvhpc never releases the device
+  !  mapping of a zero-size array, which then makes later stack arrays at that address "partially present")
+  real*8, dimension(n_plane,max(1,n_aux),n_gauss,n_gauss,n_batch_elms) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
 
   ! --- For shock capturing stabilization
   real*8     :: h_e   !< element length
@@ -805,7 +810,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 rn0_ss   = eq_ss(mp,var_rhon,ms,mt,ife)                                                            
                 rn0_st   = eq_st(mp,var_rhon,ms,mt,ife)                                                            
                 rn0_tt   = eq_tt(mp,var_rhon,ms,mt,ife)  
-                rn0_corr = corr_neg_dens(rn0, (/ 0.d-5, 1.d-5 /)) 
+                rn0_corr = corr_neg_dens(rn0, rho_corr_range) 
 #else
                 rn0      = 0.d0
                 rn0_x    = 0.d0  
@@ -845,7 +850,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 rimp0_ss   = eq_ss(mp,var_rhoimp,ms,mt,ife)                                                            
                 rimp0_st   = eq_st(mp,var_rhoimp,ms,mt,ife)                                                            
                 rimp0_tt   = eq_tt(mp,var_rhoimp,ms,mt,ife)  
-                rimp0_corr = corr_neg_dens(rimp0, (/ 0.d-5, 1.d-5 /)) 
+                rimp0_corr = corr_neg_dens(rimp0, rho_corr_range) 
                 drimp0_corr_dn = dcorr_neg_dens_drho(rimp0, (/ 0.d-5, 1.d-5 /))
 #else
                 rimp0      = 0.d0
@@ -5194,11 +5199,11 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
     
                       ! --- Matrix coefficients of test reference value ia and trial reference value ib,
                       ! --- by kind (see mod_elt_matrix_contract)
-                      coef(ib, ia, ms, mt, :, :, kind_p,  ife) = amat   (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, kind_n,  ife) = amat_n (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, kind_k,  ife) = amat_k (1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, kind_kn, ife) = amat_kn(1:n_var, 1:n_var)
-                      coef(ib, ia, ms, mt, :, :, kind_nn, ife) = amat_nn(1:n_var, 1:n_var)
+                      coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_p,  ife) = amat   (1:n_var, 1:n_var)
+                      coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_n,  ife) = amat_n (1:n_var, 1:n_var)
+                      coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_k,  ife) = amat_k (1:n_var, 1:n_var)
+                      coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_kn, ife) = amat_kn(1:n_var, 1:n_var)
+                      coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_nn, ife) = amat_nn(1:n_var, 1:n_var)
 
                 enddo ! ib: trial reference values
 

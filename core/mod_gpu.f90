@@ -228,6 +228,11 @@ subroutine gpu_update_phys_module()
     !$omp                   ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len, &
     !$omp                   num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len, &
     !$omp                   xpoint, xcase, &
+    !$omp                   D_perp_pri, D_perp_pri_z0, D_perp_pri_width, ZK_perp_pri, ZK_perp_pri_z0, ZK_perp_pri_width, &
+    !$omp                   ZK_i_perp_pri, ZK_i_perp_pri_z0, ZK_i_perp_pri_width, ZK_e_perp_pri, ZK_e_perp_pri_z0, ZK_e_perp_pri_width, &
+    !$omp                   num_v_pinch, V_pinch_gauss, V_pinch_psin, V_pinch_sig, num_v_pinch_len, &
+    !$omp                   num_nimp_bg, num_nimp_bg_len, nimp_bg_profile_type, &
+    !$omp                   num_d_perp_imp, num_d_perp_len_imp, &
     !$omp                   T_min_neg, corr_neg_temp_coef, &
     !$omp                   particlesource, particlesource_psin, particlesource_sig, particlesource_gauss, particlesource_gauss_psin, particlesource_gauss_sig, &
     !$omp                   edgeparticlesource, edgeparticlesource_psin, edgeparticlesource_sig, &
