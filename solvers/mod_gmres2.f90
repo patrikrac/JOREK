@@ -13,14 +13,9 @@ contains
 
 !> solve a_mat x=b using iterative GMRES method with left preconditioning
 !!
-!! Where the vectors live:
-!!   - on the host (default). With solver%gpu only the matrix-vector product runs on the device:
-!!     the vector is copied to the device and the product back for every product.
-!!   - on the device (solver%device_vectors): the Krylov basis, the matrix-vector product, the
-!!     orthogonalization and the application of the preconditioner (solve_device of the direct
-!!     solver) work on device memory. The vectors only pass through host memory for the MPI
-!!     communication between the ranks, and not at all with a GPU-aware MPI library
-!!     (USE_GPU_AWARE_MPI).
+!! By default the vectors are stored on the host, and with solver%gpu only the matrix-vector product
+!! runs on the device. With solver%device_vectors all vectors stay on the device; without a GPU-aware
+!! MPI library (USE_GPU_AWARE_MPI) they are copied to the host for the MPI communication.
 subroutine gmres2_driver(a_mat,b,x,n,solver)
   use mod_sparse_data, only: type_SP_SOLVER
   use data_structure,  only: type_SP_MATRIX
@@ -73,8 +68,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   call kry_copy(.false., n, b, b_prec)
 
   if (on_device) then
-    ! --- Vectors on the device: solution, right-hand side, Krylov basis, and the right-hand side
-    ! --- and row indices of the preconditioner block of this rank
+    ! --- Map the vectors and the preconditioner right-hand side to the device
     n8    = n
     n_pc8 = solver%pc%rhs%n
     call device_enter(x,      n8, copy=.true.)
@@ -83,7 +77,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     call device_enter(solver%pc%rhs%val,   n_pc8, copy=.false.)
     call device_enter(solver%pc%row_index, n_pc8, copy=.true.)
 
-    ! --- Rows of the ranks in the global vectors
+    ! --- Number of rows and first row of each rank
     allocate(counts(n_cpu), displs(n_cpu))
     n_local = (a_mat%my_ind_max - a_mat%my_ind_min + 1)*a_mat%block_size
     call MPI_Allgather(n_local, 1, MPI_INTEGER, counts, 1, MPI_INTEGER, MPI_GLOB, ierr)
@@ -132,6 +126,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     if (totit .eq. 0) rho0 = rho
     if ((rho/rho0 < rtol) .or. (rho < atol)) then
       no_conv = .false.
+      solver%iter_gmres = totit
       exit
     endif
     !--- v_1 = v_1 / rho
@@ -226,7 +221,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   enddo
 
   if (on_device) then
-    ! --- Solution back on the host
+    ! --- Copy the solution to the host
     call device_update_from(x, n8)
     call device_exit(solver%pc%row_index, n_pc8)
     call device_exit(solver%pc%rhs%val,   n_pc8)
@@ -285,9 +280,7 @@ end subroutine gmres2_driver
   end subroutine prec
 
 
-!> apply preconditioner x = M\x for a vector on the device (x and the preconditioner arrays of
-!! the solver are mapped). Every mode family solves for its rows of x; the first rank of the
-!! family holds its solution, which is then made known to all ranks.
+!> apply preconditioner x = M\x for a vector on the device
   subroutine prec_device(solver, x, n_glob, MPI_GLOB)
     use mod_sparse_data, only: type_SP_SOLVER
     implicit none
@@ -310,7 +303,6 @@ end subroutine gmres2_driver
     call scatter_rows_device(n_pc, solver%pc%row_index, family_master, solver%pc%row_factor, solver%pc%rhs%val, n_glob, x)
 
     call sum_over_ranks_device(n_glob, x, family_master, MPI_GLOB)
-    ! now all ranks have the global solution vector
 
   end subroutine prec_device
 
@@ -338,7 +330,7 @@ end subroutine gmres2_driver
   end subroutine gather_rows_device
 
 
-!> x = 0, and x(row_index(i)) = factor*y(i) on the first rank of a mode family (on the device)
+!> x(row_index(i)) = factor*y(i) on the first rank of a mode family, x = 0 elsewhere (on the device)
   subroutine scatter_rows_device(n_pc, row_index, family_master, factor, y, n_glob, x)
     implicit none
 
@@ -374,8 +366,7 @@ end subroutine gmres2_driver
   end subroutine scatter_rows_device
 
 
-!> Sum of a device vector over the MPI ranks, on all ranks (only the first ranks of the mode
-!! families contribute: the vector is zero on the other ranks)
+!> Sum of a device vector over the MPI ranks; x is zero on ranks that do not contribute
   subroutine sum_over_ranks_device(n, x, contributes, comm)
     implicit none
 
@@ -387,12 +378,10 @@ end subroutine gmres2_driver
     integer :: ierr
 
 #if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
-    ! (the MPI library works on the device memory)
     !$omp target data use_device_addr(x)
     call MPI_AllReduce(MPI_IN_PLACE,x,n,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
     !$omp end target data
 #else
-    ! (through host memory)
     if (contributes) then
       call device_update_from(x, int(n,c_int64_t))
     else
@@ -405,8 +394,7 @@ end subroutine gmres2_driver
   end subroutine sum_over_ranks_device
 
 
-!> Matrix-vector product y = A x for vectors on the device (block CSR matrix, x and y are mapped).
-!! The rows of this rank are computed on the device, the rows of the other ranks are received.
+!> Matrix-vector product y = A x for vectors on the device (block CSR matrix)
   subroutine bcsr_matv_device(a_mat, n_glob, x, y, counts, displs)
     use data_structure,  only: type_SP_MATRIX
     implicit none
@@ -415,7 +403,7 @@ end subroutine gmres2_driver
     integer,      intent(in)    :: n_glob
     real(kind=8), intent(in)    :: x(n_glob)
     real(kind=8), intent(inout) :: y(n_glob)
-    integer,      intent(in)    :: counts(:), displs(:)   !< number of rows and first row (zero-based) of every rank
+    integer,      intent(in)    :: counts(:), displs(:)   !< number of rows and first row (zero-based) of each rank
 
     integer                           :: i, j, ir, jc
     integer                           :: ierr, my_id
@@ -460,12 +448,11 @@ end subroutine gmres2_driver
     enddo
 
 #if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
-    ! (the MPI library works on the device memory)
     !$omp target data use_device_addr(y)
     call MPI_Allgatherv(MPI_IN_PLACE,0,MPI_DATATYPE_NULL,y,counts,displs,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
     !$omp end target data
 #else
-    ! (through host memory: the rows of this rank to the host, the rows of the others to the device)
+    ! --- Copy the local rows to the host and the received rows to the device
     n_before = index_offset
     n_after  = n_glob - index_offset - n_local
     if (n_local .gt. 0) call device_update_from(y(index_offset+1:index_offset+n_local), int(n_local,c_int64_t))

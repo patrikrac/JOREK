@@ -1,8 +1,4 @@
-!> Vector operations of the Krylov solvers, on the host (BLAS) or on the device (OpenMP target).
-!!
-!! With on_device the arrays are mapped to the device (see mod_device_arrays) and the operation
-!! works on the device copies: nothing passes through host memory except the small coefficient
-!! vectors. Without USE_GPU the device variants are plain loops on the host.
+!> Vector operations of the Krylov solvers on the host (BLAS) or, for mapped arrays, on the device
 module mod_krylov_vectors
 
   implicit none

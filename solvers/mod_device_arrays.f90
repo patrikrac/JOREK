@@ -1,9 +1,7 @@
-!> Host arrays with a copy on the device (OpenMP target): mapping, updates, device addresses and
-!! elementary device kernels for libraries that work on device memory.
+!> Mapping, updates and device addresses of arrays on the device (OpenMP target).
 !!
-!! All routines take the array with explicit shape, so that only its data is passed and mapped
-!! (no array descriptor, no enclosing derived type). Without USE_GPU nothing is mapped, the device
-!! address is the host address and the kernels run on the host.
+!! The arrays have explicit shape, so that only their data is mapped (no descriptor).
+!! Without USE_GPU all routines work on the host arrays.
 module mod_device_arrays
   use iso_c_binding
 
@@ -13,7 +11,7 @@ module mod_device_arrays
   public :: device_enter, device_exit, device_update_to, device_update_from, device_loc
   public :: device_copy, device_divide
 
-  !> Map an array to the device (copy: with its values; otherwise the device copy is undefined)
+  !> Map an array to the device (copy: transfer its values)
   interface device_enter
     module procedure device_enter_r8, device_enter_i4, device_enter_i8
   end interface device_enter
@@ -158,7 +156,7 @@ module mod_device_arrays
 #endif
   end function device_loc_i8
 
-  !> y = x on the device (both arrays are mapped)
+  !> y = x (mapped arrays)
   subroutine device_copy(n, x, y)
     integer(kind=c_int64_t), intent(in)    :: n
     real(kind=c_double),     intent(in)    :: x(n)
@@ -172,7 +170,7 @@ module mod_device_arrays
     enddo
   end subroutine device_copy
 
-  !> z = x / y on the device (all arrays are mapped)
+  !> z = x / y (mapped arrays)
   subroutine device_divide(n, x, y, z)
     integer(kind=c_int64_t), intent(in)    :: n
     real(kind=c_double),     intent(in)    :: x(n), y(n)

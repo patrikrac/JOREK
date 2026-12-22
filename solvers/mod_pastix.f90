@@ -19,7 +19,7 @@ module mod_pastix
 
     integer                                      :: verb = 1                      !< flag for logfile printout (0: no printout)
 
-    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix in the form passed to PaStiX (kept until it is factorized)
+    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix passed to PaStiX
 
   contains
     procedure :: prepare             => pastix_prepare
@@ -120,7 +120,7 @@ module mod_pastix
     type(type_RHS),            intent(inout) :: rhs_vec
     integer,                   intent(in)    :: tag
 
-    type(type_SP_MATRIX) :: new_mat   ! (default values of a matrix structure)
+    type(type_SP_MATRIX) :: new_mat
 
     self%rhs_val => rhs_vec%val
 
@@ -329,7 +329,7 @@ module mod_pastix
     implicit none
 
     class(type_PASTIX_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< not used, see pastix_prepare
 
     call ptx_analyze(self%pastix_data, self%spm)
     return
@@ -366,7 +366,7 @@ module mod_pastix
     implicit none
 
     class(type_PASTIX_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< not used, see pastix_prepare
 
     call ptx_factorize(self%pastix_data, self%spm)
 
@@ -477,7 +477,7 @@ module mod_pastix
     real(kind=8), dimension(:), pointer          :: solution_scaling => Null()    !< matrix column scaling to be applied to solution vector
     logical                                      :: scaled      = .false.
 
-    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix in the form passed to PaStiX (kept until it is factorized)
+    type(type_SP_MATRIX)                         :: ac_mat                        !< matrix passed to PaStiX
 
     integer(kind=int_all), dimension(:), pointer :: irn => Null()
     integer(kind=int_all), dimension(:), pointer :: jcn => Null()
@@ -532,7 +532,7 @@ module mod_pastix
     type(type_RHS),            intent(inout) :: rhs_vec
     integer,                   intent(in)    :: tag
 
-    type(type_SP_MATRIX) :: new_mat   ! (default values of a matrix structure)
+    type(type_SP_MATRIX) :: new_mat
 
     self%rhs_val => rhs_vec%val
 
@@ -794,7 +794,7 @@ module mod_pastix
     implicit none
 
     class(type_PASTIX_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< not used, see pastix_prepare
 
     self%iparm(IPARM_DOF_NBR) = self%block_size
     self%iparm(IPARM_THREAD_NBR) = self%nthrd
@@ -817,7 +817,7 @@ module mod_pastix
     implicit none
 
     class(type_PASTIX_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< (not used: the matrix was set in pastix_prepare)
+    type(type_SP_MATRIX),      intent(inout) :: a_mat   !< not used, see pastix_prepare
 
     self%iparm(IPARM_START_TASK) = API_TASK_NUMFACT
     self%iparm(IPARM_END_TASK)   = API_TASK_NUMFACT

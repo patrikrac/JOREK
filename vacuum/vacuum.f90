@@ -2,12 +2,13 @@
 !!
 !! @see vacuum_response, vacuum_equilibrium
 module vacuum
+#include "mod_parameters.h"
   use mod_parameters, only: var_zj, var_psi
   use phys_module, only: rst_hdf5_version, freeb_change_indices
   
   implicit none
 
-  !$omp declare target (current_FB_fact, sr)
+  !$omp declare target (current_FB_fact, freebound_tor)
   
   !> @name General parameters
   logical, parameter  :: vacuum_debug          = .false. !< Enable additional output and tests
@@ -146,6 +147,7 @@ module vacuum
   end type t_starwall_response
   
   type(t_starwall_response) :: sr              !< STARWALL response
+  logical             :: freebound_tor(n_tor) = .false.  !< Is a STARWALL response provided for a toroidal harmonic?
   
   !> Coil current specification.
   type :: t_coil_curr_input
@@ -528,6 +530,7 @@ module vacuum
     sr%ntri_w = 0
     sr%n_tor_sr  = 0
     sr%n_tor0 = 0
+    call set_freebound_harmonics()
 
     do i=1, MAX_COILS
       if ( (my_id == 0) .and. (pf_coils(i)%pert > 0) .and. ( pf_coils(i)%pert_start_time>1.d30 ) ) then
@@ -539,6 +542,26 @@ module vacuum
   
   
   
+  !> Set the flags used by is_freebound, on the host and on the device. Required after each change of sr%i_tor.
+  subroutine set_freebound_harmonics()
+
+    implicit none
+
+    ! --- Local variables
+    integer :: i
+
+    freebound_tor(:) = .false.
+    do i = 1, sr%n_tor_sr
+      freebound_tor(sr%i_tor(i)) = .true.
+    end do
+#ifdef USE_GPU
+    !$omp target update to(freebound_tor)
+#endif
+
+  end subroutine set_freebound_harmonics
+
+
+
   !> Allows to decide if free- or fixed-boundary conditions apply for a certain combination of
   !! toroidal harmonic i_tor and variable i_var. This is important, as the STARWALL response
   !! must not be provided for all toroidal modes and fixed boundary conditions remain implemented
@@ -551,19 +574,11 @@ module vacuum
     integer, intent(in) :: i_tor
     integer, intent(in) :: i_var
     
-    ! --- Local variables
-    integer :: i
-
     !$omp declare target
     
-    ! --- Free boundary conditions only if STARWALL response provided for this toroidal harmonic
-    is_freebound = .false.
-    do i = 1, sr%n_tor_sr
-      is_freebound = is_freebound .or. ( i_tor == sr%i_tor(i) )
-    end do
-    
-    ! --- Free boundary conditions only for certain variables
-    is_freebound = is_freebound .and. ( (i_var == var_zj) .or. (i_var == var_psi) )
+    ! --- Free boundary conditions only if STARWALL response provided for this toroidal harmonic,
+    !     and only for certain variables
+    is_freebound = freebound_tor(i_tor) .and. ( (i_var == var_zj) .or. (i_var == var_psi) )
     
   end function is_freebound
   

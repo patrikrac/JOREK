@@ -213,8 +213,8 @@ enddo ! loop over iv
 end subroutine transform_basis_for_axis_element
 
 
-!> Transpose Ptrans of the basis change of the degrees of freedom of vertex iv of element ielm at the axis
-!! (identity unless iv is an axis vertex of the element): the new degrees of freedom are value, d/dR, d/dZ.
+!> Transposed transformation matrix of the degrees of freedom of vertex iv at the axis (identity elsewhere).
+!! The new degrees of freedom are value, d/dR and d/dZ.
 subroutine axis_vertex_basis(node, ielm, iv, Ptrans)
 use data_structure, only: type_node
 use phys_module
@@ -265,15 +265,13 @@ end if
 end subroutine axis_vertex_basis
 
 
-!> Axis treatment of the matrix construction (assembly tables): for each local element with an axis node,
-!! the basis change of each vertex (axis_vertex_basis) and whether it differs from the identity; copied to
-!! the device on the GPU path.
+!> Set the axis transformation matrices of the local elements in the assembly tables
 subroutine init_axis_basis(local_elms, n_elms, tables)
   use data_structure
   use nodes_elements, only: node_list, element_list
   implicit none
 
-  integer, dimension(:), pointer                :: local_elms   !< local elements (local_elms_grouped)
+  integer, dimension(:), pointer                :: local_elms   !< local elements
   integer,                        intent(in)    :: n_elms
   type(type_assembly_tables),     intent(inout) :: tables
 
@@ -319,11 +317,8 @@ subroutine init_axis_basis(local_elms, n_elms, tables)
 end subroutine init_axis_basis
 
 
-!> Axis basis change T of the plane matrices of a batch (host and device), ELM <- T ELM T^T, RHS <- T RHS,
-!! on every plane and kind before the projection, for the vertices of the axis elements with a basis change
-!! (tables of init_axis_basis; batch local_elms_grouped(batch_start+1 : batch_start+n_batch_elms)). T acts on
-!! the degrees of a vertex only, so it commutes with the projection and keeps every block (r, c) within
-!! itself: only the filled blocks are transformed.
+!> Transform the plane matrices and right-hand sides of the axis elements of a batch to the new degrees of
+!! freedom, ELM <- T ELM T^T, RHS <- T RHS (T: see init_axis_basis)
 subroutine axis_basis_change_planes(n_batch_elms, max_batch_size, batch_start, n_elms, axis_slot, n_axis, &
                                     axis_basis, axis_vertex, filled, ELM_plane, RHS_plane)
   use mod_parameters, only: n_var, n_kind, n_kind_rhs
@@ -350,7 +345,7 @@ subroutine axis_basis_change_planes(n_batch_elms, max_batch_size, batch_start, n
     slot = axis_slot(batch_start + ife)
     if (slot == 0) cycle
 
-    ! --- Rows: T x for the degrees x of every (vertex, variable) group g, in each column j
+    ! --- Rows of the matrix
 #ifdef USE_GPU
     !$omp parallel do collapse(3) private(iv, r, c, first)
 #endif
@@ -368,7 +363,7 @@ subroutine axis_basis_change_planes(n_batch_elms, max_batch_size, batch_start, n
       end do
     end do
 
-    ! --- Right-hand sides: T x
+    ! --- Right-hand sides
 #ifdef USE_GPU
     !$omp parallel do private(iv, r, first)
 #endif
@@ -382,7 +377,7 @@ subroutine axis_basis_change_planes(n_batch_elms, max_batch_size, batch_start, n
       end do
     end do
 
-    ! --- Columns: x T^T for the degrees x of every group g, in each row i (after the rows: (T ELM) T^T)
+    ! --- Columns of the matrix
 #ifdef USE_GPU
     !$omp parallel do collapse(3) private(iv, r, c, first)
 #endif
@@ -407,8 +402,7 @@ subroutine axis_basis_change_planes(n_batch_elms, max_batch_size, batch_start, n
 end subroutine axis_basis_change_planes
 
 
-!> x <- T x on every plane for the degrees io = 1..n_degrees of one vertex and variable, the plane series
-!! E(:, 1 + step*(io-1)): rows of a plane matrix or right-hand side (step n_var), columns (step n_var*nb)
+!> Apply T to the degrees of freedom of one vertex and variable, stored with stride step, on all planes
 subroutine basis_change_degrees(E, step, T)
   implicit none
 #ifdef USE_GPU

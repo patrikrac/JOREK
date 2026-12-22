@@ -39,7 +39,7 @@ enddo
 if (.not.found_index) then
 
 #ifdef USE_GPU
-  ! No I/O in device code: return the sentinel 0, the caller skips the block.
+  ! No I/O in device code: 0 indicates that the block was not found
   ijA_position = 0
 #else
   write(*,*) ' FATAL locate_irn_jcn : index not found ',index_node1,index_node2

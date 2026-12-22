@@ -252,7 +252,7 @@ do i=1, group_size(ib) !=== do elements
       R_center = node_list%node(inode3)%x(1,1,1)
       Z_center = node_list%node(inode3)%x(1,1,2)
 
-      ! (componentwise: array constructors make heap temporaries in device code, which exhaust the device heap)
+      ! componentwise: array constructors allocate heap temporaries in device code
       normal_direction(1) = R_mid - R_center
       normal_direction(2) = Z_mid - Z_center
       normal_direction    = normal_direction / sqrt(normal_direction(1)**2 + normal_direction(2)**2)

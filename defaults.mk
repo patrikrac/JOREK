@@ -245,7 +245,9 @@ ifeq (1, $(USE_GPU))
     # -fopenmp-targets is the spelling both ifx and icx accept (ifx reads -qopenmp-targets as plain -qopenmp)
     FLAGS += -fiopenmp -fopenmp-targets=spir64
   else ifeq ($(COMPILER_FAMILY), nvidia)
-    FLAGS += -mp=gpu -Minfo=mp -gpu=cc90
+    # Compute capability of the GPU: cc90 (H100), cc80 (A100)
+    GPU_ARCH ?= cc90
+    FLAGS += -mp=gpu -Minfo=mp -gpu=$(GPU_ARCH)
     ifeq (1, $(USE_CUSPARSE))
       FLAGS += -cudalib=cufft,cusparse
     else

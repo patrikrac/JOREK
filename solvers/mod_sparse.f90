@@ -84,7 +84,7 @@ module mod_sparse
       device_id = omp_get_default_device()
 #endif
 
-    ! Direct solver of the selected library (solves the system, or the preconditioner blocks)
+    ! Direct solver for the full system or the preconditioner blocks
     call solver%set_direct_solver()
 
     if (.not.solver%iterative) then
@@ -113,10 +113,10 @@ module mod_sparse
 
       if (solver%direct%takes_matrix_arrays()) then
 #ifdef USE_GPU
-        ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
+        ! STRUMPACK and PaStiX deallocate the matrix arrays: remove the device copies first
         !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
 #endif
-        ! (the solver takes over the matrix arrays: the next construct_matrix allocates them again)
+        ! construct_matrix allocates the arrays again
         a_mat%allocated = .false.
       endif
 
@@ -164,7 +164,7 @@ module mod_sparse
 
 ! Finding PC solution
       if (.not.solver%solve_only) then
-        ! (the factors of the previous factorization are not needed while the new matrix is built)
+        ! free the old factors before the new matrix is built
         call solver%direct%release_factors()
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_extract_0)
@@ -228,7 +228,7 @@ module mod_sparse
 
 # ifdef USE_GPU
       if (solver%gpu .and. .not. a_mat%device_mapped) then
-            ! (matrix built on the host: the device copy for the matrix-vector product needs its values)
+            ! matrix built on the host: copy it to the device for the matrix-vector product
             !$omp target enter data map(to: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 

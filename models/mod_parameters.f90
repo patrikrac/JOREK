@@ -5,7 +5,7 @@ use mod_model_settings
 
 implicit none
 
-! --- Toroidal kinds of the plane matrices of the fluid element matrices (models/mod_elt_matrix_contract.f90)
+! --- Kinds of toroidal derivatives in the plane matrices (see mod_elt_matrix_contract)
 integer, parameter :: n_kind     = 5   !< matrix terms: no d/dphi, d/dphi on trial, test, both, d2/dphi2 on trial
 integer, parameter :: n_kind_rhs = 2   !< right-hand-side terms: no d/dphi, d/dphi on the test function
 

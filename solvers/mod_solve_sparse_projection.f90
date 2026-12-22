@@ -45,7 +45,6 @@ module mod_solve_sparse_projection
       if (verbose) tag = 0
       if (verbose) write(*,*) "Solving projection using direct solver"
 
-      ! Direct solver of the selected library (with the equilibrium and projection flags of the solver)
       call solver%set_direct_solver()
 
       if (verbose) write(*,*) "Using ", trim(library_name(solver%direct_library)), " solver"

@@ -10,8 +10,7 @@ module phys_module
 
   implicit none
   
-  ! Target declarations for GPU offloading. They are unconditional: without offloading they have no
-  ! effect, and the host build then checks the same declare-target rules as the device build.
+  ! Target declarations for GPU offloading (no effect without offloading)
 
   ! Variables referenced from construct_matrix_global
   !$omp declare target (n_wall_blocks, n_tor_fft_thresh,grid_to_wall, bc_natural_open, keep_n0_const)
@@ -29,7 +28,7 @@ module phys_module
   !$omp declare target (ZK_i_perp, num_zk_perp_x, num_zk_perp_y, num_zk_perp_len) 
   !$omp declare target (num_zk_e_perp_x, num_zk_i_perp_x, num_zk_e_perp_y, num_zk_i_perp_y, num_zk_e_perp_len, num_zk_i_perp_len) 
   !$omp declare target (xpoint, xcase)
-  ! (private-region, pinch and background-impurity terms of the diffusivities/radiation called in the kernels)
+  ! private region, pinch and background impurity terms
   !$omp declare target (D_perp_pri, D_perp_pri_z0, D_perp_pri_width, ZK_perp_pri, ZK_perp_pri_z0, ZK_perp_pri_width)
   !$omp declare target (ZK_i_perp_pri, ZK_i_perp_pri_z0, ZK_i_perp_pri_width, ZK_e_perp_pri, ZK_e_perp_pri_z0, ZK_e_perp_pri_width)
   !$omp declare target (num_v_pinch, V_pinch_gauss, V_pinch_psin, V_pinch_sig, num_v_pinch_len, num_v_pinch_x, num_v_pinch_y)
@@ -38,8 +37,7 @@ module phys_module
   ! Dependence in corr_neg
   !$omp declare target (T_min_neg, corr_neg_temp_coef)
 
-  ! Referenced by the weak form of the fluid models (point_coefficients in models/model*/mod_elt_matrix_fft.f90,
-  ! a device routine). gpu_update_phys_module (core/mod_gpu.f90) has to update every one of them.
+  ! Used in point_coefficients (mod_elt_matrix_fft.f90); each variable must be updated in gpu_update_phys_module
   !$omp declare target (bootstrap, NEO, tauIC, Wdia, thermalization, use_sc, use_pellet, energy_teleported)
   !$omp declare target (implicit_heat_source, constant_imp_source, normalized_velocity_profile, delta_n_convection)
   !$omp declare target (visco_old_setup, visco_heating, visco_par, visco_par_num, visco_par_par, visco_par_heating)
@@ -565,7 +563,7 @@ module phys_module
 
   
   !$omp declare target (using_spi, spi_tor_rot, spi_num_vol, n_spi, n_spi_tot, ns_radius_ratio, ns_radius_min, n_inj, n_adas)
-  !$omp declare target(imp_adas, imp_cor, pellets)
+  !$omp declare target(pellets)
 
   !> @name Shattered Pellet Injection related input parameters
   ! Note that the SPI share many of the MGI parameters. The code should return to simple MGI upon using_spi = false

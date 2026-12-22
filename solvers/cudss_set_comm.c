@@ -1,12 +1,11 @@
-// Communicator of the cuDSS solver in its distributed (multi-GPU multi-node) mode.
-// cuDSS takes the address of a C communicator and keeps it: the communicator of the Fortran
-// side is converted here and stored on the heap until cudss_free_comm is called.
+// Communicator of the distributed cuDSS solver. cuDSS keeps the address of the C communicator,
+// which is therefore stored on the heap until cudss_free_comm is called.
 #ifdef USE_CUDSS
 #include <stdlib.h>
 #include <mpi.h>
 #include "cudss.h"
 
-// Set the communicator for host and device buffers (comm_c is returned for cudss_free_comm)
+// Set the communicator for host and device buffers
 void cudss_set_comm(cudssHandle_t handle, cudssData_t data, MPI_Fint *comm_f, void **comm_c, int *status) {
 
   MPI_Comm *comm = (MPI_Comm *)malloc(sizeof(MPI_Comm));

@@ -33,6 +33,5 @@ module constants
   integer, parameter :: DOUBLE_NULL           = 3
   integer, parameter :: SYMMETRIC_XPOINT      = 100  ! Used for grid construction purposes; do not use as value for xcase in the input file!
 
-  ! No declare target here: named constants are not variables, device code uses them directly.
 
 end module constants

@@ -114,9 +114,8 @@ module mod_strumpack
 
   contains
 
-    !> Centralize the matrix where needed (it is distributed again by rows in strumpack_set_mat),
-    !! create the STRUMPACK instance on the first call and pass the matrix to it.
-    !! STRUMPACK copies the values into its own permuted matrix: the matrix arrays are freed here.
+    !> Pass the matrix to STRUMPACK and free the matrix arrays. The STRUMPACK instance is created
+    !! on the first call.
     subroutine strumpack_prepare(self, a_mat, rhs_vec, tag)
       use tr_module
       use mod_clock
@@ -175,7 +174,7 @@ module mod_strumpack
 
     end subroutine strumpack_prepare
 
-    !> Free the factors of the previous factorization (before the next matrix is built)
+    !> Free the factors of the previous factorization
     subroutine strumpack_release_factors(self)
       implicit none
 
@@ -430,7 +429,7 @@ module mod_strumpack
       implicit none
 
       class(type_STRUMPACK_SOLVER), intent(inout) :: self
-      type(type_SP_MATRIX),         intent(inout) :: a_mat   !< (not used: the matrix was set in strumpack_prepare)
+      type(type_SP_MATRIX),         intent(inout) :: a_mat   !< not used, see strumpack_prepare
       integer ierr
 
       call spk_reord(self%sscp,self%comm)
@@ -447,7 +446,7 @@ module mod_strumpack
       implicit none
 
       class(type_STRUMPACK_SOLVER), intent(inout) :: self
-      type(type_SP_MATRIX),         intent(inout) :: a_mat   !< (not used: the matrix was set in strumpack_prepare)
+      type(type_SP_MATRIX),         intent(inout) :: a_mat   !< not used, see strumpack_prepare
       integer ierr
 
       call spk_fact(self%sscp,self%comm)

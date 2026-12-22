@@ -75,10 +75,7 @@ contains
 
     if (.not.pc%structured) call set_pc_structure(pc,a_mat)
 
-! --- The pattern of the PC matrices (row and column indices) and the entries of the global matrix
-! --- that go into them depend on the matrix structure only: they are distributed once. As long as
-! --- the solver leaves the index arrays in place (some solvers free the matrix they are given), an
-! --- update only distributes the values.
+! --- Only distribute the values if the pattern of the PC matrices is available (some solvers free irn and jcn)
     values_only = pc%pattern_valid .and. (a_mat%nnz .eq. pc%nnz_pattern) &
                   .and. associated(pc%mat%val) .and. associated(pc%mat%irn) .and. associated(pc%mat%jcn)
     call MPI_Allreduce(values_only, values_only_all, 1, MPI_LOGICAL, MPI_LAND, a_mat%comm, ierr)
@@ -89,7 +86,7 @@ contains
     if (.not.associated(pc%mat%irn)) allocate(pc%mat%irn(pc%mat%nnz))
     if (.not.associated(pc%mat%jcn)) allocate(pc%mat%jcn(pc%mat%nnz))
 
-! --- Entries sent by this rank (position in the global matrix), recorded with the pattern
+! --- Global matrix entries sent by this rank
     if (.not.associated(pc%send_index)) then
       allocate(pc%send_start(pc%nsplit))
       pc%send_start(1) = 0
@@ -111,89 +108,87 @@ contains
 
       if (values_only) then
 
-      ! (the values are collected where the matrix is: on the device only the entries of the PC
-      !  matrices are copied to the host, not the whole matrix)
         call gather_matrix_values(pc, a_mat, send_offset, ibufsize, Asnd_buffer)
 
       else
 
 #ifdef USE_GPU
-      ! (only the values: construct_matrix writes irn and jcn on the host and copies them to the device)
-      !$omp target update from(a_mat%val(i0:i1))
+        ! irn and jcn are set on the host
+        !$omp target update from(a_mat%val(i0:i1))
 #endif
 
-      allocate(isnd_buffer(ibufsize))
-      allocate(jsnd_buffer(ibufsize))
+        allocate(isnd_buffer(ibufsize))
+        allocate(jsnd_buffer(ibufsize))
 
-      call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
+        call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
 
-    ! prepare data to be distributed from the current rank
-      indx(1) = 0 ! starting index for a particular destination rank
-      do i = 2, n_mpi
-        indx(i) = indx(i-1) + pc%send_counts(isplit,i-1)
-      enddo
-
-      if (pc%autodistribute_modes) then
-
-        do i = i0, i1
-          !i_loc = i - i0 + 1
-          n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1)/2
-          n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1)/2
-          if (n_i .eq. n_j) then
-            j = n_i + 1
-            ji = pc%rank_range(j)
-            if (distribute_row) then
-              nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
-            elseif (distribute_col) then
-              nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
-            endif
-            indx(ji) = indx(ji) + 1
-            Asnd_buffer(indx(ji)) = a_mat%val(i)
-            isnd_buffer(indx(ji)) = a_mat%irn(i)
-            jsnd_buffer(indx(ji)) = a_mat%jcn(i)
-            pc%send_index(send_offset + indx(ji)) = i
-          endif
+        ! prepare data to be distributed from the current rank
+        indx(1) = 0 ! starting index for a particular destination rank
+        do i = 2, n_mpi
+          indx(i) = indx(i-1) + pc%send_counts(isplit,i-1)
         enddo
 
-      else
+        if (pc%autodistribute_modes) then
 
-  !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
-        do i = i0,i1
-          !i_loc = i - i0 + 1
-          n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
-          n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+          do i = i0, i1
+            !i_loc = i - i0 + 1
+            n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1)/2
+            n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1)/2
+            if (n_i .eq. n_j) then
+              j = n_i + 1
+              ji = pc%rank_range(j)
+              if (distribute_row) then
+                nr = pc%ranks_per_family(j)
+                ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+              elseif (distribute_col) then
+                nr = pc%ranks_per_family(j)
+                ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
+              endif
+              indx(ji) = indx(ji) + 1
+              Asnd_buffer(indx(ji)) = a_mat%val(i)
+              isnd_buffer(indx(ji)) = a_mat%irn(i)
+              jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+              pc%send_index(send_offset + indx(ji)) = i
+            endif
+          enddo
 
-          do j = 1, pc%n_mode_families
-            nm = pc%modes_per_family(j) ! number of modes per j-th family
-            do k = 1, nm
-              kmode = pc%mode_families_modes(j,k)
-              do l = 1, nm
-                lmode = pc%mode_families_modes(j,l)
-                if ((n_i.eq.kmode).and.(n_j.eq.lmode)) then
-                  ji = pc%rank_range(j)
-                  if (distribute_row) then
-                    nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%irn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
-                  elseif (distribute_col) then
-                    nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+        else
+
+          !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
+          do i = i0,i1
+            !i_loc = i - i0 + 1
+            n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
+            n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+
+            do j = 1, pc%n_mode_families
+              nm = pc%modes_per_family(j) ! number of modes per j-th family
+              do k = 1, nm
+                kmode = pc%mode_families_modes(j,k)
+                do l = 1, nm
+                  lmode = pc%mode_families_modes(j,l)
+                  if ((n_i.eq.kmode).and.(n_j.eq.lmode)) then
+                    ji = pc%rank_range(j)
+                    if (distribute_row) then
+                      nr = pc%ranks_per_family(j)
+                      ji =  ji + min((a_mat%irn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    elseif (distribute_col) then
+                      nr = pc%ranks_per_family(j)
+                      ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    endif
+                    indx(ji) = indx(ji) + 1
+                    Asnd_buffer(indx(ji)) = a_mat%val(i)
+                    isnd_buffer(indx(ji)) = a_mat%irn(i)
+                    jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+                    pc%send_index(send_offset + indx(ji)) = i
                   endif
-                  indx(ji) = indx(ji) + 1
-                  Asnd_buffer(indx(ji)) = a_mat%val(i)
-                  isnd_buffer(indx(ji)) = a_mat%irn(i)
-                  jsnd_buffer(indx(ji)) = a_mat%jcn(i)
-                  pc%send_index(send_offset + indx(ji)) = i
-                endif
+                enddo
               enddo
             enddo
           enddo
-        enddo
 
-      endif
+        endif
 
-      endif ! (values only, or values and pattern)
+      endif ! values_only
 
 
       allocate(Arcv_buffer(sum(pc%recv_counts(isplit,1:n_mpi))))
@@ -240,28 +235,28 @@ contains
 
 ! --- Change indices of the local matrices to local indices
 !$omp do private(i,j,n_i,n_j)
-    do i=1,pc%mat%nnz
-      n_i = mod(pc%mat%irn(i)-Int1,n_tor_int) + 1
-      do j=1, pc%mode_set_n
-        if (n_i.eq.pc%mode_set(j)) then
-          pc%mat%irn(i) = int((pc%mat%irn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
-          exit
-        endif
+      do i=1,pc%mat%nnz
+        n_i = mod(pc%mat%irn(i)-Int1,n_tor_int) + 1
+        do j=1, pc%mode_set_n
+          if (n_i.eq.pc%mode_set(j)) then
+            pc%mat%irn(i) = int((pc%mat%irn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
+            exit
+          endif
+        enddo
+
+        n_j = mod(pc%mat%jcn(i)-Int1,n_tor_int) + 1
+        do j=1, pc%mode_set_n
+          if (n_j.eq.pc%mode_set(j)) then
+            pc%mat%jcn(i) = int((pc%mat%jcn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
+            exit
+          endif
+        enddo
       enddo
 
-      n_j = mod(pc%mat%jcn(i)-Int1,n_tor_int) + 1
-      do j=1, pc%mode_set_n
-        if (n_j.eq.pc%mode_set(j)) then
-          pc%mat%jcn(i) = int((pc%mat%jcn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
-          exit
-        endif
-      enddo
-    enddo
+      pc%pattern_valid = .true.
+      pc%nnz_pattern   = a_mat%nnz
 
-    pc%pattern_valid = .true.
-    pc%nnz_pattern   = a_mat%nnz
-
-    endif ! (pattern distributed)
+    endif ! .not. values_only
 
     call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
 !    write(*,*) "PC row range:", pc%my_id, minval(pc%mat%irn(1:pc%mat%nnz)), maxval(pc%mat%irn(1:pc%mat%nnz))
@@ -270,9 +265,7 @@ contains
 
   end subroutine update_pc_mat
 
-  !> Values of the entries of the global matrix that this rank sends to the PC matrices in one
-  !! communication split (entries send_offset+1, ..., send_offset+n_send of pc%send_index).
-  !! If the matrix lives on the device they are collected there and only they are copied to the host.
+  !> Collect the global matrix values sent to the PC matrices in one communication split
   subroutine gather_matrix_values(pc, a_mat, send_offset, n_send, buffer)
     use iso_c_binding,     only: c_int64_t
     use data_structure,    only: type_SP_MATRIX, type_PRECOND
@@ -302,8 +295,7 @@ contains
 
   end subroutine gather_matrix_values
 
-  !> buffer(k) = val(index(k)); on the device (index and val are mapped, buffer is copied back)
-  !! or on the host
+  !> buffer(k) = val(index(k)) on the host or on the device (index and val are mapped)
   subroutine gather_values(n_send, index, nnz, val, on_device, buffer)
     implicit none
 
@@ -497,7 +489,7 @@ use mod_parameters, only: n_var
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
 
-    ! (irn and jcn are valid on the host also on the GPU path: construct_matrix writes them there)
+    ! irn and jcn are also valid on the host
     distribute_row = pc%mat%row_distributed.and.(.not.pc%mat%col_distributed)
     distribute_col = pc%mat%col_distributed.and.(.not.pc%mat%row_distributed)
 

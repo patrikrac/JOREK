@@ -48,7 +48,7 @@ module mod_neutral_source
          psi,ns_psi,ns_grad_psi,ns_delta_minor_rad)
 
 #ifndef USE_GPU
-    ! To detect NaNs (no Fortran I/O in device code)
+    ! To detect NaNs (no I/O in device code)
     if (ns_shape /= ns_shape) then
        write(*,*) 'ERROR in mod_neutral_source: ns_shape = ', ns_shape
        stop

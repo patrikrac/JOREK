@@ -1,8 +1,7 @@
 module mod_boundary_matrix_open
   implicit none
 contains
-!> Natural (sheath) boundary terms of one element side: none in this model. Same interface as in model 600:
-!! contributions would be added to the plane matrix ELM_p and right-hand side RHS_p of the element.
+!> Natural (sheath) boundary conditions: not used in this model (same interface as model 600)
 subroutine boundary_matrix_open(vertex, direction, element, nodes, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
                                 psi_bnd, R_xpoint, Z_xpoint, ELM_p, RHS_p)
 #include "mod_parameters.h"

@@ -1,16 +1,11 @@
 !> Common interface of the sparse direct solver libraries (PaStiX, MUMPS, STRUMPACK, cuDSS).
 !!
-!! Every library extends type_DIRECT_SOLVER in its own module and provides the steps of a solve:
-!!
-!!   prepare    bring the matrix into the form the library needs (scaling, centralization or
-!!              distribution, conversion) and hand it over; initializes the library on the first call
+!! Each library extends type_DIRECT_SOLVER and provides the steps of a solve:
+!!   prepare    convert the matrix and pass it to the library (initializes the library on the first call)
 !!   analyze    ordering and symbolic factorization (once per matrix structure)
 !!   factorize  numerical factorization
-!!   solve      solution for a right-hand side on the host, in place
+!!   solve      in-place solution for a right-hand side on the host
 !!   finalize   free the library instance
-!!
-!! solve_all runs these steps in the common order. The rest of the code only works with the class:
-!! which library is behind it is decided once, where the object is allocated (mod_sparse_data).
 module mod_direct_solver
   use mod_integer_types
   use data_structure, only: type_SP_MATRIX, type_RHS
@@ -24,9 +19,9 @@ module mod_direct_solver
     integer :: comm        = 0          !< communicator over which the matrix is distributed
     logical :: initialized = .false.    !< the library instance exists
     logical :: analyzed    = .false.    !< the analysis of the current matrix structure is available
-    logical :: equilibrium = .false.    !< equilibrium system (duplicate entries in the sparse matrix)
+    logical :: equilibrium = .false.    !< equilibrium system (duplicate matrix entries)
     logical :: projection  = .false.    !< projection system (matrix on rank zero, multiple rhs)
-    logical :: refine      = .false.    !< iterative refinement of the solution (where the library offers it)
+    logical :: refine      = .false.    !< iterative refinement of the solution (if available)
   contains
     procedure(direct_prepare),  deferred :: prepare
     procedure(direct_matrix),   deferred :: analyze
@@ -78,7 +73,7 @@ module mod_direct_solver
   contains
 
   !> Solve a_mat x = rhs_vec with a direct solver; rhs_vec holds the solution on return.
-  !! With solve_only the existing factorization is used and the matrix is not touched.
+  !! With solve_only the existing factorization is used.
   subroutine direct_solve_all(self, a_mat, rhs_vec, solve_only, tag)
     use mpi_mod
     use mod_clock
@@ -131,9 +126,7 @@ module mod_direct_solver
   end subroutine direct_solve_all
 
 
-  !> Solve for a right-hand side that lives on the device (rhs_vec%val is mapped); the device copy
-  !! holds the solution on return. A library that solves on the host takes the vector through host
-  !! memory; a library with its factors on the device overrides this.
+  !> Solve for a right-hand side on the device (rhs_vec%val is mapped). Default: solve on the host.
   subroutine direct_solve_device_on_host(self, rhs_vec)
     class(type_DIRECT_SOLVER), intent(inout) :: self
     type(type_RHS),            intent(inout) :: rhs_vec
@@ -151,24 +144,23 @@ module mod_direct_solver
   end subroutine direct_solve_device_on_host
 
 
-  !> Free what the library does not need of the matrix after the factorization (default: nothing)
+  !> Free matrix data that is not needed after the factorization (default: nothing)
   subroutine direct_release_matrix_none(self, a_mat)
     class(type_DIRECT_SOLVER), intent(inout) :: self
     type(type_SP_MATRIX),      intent(inout) :: a_mat
   end subroutine direct_release_matrix_none
 
 
-  !> Free the factors before the matrix of the next factorization is built (default: the library
-  !! replaces them itself)
+  !> Free the factors before the next matrix is built (default: nothing)
   subroutine direct_release_factors_none(self)
     class(type_DIRECT_SOLVER), intent(inout) :: self
   end subroutine direct_release_factors_none
 
 
   !> Default of the library properties:
-  !!   pc_row_distributed   the preconditioner matrix has to be distributed by rows among the ranks
-  !!   pc_col_distributed   the preconditioner matrix has to be distributed by columns
-  !!   takes_matrix_arrays  the library frees or re-points irn/jcn/val of the matrix it is given
+  !!   pc_row_distributed   preconditioner matrix distributed by rows
+  !!   pc_col_distributed   preconditioner matrix distributed by columns
+  !!   takes_matrix_arrays  the library frees irn, jcn and val of the input matrix
   logical function direct_false(self)
     class(type_DIRECT_SOLVER), intent(in) :: self
     direct_false = .false.

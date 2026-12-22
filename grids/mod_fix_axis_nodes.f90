@@ -24,10 +24,7 @@ subroutine fix_nodes_on_axis(node_list, element_list, local_elms, n_local_elms, 
 end subroutine fix_nodes_on_axis
 
 
-!> Sets the diagonal entries of the degrees dofs(:) of the local axis nodes, all variables and harmonics,
-!! to zbig. The entry positions are found on the host (node and element lists are host data); with
-!! USE_GPU the values are set in the device copy of a_mat%val, where the matrix is being built.
-!! (Their row and column indices are the diagonal ones of the matrix pattern.)
+!> Set the diagonal entries of the degrees of freedom dofs(:) of the axis nodes to zbig
 subroutine set_axis_diagonal(node_list, element_list, local_elms, n_local_elms, index_min, index_max, a_mat, &
                              dofs, zbig)
 
@@ -60,6 +57,10 @@ subroutine set_axis_diagonal(node_list, element_list, local_elms, n_local_elms, 
         index_node = node_list%node(inode)%index(dofs(id))
         if (index_node < index_min .or. index_node > index_max) cycle
         call locate_irn_jcn(index_node, index_node, index_min, index_max, ijA_position, a_mat)
+        if (ijA_position < 1) then
+          write(*,*) 'ERROR: set_axis_diagonal: diagonal block not in the matrix structure, node ', index_node
+          stop
+        end if
         do in = a_mat%i_tor_min, a_mat%i_tor_max
           do k = 1, n_var
             j = (k-1)*n_tor_local + in - a_mat%i_tor_min + 1          ! row (= column) in the node block

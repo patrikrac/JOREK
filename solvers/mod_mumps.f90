@@ -177,7 +177,7 @@ module mod_mumps
 
   end subroutine mumps_factorize
 
-  !> Solve for the right-hand side in rhs_vec (all right-hand sides for the projection system)
+  !> Solve for the right-hand side in rhs_vec
   subroutine mumps_solve(self,rhs_vec)
     use mod_integer_types
     use mpi_mod

@@ -8,16 +8,11 @@ implicit none
 real*8, parameter, private :: frozen_n0_diagonal = 1.d15   !< keep_n0_const: n = 0 diagonal entries
 
 #ifdef USE_GPU
-! --- Work buffers of the GPU path, kept between calls (host and device):
-!  - filled_batch: filled blocks of the plane matrices of a batch (contract_plane),
-!  - sheath terms (open_boundary_terms_gpu): the host work plane matrix and right-hand side (zero outside
-!    the call) and the packed blocks of the boundary elements of a batch; bnd_index(:, e) holds the position
-!    in the batch, the block size m, the offset in bnd_values (m x m block, then m right-hand side entries,
-!    n_plane values each) and the m plane-matrix rows of the block
-logical, allocatable, private :: filled_batch(:,:,:,:)
-real*8,  allocatable, private :: bnd_work_elm(:,:,:), bnd_work_rhs(:,:)
-integer, allocatable, private :: bnd_index(:,:)
-real*8,  allocatable, private :: bnd_values(:)
+! --- Work buffers of the GPU path, kept between calls
+logical, allocatable, private :: filled_batch(:,:,:,:)                    !< filled blocks of the plane matrices
+real*8,  allocatable, private :: bnd_work_elm(:,:,:), bnd_work_rhs(:,:)   !< sheath terms of one element (host)
+integer, allocatable, private :: bnd_index(:,:)                           !< batch element, size m, offset and rows of each block
+real*8,  allocatable, private :: bnd_values(:)                            !< packed m x m blocks and right-hand sides
 integer, parameter,   private :: bnd_ife = 1, bnd_size = 2, bnd_offset = 3, bnd_dof0 = 3   !< row r at bnd_dof0 + r
 integer, parameter,   private :: bnd_values_max = 2**25   !< values packed before a transfer (256 MB)
 #endif
@@ -25,10 +20,8 @@ integer, parameter,   private :: bnd_values_max = 2**25   !< values packed befor
 contains
 
 #ifndef USE_GPU
-  !> Contribution of the local element ife (= local_elms(ife), the element ielm) to the local rows of the
-  !! global matrix and right-hand side, with the buffers of the OpenMP thread omp_tid (host path): plane
-  !! matrices, sheath terms, axis basis change, Fourier transform, then per (vertex, degree) block of a
-  !! local row the projected entries in the thread's block buffer, added to val in a critical section.
+  !> Add the contribution of one element to the local rows of the global matrix and right-hand side
+  !! (host path; ife: index in local_elms, ielm: global element index)
   subroutine add_element_contribution(element, ife, ielm, omp_tid, xpoint2, xcase2, R_axis, Z_axis, psi_axis, &
                                       psi_bnd, R_xpoint, Z_xpoint, val, nnz, rhs_local, ng)
 #include "mod_parameters.h"
@@ -52,7 +45,7 @@ contains
     real*8,                intent(inout) :: val(nnz), rhs_local(ng)
 
     logical               :: filled(n_var, n_var, n_kind, 1)   !< filled blocks of the plane matrices
-    logical               :: touched(n_degrees, n_vertex_max)  !< (degree, vertex) pairs with sheath terms
+    logical               :: touched(n_degrees, n_vertex_max)  !< (degree, vertex) with sheath terms
     real*8                :: fmode((n_tor+1)/2), blk(n_tor, n_tor), rhs_h(n_tor)
     integer               :: a, b, r, c, k, m, row, n_frozen
     integer(kind=int_all) :: position, row0
@@ -63,7 +56,7 @@ contains
                             ts%ELM_plane, ts%RHS_plane, filled, ts%eq_g, ts%eq_s, ts%eq_t, ts%eq_p, ts%eq_ss,        &
                             ts%eq_st, ts%eq_tt, ts%delta_g, ts%delta_s, ts%delta_t, ielm)
 
-    ! --- Sheath boundary conditions at the targets (no toroidal derivative: kind p)
+    ! --- Sheath boundary conditions at the targets
     if (bc_natural_open) then
       touched = .false.
       call add_open_boundary_terms(element, ielm, node_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
@@ -79,7 +72,7 @@ contains
 
     call toroidal_dft(1, 1, filled, ts%ELM_plane, ts%RHS_plane)
 
-    ! --- Projection and assembly, one (vertex, degree) block of a local row at a time
+    ! --- Projection onto the toroidal harmonics and assembly
     call harmonic_mode_numbers(fmode)
     n_frozen = frozen_n0_variables()
     do a = 1, n_vd
@@ -120,7 +113,7 @@ contains
 #endif
 
 
-  !> Offset, in the (vertex, degree) block of val, of the entry (variable r, harmonic k) x (variable c, harmonic m)
+  !> Offset of the entry (variable r, harmonic k; variable c, harmonic m) in a block of the global matrix
   integer function block_offset(r, k, c, m)
     implicit none
 #ifdef USE_GPU
@@ -132,8 +125,8 @@ contains
   end function block_offset
 
 
-  !> Projected block of the plane-matrix entry (i, j) of batch element ife (plane_entry_block), with the
-  !! keep_n0_const diagonal for the n_frozen first variables
+  !> Harmonic block of the plane-matrix entry (i, j), with the n=0 diagonal of the first n_frozen variables
+  !! set to a large value (keep_n0_const)
   subroutine element_entry_block(i, j, ife, max_batch_size, n_frozen, filled, ELM_plane, fmode, blk)
     use mod_elt_matrix_contract, only : plane_entry_block
     implicit none
@@ -153,8 +146,7 @@ contains
   end subroutine element_entry_block
 
 
-  !> keep_n0_const: number of variables whose n = 0 component is frozen (all; with JECCD all but the last,
-  !! the ECCD current; none without keep_n0_const)
+  !> Number of variables with a frozen n=0 component (keep_n0_const; the ECCD current is never frozen)
   integer function frozen_n0_variables()
     use phys_module, only: keep_n0_const
     implicit none
@@ -169,10 +161,8 @@ contains
   end function frozen_n0_variables
 
 
-  !> Adds the natural (sheath) boundary terms of one element to its plane matrix and right-hand side of kind
-  !! p (host path for every element, GPU path on the host for a batch). boundary_matrix_open only adds to the
-  !! rows and columns of the degrees direction(:) at the two vertices of a boundary side; these (degree,
-  !! vertex) pairs are flagged in touched.
+  !> Add the natural (sheath) boundary terms of one element to its plane matrix and right-hand side.
+  !! The (degree, vertex) pairs that receive contributions are flagged in touched.
   subroutine add_open_boundary_terms(element, ielm, node_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
                                      R_xpoint, Z_xpoint, ELM_p, RHS_p, touched)
 #include "mod_parameters.h"
@@ -189,121 +179,125 @@ contains
     real*8,                intent(in)    :: R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint(2), Z_xpoint(2)
     real*8,                intent(inout) :: ELM_p(n_plane, n_vertex_max*n_degrees*n_var, n_vertex_max*n_degrees*n_var)
     real*8,                intent(inout) :: RHS_p(n_plane, n_vertex_max*n_degrees*n_var)
-    logical,               intent(inout) :: touched(n_degrees, n_vertex_max)   !< (degree, vertex) pairs with terms
+    logical,               intent(inout) :: touched(n_degrees, n_vertex_max)   !< (degree, vertex) with contributions
 
-    type (type_node) :: nodes(n_vertex_max)   !< the element nodes, starting at the first node of the side
+    type (type_node) :: nodes(n_vertex_max)   !< element nodes, starting from the boundary side
     integer          :: iv, iv2, iv3, iv4, inode1, inode2, inode3, inode4
     integer          :: vertex(2), direction(n_degrees_1d), bnd1, bnd2, side1, side2
 
-      ! --- Loop over the 4 sides
-      do iv = 1, n_vertex_max
+    ! --- Loop over the 4 sides
+    do iv = 1, n_vertex_max
 
-        iv2  = mod(iv, n_vertex_max) + 1
-        iv3 = mod(iv2, n_vertex_max) + 1
-        iv4 = mod(iv3, n_vertex_max) + 1
+      iv2  = mod(iv, n_vertex_max) + 1
+      iv3 = mod(iv2, n_vertex_max) + 1
+      iv4 = mod(iv3, n_vertex_max) + 1
 
-        inode1 = element%vertex(iv)
-        inode2 = element%vertex(iv2)
-        inode3 = element%vertex(iv3)
-        inode4 = element%vertex(iv4)
+      inode1 = element%vertex(iv)
+      inode2 = element%vertex(iv2)
+      inode3 = element%vertex(iv3)
+      inode4 = element%vertex(iv4)
 
-        bnd1 = node_list%node(inode1)%boundary
-        bnd2 = node_list%node(inode2)%boundary
+      bnd1 = node_list%node(inode1)%boundary
+      bnd2 = node_list%node(inode2)%boundary
 
-        ! --- carry on only if on boundary
-        if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
+      ! --- carry on only if on boundary
+      if ( (bnd1 .eq. 0) .or. (bnd2 .eq. 0)) cycle
 
-        call make_deep_copy_node(node_list%node(inode1), nodes(1))
-        call make_deep_copy_node(node_list%node(inode2), nodes(2))
-        call make_deep_copy_node(node_list%node(inode3), nodes(3))
-        call make_deep_copy_node(node_list%node(inode4), nodes(4))
+      call make_deep_copy_node(node_list%node(inode1), nodes(1))
+      call make_deep_copy_node(node_list%node(inode2), nodes(2))
+      call make_deep_copy_node(node_list%node(inode3), nodes(3))
+      call make_deep_copy_node(node_list%node(inode4), nodes(4))
 
-        vertex    = (/ iv, iv2 /)
+      vertex    = (/ iv, iv2 /)
 
-        if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
-          side1 = 0                  ; side2 = 0
-          if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
-          if (bnd1 .eq.11) side1 = 2 ; if (bnd2 .eq.11) side2 = 2
-          if (bnd1 .eq. 5) side1 = 3 ; if (bnd2 .eq. 5) side2 = 3
-          if (bnd1 .eq.15) side1 = 3 ; if (bnd2 .eq.15) side2 = 3
-          if (bnd1 .eq. 2) side1 = 3 ; if (bnd2 .eq. 2) side2 = 3
-          if (bnd1 .eq.12) side1 = 2 ; if (bnd2 .eq.12) side2 = 2
-          if (bnd1 .eq. 4) side1 = 2 ; if (bnd2 .eq. 4) side2 = 2
-          direction(1) = 1
-          if     ( (side1 .eq. 2) .or. (side2 .eq. 2) ) then
-            direction(2) = 2
+      if ( (grid_to_wall) .and. (n_wall_blocks .gt. 0) ) then
+        side1 = 0                  ; side2 = 0
+        if (bnd1 .eq. 1) side1 = 2 ; if (bnd2 .eq. 1) side2 = 2
+        if (bnd1 .eq.11) side1 = 2 ; if (bnd2 .eq.11) side2 = 2
+        if (bnd1 .eq. 5) side1 = 3 ; if (bnd2 .eq. 5) side2 = 3
+        if (bnd1 .eq.15) side1 = 3 ; if (bnd2 .eq.15) side2 = 3
+        if (bnd1 .eq. 2) side1 = 3 ; if (bnd2 .eq. 2) side2 = 3
+        if (bnd1 .eq.12) side1 = 2 ; if (bnd2 .eq.12) side2 = 2
+        if (bnd1 .eq. 4) side1 = 2 ; if (bnd2 .eq. 4) side2 = 2
+        direction(1) = 1
+        if     ( (side1 .eq. 2) .or. (side2 .eq. 2) ) then
+          direction(2) = 2
 #if (n_order >= 5)
-            direction(3) = 5
+          direction(3) = 5
 #endif
-          elseif ( (side1 .eq. 3) .or. (side2 .eq. 3) ) then
-            direction(2) = 3
+        elseif ( (side1 .eq. 3) .or. (side2 .eq. 3) ) then
+          direction(2) = 3
 #if (n_order >= 5)
-            direction(3) = 6
+          direction(3) = 6
 #endif
-          endif
-          ! --- This should never happen, but just in case...
-          if (     ((side1 .eq. 2) .and. (side2 .eq. 3)) &
-              .or. ((side1 .eq. 3) .and. (side2 .eq. 2)) ) then
-            write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element incoherent ',&
-                               inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
-            cycle
-          endif
         else
-          ! --- The target has boundary 1 or 3
-          direction(1) = 1
-          if ((bnd1 .eq. 9) .and. (bnd2 .eq. 9)) then ! for removed triangle, we get 9 - 9 boundary, where it could be either s=const or t=const
-            ! so we use the fact that the nodes are consistently defining which sides are the s and t sides (identical to that in grids/mod_boundary.f90)
-            if ( mod(iv,2) == 1 ) then
-              direction(2) = 2
-            else
-              direction(2) = 3
-            end if
-              
-          elseif ( (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 3))  ) &
-              .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 9))  ) &
-              .or. (  ((bnd1 .eq. 4) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 9))  ) &
-              .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 4)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 1))  ) ) then
-            
-            direction(2) = 2
-#if (n_order >= 5)
-            direction(3) = 5
-#endif
-          elseif (  ((bnd1 .eq. 5) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 5) .or. (bnd2 .eq. 9)) ) then
-            
-            direction(2) = 3
-#if (n_order >= 5)
-            direction(3) = 6
-#endif 
-          elseif (  ((bnd1 .eq. 2) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 2) .or. (bnd2 .eq. 3)) ) then
-            
-            direction(2) = 3
-#if (n_order >= 5) 
-            direction(3) = 6
-#endif
-          else
-            write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
-                               inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary  
-            cycle
-          endif
+          write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
+                             inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary
+          cycle
         endif
+        ! --- This should never happen, but just in case...
+        if (     ((side1 .eq. 2) .and. (side2 .eq. 3)) &
+            .or. ((side1 .eq. 3) .and. (side2 .eq. 2)) ) then
+          write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element incoherent ',&
+                             inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary
+          cycle
+        endif
+      else
+        ! --- The target has boundary 1 or 3
+        direction(1) = 1
+        if ((bnd1 .eq. 9) .and. (bnd2 .eq. 9)) then ! for removed triangle, we get 9 - 9 boundary, where it could be either s=const or t=const
+          ! so we use the fact that the nodes are consistently defining which sides are the s and t sides (identical to that in grids/mod_boundary.f90)
+          if ( mod(iv,2) == 1 ) then
+            direction(2) = 2
+          else
+            direction(2) = 3
+          end if
+              
+        elseif ( (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 3))  ) &
+            .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 1) .or. (bnd2 .eq. 9))  ) &
+            .or. (  ((bnd1 .eq. 4) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 9))  ) &
+            .or. (  ((bnd1 .eq. 1) .or. (bnd1 .eq. 4)) .and. ((bnd2 .eq. 4) .or. (bnd2 .eq. 1))  ) ) then
+            
+          direction(2) = 2
+#if (n_order >= 5)
+          direction(3) = 5
+#endif
+        elseif (  ((bnd1 .eq. 5) .or. (bnd1 .eq. 9)) .and. ((bnd2 .eq. 5) .or. (bnd2 .eq. 9)) ) then
+            
+          direction(2) = 3
+#if (n_order >= 5)
+          direction(3) = 6
+#endif 
+        elseif (  ((bnd1 .eq. 2) .or. (bnd1 .eq. 3)) .and. ((bnd2 .eq. 2) .or. (bnd2 .eq. 3)) ) then
+            
+          direction(2) = 3
+#if (n_order >= 5) 
+          direction(3) = 6
+#endif
+        else
+          write(*,'(A,4i8)') 'WARNING: boundary_matrix_open, boundary element not included ',&
+                             inode1,node_list%node(inode1)%boundary,inode2,node_list%node(inode2)%boundary
+          cycle
+        endif
+      endif
 
-        ! sanity check of the above code: the side between node 1 and 2 (iv=1), and nodes 3 and 4 (iv=3) should have direction(2)=2 (i.e. t=const.), while 
-        ! the other two sides between nodes 2 and 3 (iv=2), and 4 and 1 (iv=4) should have direction(2)=3 (i.e. s=cont.)
-        if (((direction(2)==2) .and. ( mod(iv,2) /= 1 )) .or. ((direction(2)==3) .and. (mod(iv,2) /= 0))) then
-          !$omp critical
-          write(*,"(A,3I6)") "ERROR: There seems to be an inconsistency in direction(2) in matrix/construct_matrix_mod.f90, (direction(2) / iv / node)=", direction(2),iv,inode1
-          !$omp end critical
-        end if
+      ! sanity check of the above code: the side between node 1 and 2 (iv=1), and nodes 3 and 4 (iv=3) should have direction(2)=2 (i.e. t=const.), while
+      ! the other two sides between nodes 2 and 3 (iv=2), and 4 and 1 (iv=4) should have direction(2)=3 (i.e. s=cont.)
+      if (((direction(2)==2) .and. ( mod(iv,2) /= 1 )) .or. ((direction(2)==3) .and. (mod(iv,2) /= 0))) then
+        !$omp critical
+        write(*,"(A,3I6)") "ERROR: There seems to be an inconsistency in direction(2) in matrix/construct_matrix_mod.f90, (direction(2) / iv / node)=", direction(2),iv,inode1
+        !$omp end critical
+      end if
 
-        touched(direction, iv)  = .true.
-        touched(direction, iv2) = .true.
+      touched(direction(1:2), iv)  = .true.
+      touched(direction(1:2), iv2) = .true.
 
-        ! --- Build matrix elements for boundary
-        call boundary_matrix_open(vertex, direction, element, nodes, &
-                                  xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
-                                  ELM_p, RHS_p)
+      ! --- Build matrix elements for boundary
+      call boundary_matrix_open(vertex, direction, element, nodes, &
+                                xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
+                                ELM_p, RHS_p)
 
-      enddo
+    enddo
 
   end subroutine add_open_boundary_terms
 
@@ -324,6 +318,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   use pellet_module
   use nodes_elements
   use vacuum, only: sr
+  use mod_impurity_tables, only: gas_species, gas_Ar
   use vacuum_response, only: vacuum_boundary_integral
   use mod_boundary_matrix_open
   use mod_elt_matrix_fft
@@ -378,9 +373,9 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   integer(kind=int_all)             :: i_nz
   integer                           :: my_ind_min, my_ind_max
 #ifdef USE_GPU
-  logical                           :: resize_matrix   !< the matrix structure has another number of entries
+  logical                           :: resize_matrix   !< the number of matrix entries has changed
 #else
-  logical                           :: keep_arrays     !< the matrix arrays of the previous call are reused
+  logical                           :: keep_arrays     !< reuse the matrix arrays of the previous call
 #endif
   CHARACTER(LEN=128)                :: fname
   integer                           :: comm, ierr, counts
@@ -393,8 +388,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   
   my_id           = mhd_sim%my_id
 
-  ! --- The element kernels read node values/deltas from the SoA copy (node_list_soa);
-  ! --- refresh it from the current node list (updated by update_values after each solve).
+  ! --- Update the node values and deltas used by the element kernels
   if (allocated(node_list_soa%values)) then
     call update_SoA_values_and_deltas(node_list_soa, mhd_sim%node_list)
 #ifdef USE_GPU
@@ -439,7 +433,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Initialise the buffers needed by OpenMP threads or by the GPU teams. The values of n_tor,
   ! --- n_plane, n_var and n_eq_var have to remain the same until the end of the program.
 #ifdef USE_GPU
-  ! --- (device buffers, kept between calls; reallocated if the batch size changes)
+  ! --- The device buffers are kept between calls
   if (gpu_struct%allocated .and. gpu_struct%n_batch_elms /= n_batch_elms_max) call del_gpu_buffer()
   if (.not. gpu_struct%allocated) call new_gpu_buffer(n_batch_elms_max)
 #else
@@ -456,7 +450,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 ! Allocation of the global matrix and large buffers
 ! Allocation is either performed on the CPU or directly on device
 !================================================================
-  ! --- Not available in this matrix construction: stop instead of assembling a wrong matrix
+  ! --- Unsupported options
   if (refinement) then
     if (my_id == 0) write(*,*) 'ERROR: refined grids (refinement) are not supported by the matrix construction'
     stop
@@ -467,18 +461,13 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   end if
 
 #ifdef USE_GPU
-  ! --- Not available on the GPU path: stop instead of assembling a matrix without these terms
-  if (freeboundary .and. (mhd_sim%sr_n_tor /= 0)) then
-    if (my_id == 0) write(*,*) 'ERROR: free-boundary runs (vacuum response) are not supported by the GPU matrix construction'
+  ! --- Options not supported on the GPU
+  if ((jorek_model == 600) .and. .not. (use_imp_adas .or. with_impurities) .and. (gas_species(1) /= gas_Ar)) then
+    if (my_id == 0) write(*,*) "ERROR: hard-coded fitting doesn't exist for ", trim(imp_type(1)), ', use open adas instead!'
     stop
   end if
-# ifdef WITH_Impurities
-  ! The impurity charge states and radiation use the ADAS tables, which are host data
-  if (my_id == 0) write(*,*) 'ERROR: impurities (with_impurities) are not supported by the GPU matrix construction'
-  stop
-# endif
 
-  ! --- Filled blocks of the plane matrices of a batch (kept between calls)
+  ! --- Filled blocks of the plane matrices
   if (allocated(filled_batch)) then
     if (size(filled_batch, 4) /= n_batch_elms_max) then
       !$omp target exit data map(delete: filled_batch)
@@ -490,9 +479,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     !$omp target enter data map(alloc: filled_batch)
   end if
 
-  ! --- Memory allocation on GPU
-  ! --- (reallocated on request, and when the matrix structure was rebuilt with another number of entries:
-  ! --- then the assembly tables are rebuilt as well)
+  ! --- Memory allocation on GPU; a new number of matrix entries also requires new assembly tables
   if (a_mat%allocated) then
     resize_matrix = .false.
     if (associated(a_mat%val)) resize_matrix = (size(a_mat%val, kind=int_all) /= a_mat%nnz)
@@ -518,9 +505,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   endif
 
 #else
-  ! --- Memory allocation on CPU
-  ! --- (kept between calls; (re)allocated when they are new or have another size (new matrix structure),
-  ! --- on request, and when a solver has taken them over: a_mat%allocated reset or the arrays moved away)
+  ! --- Memory allocation on CPU; the arrays are kept unless their size changed or a solver has freed them
   keep_arrays = a_mat%allocated .and. (.not. a_mat%reallocate) .and. associated(a_mat%irn) &
                 .and. associated(a_mat%jcn) .and. associated(a_mat%val)
   if (keep_arrays) keep_arrays = (size(a_mat%val, kind=int_all) == a_mat%nnz)
@@ -538,9 +523,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   a_mat%device_mapped = .false.
 #endif
 
-  ! --- Assembly tables and matrix pattern (irn, jcn; in free-boundary runs with the vacuum blocks): they
-  ! --- depend on the grid, the local elements and the matrix structure only and are rebuilt when invalidated
-  ! --- (mod_gpu), for other local elements and for new matrix arrays. Every call only resets the values.
+  ! --- Assembly tables and matrix pattern (irn, jcn) are only rebuilt for a new grid or matrix structure
   if (.not. assembly_tables%valid .or. assembly_tables%n_elms /= n_local_elms .or. .not. a_mat%pattern_valid) then
 #ifdef USE_GPU
     call init_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
@@ -558,8 +541,8 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
 #ifdef USE_GPU
   !$omp target teams distribute parallel do map(to: a_mat%val(:))
-  do i = 1, a_mat%nnz
-    a_mat%val(i) = 0.0d0
+  do i_nz = 1, a_mat%nnz
+    a_mat%val(i_nz) = 0.0d0
   enddo
   !$omp end target teams distribute parallel do
 
@@ -575,7 +558,6 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
     rhs_vec%allocated = .true.
   endif
 
-  ! --- (kept on the device between calls, see del_gpu_buffer)
   if (associated(gpu_struct%rhs_local)) then
     if (size(gpu_struct%rhs_local, kind=int_all) /= a_mat%ng) &
       call tr_deallocatep(gpu_struct%rhs_local, "rhs_local", CAT_DMATRIX, pgpu=.true.)
@@ -617,11 +599,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #endif
 
 !===============================================================
-! Contributions of the local elements to the local rows of the global matrix and right-hand side. The
-! element matrices are not formed: their entries go to val and rhs_local directly.
+! Add the contributions of the local elements to the global matrix and right-hand side
 !===============================================================
 #ifndef USE_GPU
-  ! --- CPU: one element per OpenMP thread at a time (add_element_contribution)
+  ! --- CPU: one element per OpenMP thread
   !$omp parallel default(none) &
   !$omp   shared(n_local_elms, local_elms, element_list, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, &
   !$omp          R_xpoint, Z_xpoint, a_mat, rhs_local)                                                         &
@@ -704,14 +685,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !call tr_vnorms("cm_A_aft_bc", a_mat%val, a_mat%nnz)
 #endif
 
-  ! --- Add vacuum response (boundary integral) for free boundary computations
-  !TODO: Currently unsuported by the GPU implementation
 #ifndef USE_GPU
-  if ( freeboundary .and. ( sr%n_tor_sr /= 0 ) ) then
-    call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
-                                  resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
-  endif
-
 # ifdef NORMTRACE
   ! --- For debugging purpose
   call tr_locvnorms("cm_Rhs",rhs_vec%val,a_mat%ng)
@@ -729,6 +703,14 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   !!$omp target data use_device_addr(rhs_local, rhs_vec%val)
   !$omp target update from(rhs_local)
 #endif 
+
+  ! --- Add vacuum response (boundary integral) for free boundary computations. On the GPU, the matrix is on
+  !     the device and the host copy of rhs_local is used.
+  if ( freeboundary .and. ( sr%n_tor_sr /= 0 ) ) then
+    call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
+                                  resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
+  endif
+
   call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
 #ifdef USE_GPU
   !!$omp end target data
@@ -777,7 +759,7 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   call tr_debug_write("ndof",a_mat%ng)
   
-  ! --- Free the buffers (ELM-RHS etc.); the device buffers (gpu_struct) are kept for the next call
+  ! --- Free the thread buffers; the device buffers are kept for the next call
 #ifndef USE_GPU
   call del_thread_buffers()
 #endif
@@ -790,10 +772,8 @@ end subroutine construct_matrix
 
 
 #ifdef USE_GPU
-!> Sheath boundary terms of the elements of a batch (kind p). boundary_matrix_open is a host routine: the
-!! terms of an element go into a host work plane matrix, the touched block (rows and columns of the touched
-!! (degree, vertex) pairs, all variables and planes) and its right-hand side are packed and reset there, and
-!! the packed blocks of the batch are added on the device by one kernel per bnd_values_max values.
+!> Add the sheath boundary terms of a batch of elements to the plane matrices on the device.
+!! boundary_matrix_open runs on the host; only the blocks with contributions are copied to the device.
 subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size, local_elms_grouped, batch_start, &
                                    n_batch_elms, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,              &
                                    R_xpoint, Z_xpoint)
@@ -828,7 +808,7 @@ subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size,
                                  psi_axis, psi_bnd, R_xpoint, Z_xpoint, bnd_work_elm, bnd_work_rhs, touched)
     if (.not. any(touched)) cycle   ! no boundary side
 
-    ! --- Plane-matrix rows of the touched (vertex, degree) pairs, all variables of each
+    ! --- Plane-matrix rows with contributions
     m = 0
     do iv = 1, n_vertex_max
       do io = 1, n_degrees
@@ -840,7 +820,7 @@ subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size,
       end do
     end do
 
-    ! --- Pack the block and the right-hand side entries (n_plane values each), reset them in the work matrix
+    ! --- Pack the block and the right-hand side, and reset the work arrays
     n_elm_values = n_plane*m*(m+1)
     if (n_bnd > 0 .and. n_values + n_elm_values > bnd_values_max) then
       call add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size, n_bnd, n_values)
@@ -868,7 +848,7 @@ subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size,
     n_values = n_values + n_elm_values
 
 #ifdef GPU_DEBUG
-    ! (terms outside the touched block would be lost)
+    ! --- Check for contributions outside of the packed block
     if (any(bnd_work_elm /= 0.d0) .or. any(bnd_work_rhs /= 0.d0)) then
       write(*,*) 'ERROR: open_boundary_terms_gpu: boundary terms outside the rows/columns of the side, element ', ielm
       stop
@@ -881,8 +861,7 @@ subroutine open_boundary_terms_gpu(ELM_plane, RHS_plane, filled, max_batch_size,
 end subroutine open_boundary_terms_gpu
 
 
-!> Buffers of open_boundary_terms_gpu, allocated on first use: the work plane matrix and right-hand side
-!! (zeroed once) and bnd_index for max_batch_size boundary elements (host and device)
+!> Allocate the buffers of open_boundary_terms_gpu
 subroutine prepare_open_boundary_buffers(nb, max_batch_size)
   implicit none
   integer, intent(in) :: nb, max_batch_size
@@ -907,8 +886,7 @@ subroutine prepare_open_boundary_buffers(nb, max_batch_size)
 end subroutine prepare_open_boundary_buffers
 
 
-!> Room for n_values packed values in bnd_values: grown when needed, keeping the values packed so far
-!! on the host (the device copy is filled before each kernel)
+!> Enlarge bnd_values to at least n_values entries, keeping its values on the host
 subroutine reserve_open_boundary_values(n_values)
   implicit none
   integer, intent(in) :: n_values
@@ -931,7 +909,7 @@ subroutine reserve_open_boundary_values(n_values)
 end subroutine reserve_open_boundary_values
 
 
-!> Copy the packed boundary blocks of open_boundary_terms_gpu to the device and add them to the batch
+!> Copy the packed boundary blocks to the device and add them to the plane matrices
 subroutine add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size, n_bnd, n_values)
   implicit none
 
@@ -949,10 +927,8 @@ subroutine add_open_boundary_blocks(ELM_plane, RHS_plane, filled, max_batch_size
 end subroutine add_open_boundary_blocks
 
 
-!> Device kernel of add_open_boundary_blocks: adds the packed blocks and right-hand sides (layout: bnd_index)
-!! to kind p and marks these blocks filled. One flat loop over (element, value k), k = (c-1)*m + r for the
-!! block entries, then the m right-hand side entries; a nested loop with per-team bounds is executed
-!! incompletely by ifx 2023.
+!> Device kernel of add_open_boundary_blocks. The entries of a block and its right-hand side are combined in
+!! one loop, since ifx 2023 does not execute nested loops with per-team bounds completely.
 subroutine open_boundary_blocks_kernel(ELM_plane, RHS_plane, filled, max_batch_size, n_index, n_bnd, bnd_idx, &
                                        n_values, values, m_max)
   use mod_elt_matrix_contract, only: kind_p, kind_rhs_p
@@ -966,7 +942,7 @@ subroutine open_boundary_blocks_kernel(ELM_plane, RHS_plane, filled, max_batch_s
   logical, intent(inout) :: filled(n_var, n_var, n_kind, max_batch_size)
   integer, intent(in)    :: bnd_idx(n_index, n_bnd)
   real*8,  intent(in)    :: values(n_values)
-  integer, intent(in)    :: m_max                  !< largest block size m of the packed elements
+  integer, intent(in)    :: m_max                  !< largest block size m
 
   integer :: e, k, ife, m, offset, r, c, mp
 
@@ -1008,10 +984,8 @@ subroutine open_boundary_blocks_kernel(ELM_plane, RHS_plane, filled, max_batch_s
 end subroutine open_boundary_blocks_kernel
 
 
-!> Projection onto the toroidal harmonics and assembly of the plane matrices of one batch after toroidal_dft
-!! (device): one thread per plane-matrix entry (i, j) of an element adds its harmonic block to the (vertex,
-!! degree) block of val (element_entry_block, assembly tables), one per right-hand side entry its harmonics.
-!! Elements of a batch may share rows, so the sums are atomic.
+!> Project the plane matrices of a batch onto the toroidal harmonics and add them to the global matrix
+!! (device). Elements of a batch can share matrix rows, therefore the updates are atomic.
 subroutine assemble_plane_matrices_gpu(val, nnz, rhs_local, ng, ELM_plane, RHS_plane, filled, max_batch_size, &
                                        batch_start, n_batch_elms, n_elms, block_position, row_index)
   use mod_integer_types
@@ -1040,7 +1014,7 @@ subroutine assemble_plane_matrices_gpu(val, nnz, rhs_local, ng, ELM_plane, RHS_p
 
   !$omp target data map(to: fmode)
 
-  ! --- Matrix: one thread per plane-matrix entry (i, j) = ((a, r), (b, c)) of an element
+  ! --- Matrix
   !$omp target teams distribute parallel do collapse(3) private(a, b, r, c, k, m, position, blk)
   do ife = 1, n_batch_elms
     do j = 1, nb
@@ -1051,7 +1025,7 @@ subroutine assemble_plane_matrices_gpu(val, nnz, rhs_local, ng, ELM_plane, RHS_p
         c = j - n_var*(b-1)
         position = block_position(b, a, batch_start + ife)
         if (position < 1) cycle
-        if (.not. (any(filled(r, c, :, ife)) .or. (i == j .and. r <= n_frozen))) cycle   ! (adds nothing)
+        if (.not. (any(filled(r, c, :, ife)) .or. (i == j .and. r <= n_frozen))) cycle
         call element_entry_block(i, j, ife, max_batch_size, n_frozen, filled, ELM_plane, fmode, blk)
         do k = 1, n_tor
           do m = 1, n_tor
@@ -1064,7 +1038,7 @@ subroutine assemble_plane_matrices_gpu(val, nnz, rhs_local, ng, ELM_plane, RHS_p
   end do
   !$omp end target teams distribute parallel do
 
-  ! --- Right-hand side: one thread per plane right-hand side entry i = (a, r) of an element
+  ! --- Right-hand side
   !$omp target teams distribute parallel do collapse(2) private(a, r, k, row0, rhs_h)
   do ife = 1, n_batch_elms
     do i = 1, nb
@@ -1087,8 +1061,7 @@ end subroutine assemble_plane_matrices_gpu
 #endif
 
 
-!> Assembly tables (type_assembly_tables) of the local elements, numbered as in local_elms_grouped (host
-!! path: local_elms), copied to the device on the GPU path. The nodes of an element are its vertices.
+!> Set up the assembly tables of the local elements
 subroutine init_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
   use data_structure
   use nodes_elements,     only: element_list, node_list
@@ -1149,10 +1122,7 @@ subroutine init_assembly_tables(a_mat, local_elms_grouped, n_local_elms)
 end subroutine init_assembly_tables
 
 
-!> Row and column indices (irn, jcn) of all entries of the local matrix rows (on the host), from the matrix
-!! structure of global_matrix_structure: the block of the node pair (row node, irn_jcn) at ijA_index holds
-!! block_size^2 entries, row by row, in the order the assembly adds them. Written once per matrix structure
-!! (a_mat%pattern_valid); the assembly of both paths then only adds to val.
+!> Set the row and column indices (irn, jcn) of the local matrix rows from the matrix structure
 subroutine set_matrix_pattern(a_mat)
   use data_structure, only: type_SP_MATRIX
   use mod_integer_types

@@ -773,7 +773,7 @@ write(*,*) "n elements:", element_list%n_elements
 #ifdef USE_GPU
     !$omp target update to(minRad)
 #endif
-    ! tstep, tstep_prev and t_now change between steps; the kernels read the device copies
+    ! --- Update the time step variables on the device
     call gpu_update_phys_module()
     call gpu_update_nodes_elements()
     

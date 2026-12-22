@@ -6,10 +6,8 @@ module mod_elt_matrix_fft
   
 #include "corr_neg_include.f90"
   
-  !> Plane matrices, right-hand sides and filled blocks of model 600 (mod_elt_matrix_contract) for a batch
-  !! of elements, local_elms(batch_start+1 : batch_start+n_batch_elms) (device path), or for the element
-  !! ielm_opt (host path): Gauss-point data and profiles, then per toroidal plane the weak-form coefficients
-  !! (point_coefficients, all the physics of the model) contracted with the basis functions (contract_plane).
+  !> Plane matrices and right-hand sides of model 600 (see mod_elt_matrix_contract) for a batch of elements
+  !! (GPU) or for the single element ielm_opt (CPU)
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
                                 ELM_plane, RHS_plane, filled, &
                                 eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, ielm_opt)
@@ -53,7 +51,7 @@ module mod_elt_matrix_fft
 
     integer :: ife, ms, mt, mp, ia, n_aux
     real*8  :: theta, zeta
-    ! (derivatives returned by the profile functions that are not used)
+    ! unused output of the profile functions
     real*8  :: dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz
     real*8  :: dn_dz, dn_dpsi2, dn_dz2, dn_dpsi_dz, dn_dpsi3, dn_dpsi_dz2, dn_dpsi2_dz
     real*8  :: dT_dz, dT_dpsi2, dT_dz2, dT_dpsi_dz, dT_dpsi3, dT_dpsi_dz2, dT_dpsi2_dz
@@ -69,7 +67,7 @@ module mod_elt_matrix_fft
 #endif
     n_aux = n_aux_var   ! (the eq_aux_* arrays get at least one aux variable: see point_coefficients)
 
-    ! --- Time integration (theta scheme; zeta corrected for a variable time step)
+    ! --- Time integration, zeta corrected for a variable time step
     theta = time_evol_theta
     zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
 
@@ -102,15 +100,13 @@ module mod_elt_matrix_fft
     !$omp              dTe_dpsi, amu_neo_prof, aki_neo_prof, coef, coef_rhs)
 #endif
 
-    ! ------------------------------------------------------------------------------------------------
-    ! 1. Gauss-point data: geometry, fields (with the kinetic-coupling fields), profiles and sources
-    ! ------------------------------------------------------------------------------------------------
+    ! --- Geometry, fields, profiles and sources at the Gauss points
     call gauss_point_data(n_batch_elms, max_batch_size, n_aux, ielm_batch, basis_size, h_e,      &
                           x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,     &
                           eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,          &
                           delta_g, delta_s, delta_t, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p)
 
-    ! --- Profile and source functions of psi (on the first plane)
+    ! --- Profile and source functions (evaluated on the first plane)
 #ifdef USE_GPU
     !$omp target teams distribute parallel do collapse(3) &
     !$omp   private(dV_dpsi2, dV_dz2, dV_dpsi_dz, dV_dpsi3, dV_dpsi_dz2, dV_dpsi2_dz,                      &
@@ -173,9 +169,7 @@ module mod_elt_matrix_fft
       end do
     end do
 
-    ! ------------------------------------------------------------------------------------------------
-    ! 2. Plane matrices: weak-form coefficients at the Gauss points, contracted with the basis functions
-    ! ------------------------------------------------------------------------------------------------
+    ! --- Weak-form coefficients and plane matrices
     do mp = 1, n_plane
 #ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(4)
@@ -212,9 +206,8 @@ module mod_elt_matrix_fft
   end subroutine element_matrix_fft
 
 
-  !> The physics of model 600: the weak-form coefficients (mod_elt_matrix_contract) at the Gauss point
-  !! (ms, mt) of batch element ife on plane mp for the test reference value ia, from amat ... amat_nn and
-  !! rhs_ij, rhs_ij_k with unit test and trial reference values. Host and device path.
+  !> Weak-form coefficients of model 600 at one Gauss point for the test reference value ia: amat and rhs_ij
+  !! are evaluated with unit reference values of the test and trial functions
   subroutine point_coefficients(ife, ielm, ms, mt, mp, ia, n_batch_elms, max_batch_size, n_aux,           &
                                 theta, zeta, h_e, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd,    &
                                 R_xpoint, Z_xpoint,                                                      &
@@ -243,7 +236,9 @@ use corr_neg
   use mod_injection_source
   use mod_bootstrap_functions
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium, rec_rate_to_kinetic
-  use mod_impurity, only: radiation_function, radiation_function_linear, nimp_bg_density
+  use mod_impurity, only: nimp_bg_density
+  use mod_impurity_tables, only: coronal_state, radiation_rate, main_impurity_mass, gas_species, gas_Ar, &
+                                 n_charge, has_ionisation_energy
   use mod_sources
   use mod_model_settings
   use mod_plasma_functions
@@ -254,16 +249,16 @@ use corr_neg
   !$omp declare target
 #endif
 
-  ! --- Point, probe and batch layout
+  ! --- Routine parameters
   integer, intent(in) :: ife, ielm          !< batch entry and its element
   integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
   integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
   integer, intent(in) :: n_batch_elms, max_batch_size, n_aux
-  ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+  ! Gauss points (ms,mt) in one dimension: nvfortran allows at most 7 dimensions
   real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
   real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
 
-  ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
+  ! --- Reference values of the test (hv) and trial (hp) function
   real*8     :: hv(n_ref), hp(n_ref)
   integer    :: ib, k, ij, kl, xcase2
   real*8     :: xjac, xjac_s, xjac_t, xjac_x, xjac_y, BigR, r2, phi, delta_phi
@@ -362,8 +357,7 @@ use corr_neg
   real*8     :: Srec_T, dSrec_dT                                ! Recombination rate and its derivative wrt. temperature
   real*8     :: coef_rec_1                                      ! Recombination rate parameters
   !   -Radiation from injected gas/impurities
-  ! (a named constant, not an array constructor: constructors make heap temporaries in device code)
-real*8, parameter :: rho_corr_range(2) = (/ 0.d-5, 1.d-5 /)
+real*8     :: rho_corr_range(2), ne_corr_range(2)             ! Smoothing ranges of corr_neg_dens (nvfortran: no constant arrays as arguments in device code)
 real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) radiation rate and its derivative wrt. temperature
   real*8     :: LradDcont_T, dLradDcont_dT                      ! Continuum (Brem.) radiation rate and its derivative wrt. T
   real*8     :: LradDcont_corr, dLradDcont_dT_corr              ! LradDcont_T corrected for potential extra counting of dielectronic cascade energy loss
@@ -407,9 +401,8 @@ integer    :: i_v, i_loc, j_loc
   real*8     :: dr0_corr_dn
   
   !   -Temporary variable for charge state distribution
-  real*8, allocatable :: dP_imp_dT(:), P_imp(:)
+  real*8     :: Z2_imp, dZ2_imp_dT                               ! Average squared charge of the impurity
   real*8     :: E_ion, dE_ion_dT, E_ion_bg
-  integer*8  :: ion_i, ion_k
   
   ! --- General T for T-denpendent functions
   real*8     :: T_or_Te, T_or_Te_corr, T_or_Te_0, dT_or_Te_corr_dT
@@ -439,14 +432,13 @@ real*8     :: aux_BdivPI,aux_BB2
 ! --- Using zkperp density dependence
 real*8     :: dZK_prof_drho, dZKe_prof_drho, dZKi_prof_drho
 
-  ! --- Gauss-point data of the batch (see element_matrix_fft)
+  ! --- Gauss-point data of the batch
   real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_g, x_s, x_t, x_ss, x_st, x_tt
   real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: y_g, y_s, y_t, y_ss, y_st, y_tt
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,max_batch_size) :: delta_g, delta_s, delta_t
   real*8, dimension(n_plane,n_var,n_gauss,n_gauss,n_batch_elms)   :: eq_spp, eq_tpp
-  ! (at least one aux variable: without kinetic coupling n_aux_var = 0, and nvhpc never releases the device
-  !  mapping of a zero-size array, which then makes later stack arrays at that address "partially present")
+  ! at least size one: nvhpc does not release the device mapping of zero-size arrays
   real*8, dimension(n_plane,max(1,n_aux),n_gauss,n_gauss,n_batch_elms) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p
 
   ! --- For shock capturing stabilization
@@ -480,10 +472,8 @@ aux_divPIR_perp = 0.d0; aux_divPIZ_perp = 0.d0; aux_divPIp_perp = 0.d0
 aux_divPIR = 0.d0;      aux_divPIZ = 0.d0;      aux_divPIp = 0.d0
 aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
 
-#if defined(WITH_Impurities) && !defined(USE_GPU)
-  ! (charge state distribution, see construct_imp_charge_states; the GPU path does not support impurities)
-  allocate(P_imp(0:imp_adas(1)%n_Z), dP_imp_dT(0:imp_adas(1)%n_Z))
-#endif
+rho_corr_range(1) = 0.d-5; rho_corr_range(2) = 1.d-5
+ne_corr_range(1)  = 1.d-1; ne_corr_range(2)  = 1.d-1
 
 
 
@@ -851,7 +841,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 rimp0_st   = eq_st(mp,var_rhoimp,ms,mt,ife)                                                            
                 rimp0_tt   = eq_tt(mp,var_rhoimp,ms,mt,ife)  
                 rimp0_corr = corr_neg_dens(rimp0, rho_corr_range) 
-                drimp0_corr_dn = dcorr_neg_dens_drho(rimp0, (/ 0.d-5, 1.d-5 /))
+                drimp0_corr_dn = dcorr_neg_dens_drho(rimp0, rho_corr_range)
 #else
                 rimp0      = 0.d0
                 rimp0_x    = 0.d0  
@@ -1053,6 +1043,110 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
               dE_ion_dT = 0.
               E_ion_bg  = 0. 
     
+#ifdef WITH_Impurities
+              ! --- Impurity charge state quantities such as Z_eff
+              call main_impurity_mass(m_imp, m_i_over_m_imp)
+
+#ifdef WITH_TiTe
+              Te_corr_eV     = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
+              dTe_corr_eV_dT = dTe0_corr_dT/(EL_CHG*MU_ZERO*central_density*1.d20)
+              Te_eV          = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)
+#else
+              Te_corr_eV     = T0_corr/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
+              dTe_corr_eV_dT = dT0_corr_dT/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
+              Te_eV          = T0/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
+#endif
+
+              ! We estimate coefficients assuming a density of 10^20/m^3.
+              ! Later maybe we should implement an iterative method.
+              call coronal_state(1, 20.d0, log10(Te_corr_eV*EL_CHG/K_BOLTZ), Z_imp, dZ_imp_dT, d2Z_imp_dT2, &
+                                 E_ion, dE_ion_dT, Z2_imp, dZ2_imp_dT)
+
+              ! Ionization potential energy and its derivative wrt. temperature, from eV and K to JOREK units
+              ! (zero without ionisation energy data)
+              E_ion     = E_ion * EL_CHG*MU_ZERO*central_density*1.d20*m_i_over_m_imp
+              dE_ion_dT = dE_ion_dT * EL_CHG*MU_ZERO*central_density*1.d20*m_i_over_m_imp
+              dE_ion_dT = dE_ion_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ
+              if (has_ionisation_energy(1)) &
+                E_ion_bg = 13.6 * EL_CHG*MU_ZERO*central_density*1.d20 ! We neglect the small difference between hydrogen and deuterium
+
+              dZ_imp_dT = dZ_imp_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
+
+              ! Convert gradient in T(K) in to gradient in T (eV)
+              d2Z_imp_dT2 = d2Z_imp_dT2 * (EL_CHG / K_BOLTZ)**2.
+              ! Derivative wrt to T, with T in JOREK units
+              d2Z_imp_dT2 = d2Z_imp_dT2 / ((EL_CHG*MU_ZERO*central_density*1.d20)**2.)
+              d2Z_imp_dT2 = d2Z_imp_dT2 * d2Te0_corr_dT2
+
+              if (Te_corr_eV < 0.1) then
+                Z_imp       = 0.
+                dZ_imp_dT   = 0.
+                d2Z_imp_dT2 = 0.
+              endif
+
+#ifndef USE_GPU
+              if (Z_imp /= Z_imp .or. dZ_imp_dT /= dZ_imp_dT) then
+                write(*,*) "WARNING!!! Z_imp:", Z_imp, dZ_imp_dT
+                write(*,*) "Te_corr_eV =", Te_corr_eV
+                stop
+              end if
+
+              if (dZ_imp_dT < 0) then
+                write(*,*) "WARNING, ERROR with dZ_imp_dT = ", dZ_imp_dT
+                write(*,*) "Z_imp, T_e", Z_imp, Te_corr_eV, Te0
+                stop
+              end if
+#endif
+
+              alpha_i       = m_i_over_m_imp - 1.
+              dalpha_i_dT   = 0.
+              d2alpha_i_dT2 = 0.
+
+              alpha_e       = m_i_over_m_imp*Z_imp - 1.
+              dalpha_e_dT   = m_i_over_m_imp*dZ_imp_dT
+              d2alpha_e_dT2 = m_i_over_m_imp*d2Z_imp_dT2
+              alpha_e_bis   = alpha_e + dalpha_e_dT*Te0
+              alpha_e_tri   = 2. * dalpha_e_dT + d2alpha_e_dT2 * Te0
+
+              alpha_imp       = 0.5*m_i_over_m_imp*(Z_imp+1.) - 1.
+              dalpha_imp_dT   = 0.5*m_i_over_m_imp*dZ_imp_dT
+              d2alpha_imp_dT2 = 0.5*m_i_over_m_imp*d2Z_imp_dT2
+              alpha_imp_bis   = alpha_imp + dalpha_imp_dT*T0
+              alpha_imp_tri   = 2. * dalpha_imp_dT + d2alpha_imp_dT2 * T0
+
+              ne_JOREK    = r0_corr + alpha_e * rimp0_corr                             ! Electron density in JOREK unit
+              ne_JOREK    = corr_neg_dens(ne_JOREK, ne_corr_range, 1.d-3)
+
+              Z_eff_imp     = Z2_imp                                        ! Effective charge including impurities only
+              dZ_eff_imp_dT = dZ2_imp_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
+
+              ! Effective charge including all ion species
+              Z_eff = (r0_corr - rimp0_corr + m_i_over_m_imp * rimp0_corr * Z2_imp) / ne_JOREK
+
+              if ((Z_eff_imp < 0.d0) .or. (Z_eff_imp > n_charge(1)**2)) then
+                Z_eff_imp = min(max(Z_eff_imp,0.d0),real(n_charge(1))**2)
+                dZ_eff_imp_dT = 0.d0
+              endif
+
+              ! Z_eff gradients wrt. T, r0 and rimp0
+              if ( (Z_eff >= 1.d0) .and. (Z_eff <= n_charge(1)) ) then
+                dZ_eff_dT = m_i_over_m_imp * rimp0_corr * dZ2_imp_dT / ne_JOREK
+                dZ_eff_dT = dZ_eff_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
+                dZ_eff_dT = dZ_eff_dT - Z_eff * dalpha_e_dT * rimp0_corr / ne_JOREK
+
+                dZ_eff_dr0 = (1.-Z_eff)/ne_JOREK
+
+                dZ_eff_drimp0 = (-1. + m_i_over_m_imp * Z2_imp) / ne_JOREK ! Main ions and impurity
+                dZ_eff_drimp0 = dZ_eff_drimp0 - Z_eff * alpha_e / ne_JOREK
+              else
+                if (Z_eff < 1.) Z_eff = 1.
+                if (Z_eff > n_charge(1))  Z_eff = n_charge(1)
+                dZ_eff_dT     = 0.d0
+                dZ_eff_dr0    = 0.d0
+                dZ_eff_drimp0 = 0.d0
+              end if
+#endif
+
 #ifdef WITH_TiTe 
     
                 ! --- Temperature dependent parallel heat conductivity
@@ -1061,10 +1155,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 call conductivity_parallel(ZK_e_par, ZK_par_max, Te0, Te0_corr, Te_min_ZKpar, Te_0, &
                                           ZKe_par_T,  ZK_e_par_neg_thresh, ZK_e_par_neg, dTe0_corr_dT, dZKe_par_dT)
 
-#ifndef USE_GPU
-                ! (host only: the ADAS interpolation is not device code; construct_matrix stops GPU runs with impurities)
-                if (with_impurities) call construct_imp_charge_states()
-#endif
                               
                 ! --- Ion-electron energy transfer
                 if (thermalization) then
@@ -1199,7 +1289,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                      ddTi_e_dTe      = -ddTe_i_dTe
                      ddTi_e_drho     = -ddTe_i_drho
 # endif
-                  ! --- (end of thermalization terms)
                 else
                   dTe_i = 0.
                   dTi_e = 0.
@@ -1305,7 +1394,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   P0_xy  = Pi0_xy + Pe0_xy
             
 # endif
-              ! --- (end of pressure)
     
                 ! ---Temperature parameters used for general T-dependent functions (eta, visco, etc)
                 T_or_Te          = Te0
@@ -1319,10 +1407,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 call conductivity_parallel(ZK_par, ZK_par_max, T0, T0_corr, T_min_ZKpar, T_0, &
                                           ZK_par_T, ZK_par_neg_thresh, ZK_par_neg, dT0_corr_dT, dZK_par_dT)
 
-#ifndef USE_GPU
-                ! (host only: the ADAS interpolation is not device code; construct_matrix stops GPU runs with impurities)
-                if (with_impurities) call construct_imp_charge_states()
-#endif
                   
                 ! --- Pressure and its derivatives
 #ifdef WITH_Impurities
@@ -1416,7 +1500,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                   P0_xy  = Pi0_xy + Pe0_xy
             
 #endif
-              ! --- (end of pressure)
               
                 ! --- Temperature parameters used for general T-dependent functions (eta, visco, etc)
                 T_or_Te          = T0
@@ -1430,8 +1513,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 Z_eff       = 1.d0
                 alpha_e     = 0.d0
                 dalpha_e_dT = 0.d0
-                ! (Z_eff is constant: resistivity adds eta_T * dZ_eff_d... to deta_dT, deta_dr0, deta_drimp0;
-                ! they are otherwise only set by construct_imp_charge_states)
                 dZ_eff_dT     = 0.d0
                 dZ_eff_dr0    = 0.d0
                 dZ_eff_drimp0 = 0.d0
@@ -1688,7 +1769,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 end do
     
 #ifndef USE_GPU
-                ! To detect NaNs (host only: no I/O or STOP in device code)
+                ! To detect NaNs (no I/O in device code)
                 if (source_neutral /= source_neutral .or. source_neutral_drift /= source_neutral_drift) then
                   write(*,*) 'ERROR in mod_elt_matrix_fft: source_neutral = ', source_neutral
                   write(*,*) 'ERROR in mod_elt_matrix_fft: source_neutral_drift = ', source_neutral_drift
@@ -1790,16 +1871,13 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
               ! --- Radiation from background impurity
               if (use_imp_adas .or. with_impurities) then  ! use open adas by default
 
-    do i_imp =1, n_adas
-      if (i_imp == index_main_imp) cycle
-      r_imp_bg = nimp_bg_density(i_imp, psi_norm) / (1.d20 * central_density) ! Background impurity density in JOREK units     
-      if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
-        Lrad_imp_bg = 0.0
-        dLrad_imp_bg_dT = 0.0
-        call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),                         & 
-                                                   log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad_imp_bg,dLrad_imp_bg_dT)
-                    dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT            
-                  else     
+                do i_imp = 1, n_adas
+                  if (i_imp == index_main_imp) cycle
+                  r_imp_bg = nimp_bg_density(i_imp, psi_norm) / (1.d20 * central_density) ! Background impurity density in JOREK units
+                  if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
+                    call radiation_rate(i_imp, log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), Lrad_imp_bg, dLrad_imp_bg_dT)
+                    dLrad_imp_bg_dT = dLrad_imp_bg_dT * dT0_corr_dT
+                  else
                     Lrad_imp_bg     = 0.
                     dLrad_imp_bg_dT = 0.
                   end if
@@ -1817,30 +1895,31 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 end do
             
               else
-                ! if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
-                !   Arad_bg = 2.4d-31
-                !   Brad_bg = 20.
-                !   Crad_bg = 0.8
-                
-                !   frad_bg     = (2./3.)*(1./(central_mass*ATOMIC_MASS_UNIT))*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(1.5d0))            &
-                !                 *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-                
-                !   dfrad_bg_dT = -(1./3.)*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(0.5d0))*(1./EL_CHG)                               &
-                !                 *2.*(nimp_bg(1)*Arad_bg/Crad_bg**2.)*(log(Te_corr_eV)-log(Brad_bg))*(1./Te_corr_eV)*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
-                ! else
-                !   write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
-                !   stop
-                ! end if 
+                if (gas_species(1) == gas_Ar) then ! Hard-coded fitting exists for argon
+                  Arad_bg = 2.4d-31
+                  Brad_bg = 20.
+                  Crad_bg = 0.8
+
+                  frad_bg     = (2./3.)*(1./(central_mass*ATOMIC_MASS_UNIT))*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(1.5d0))            &
+                                *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
+
+                  dfrad_bg_dT = -(1./3.)*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(0.5d0))*(1./EL_CHG)                               &
+                                *2.*(nimp_bg(1)*Arad_bg/Crad_bg**2.)*(log(Te_corr_eV)-log(Brad_bg))*(1./Te_corr_eV)*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
+#ifndef USE_GPU
+                else ! on the GPU, construct_matrix checks this
+                  write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
+                  stop
+#endif
+                end if
               end if
-              
+
               ! --- Radiative function for the main impurity, using interpolation
               Lrad     = 0.
               dLrad_dT = 0.
             
               if (with_impurities) then     
                 if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. rimp0 > 0.d0) then
-                  call radiation_function_linear(imp_adas(index_main_imp),imp_cor(index_main_imp),log10(ne_SI), &
-                                                 log10(Te_corr_eV*EL_CHG/K_BOLTZ),.true.,Lrad,dLrad_dT)
+                  call radiation_rate(index_main_imp, log10(ne_SI), log10(Te_corr_eV*EL_CHG/K_BOLTZ), Lrad, dLrad_dT)
                   Lrad     = Lrad * m_i_over_m_imp
                   dLrad_dT = dLrad_dT * m_i_over_m_imp * dTe0_corr_dT
                 end if
@@ -1853,7 +1932,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 end if
 #endif
               end if
-              ! --- (end of radiation parameters) TODO: add back features regarding impurities
     
               ! For shock capturing stabilization
               tau_sc = 0.d0
@@ -1911,7 +1989,21 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 
                   rhoi_eff = r0_corr
                   rhoe_eff = r0_corr
-                
+
+                  ! R_Ti = (\boldsymbol{v} \cdot \nabla Ti) + (GAMMA-1.d0) * Ti0 * divU
+                  R_Ti = (GAMMA-1.d0) * Ti0 * divU &
+                       + Vpar0 * (Ti0_x * ps0_y - Ti0_y * ps0_x) / BigR &
+                       - BigR  * (Ti0_x * u0_y  - Ti0_y * u0_x)         &
+                       + F0    * Vpar0 * Ti0_p / BigR**2
+
+                  ! R_Te = (\boldsymbol{v} \cdot \nabla Te) + (GAMMA-1.d0) * Te0 * divU
+                  R_Te = (GAMMA-1.d0) * Te0 * divU &
+                       + Vpar0 * (Te0_x * ps0_y - Te0_y * ps0_x) / BigR &
+                       - BigR  * (Te0_x * u0_y  - Te0_y * u0_x)         &
+                       + F0    * Vpar0 * Te0_p / BigR**2
+
+                  d_p = (Ti0+Te0)*R_rho + r0*(R_Ti+R_Te)
+
 # ifdef WITH_Neutrals
                     ! Define total pressure as (assuming neutrals are at same temperature as ions)
                     Ptot     = Ptot      + rn0 * Ti0
@@ -1919,22 +2011,22 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                     Ptot_p   = Ptot_p    + rn0 * Ti0_p + rn0_p * Ti0
                     Ptot_x   = Ptot_x    + rn0 * Ti0_x + rn0_x * Ti0
                     Ptot_y   = Ptot_y    + rn0 * Ti0_y + rn0_y * Ti0
-                
+
                     ! R_Ti = (\boldsymbol{v} \cdot \nabla Ti) + (GAMMA-1.d0) * Ti0 * divU
                     R_Ti = (GAMMA-1.d0) * Ti0 * divU &
                          + Vpar0 * (Ti0_x * ps0_y - Ti0_y * ps0_x) / BigR &
                          - BigR  * (Ti0_x * u0_y  - Ti0_y * u0_x)         &
                          + F0    * Vpar0 * Ti0_p / BigR**2
-                
+
                     ! R_Te = (\boldsymbol{v} \cdot \nabla Te) + (GAMMA-1.d0) * Te0 * divU
                     R_Te = (GAMMA-1.d0) * Te0 * divU &
                          + Vpar0 * (Te0_x * ps0_y - Te0_y * ps0_x) / BigR &
                          - BigR  * (Te0_x * u0_y  - Te0_y * u0_x)         &
                          + F0    * Vpar0 * Te0_p / BigR**2
-                
+
                     d_p = (Ti0+Te0)*R_rho + (r0+rn0)*R_Ti + r0*R_Te + Ti0*R_rhon
 # endif
-                
+
 # ifdef WITH_Impurities
                     ! Define 'total' pressure by including impurities and Ionization potential
                     ! P_tot = P0 + (GAMMA-1.d0) * rimp0 * E_ion
@@ -1944,30 +2036,37 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                     Ptot_p   = Ptot_p    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_p + rimp0_p * E_ion)
                     Ptot_x   = Ptot_x    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_x + rimp0_x * E_ion)
                     Ptot_y   = Ptot_y    + (GAMMA-1.d0) * (rimp0 * dE_ion_dT * Te0_y + rimp0_y * E_ion)
-                
+
                     rhoi_eff = r0_corr + alpha_i*rimp0 + rimp0*Ti0*dalpha_i_dT
                     rhoe_eff = r0_corr + alpha_e*rimp0 + rimp0*Te0*dalpha_e_dT + (GAMMA-1.d0)*rimp0*dE_ion_dT
-                
+
                     ! R_Ti = (\boldsymbol{v} \cdot \nabla Ti) + (GAMMA-1.d0) * (r0 + alpha_i*rimp0)*Ti0 / rhoi_eff * divU
                     R_Ti = (GAMMA-1.d0) * (r0 + alpha_i*rimp0)*Ti0 / rhoi_eff * divU &
                          + Vpar0 * (Ti0_x * ps0_y - Ti0_y * ps0_x) / BigR &
                          - BigR  * (Ti0_x * u0_y  - Ti0_y * u0_x)         &
                          + F0    * Vpar0 * Ti0_p / BigR**2
-                
+
                     ! R_Te = (\boldsymbol{v} \cdot \nabla Te) + (GAMMA-1.d0) * (r0 + alpha_e*rimp0)*Te0 / rhoe_eff * divU
                     R_Te = (GAMMA-1.d0) * (r0 + alpha_e*rimp0)*Te0 / rhoe_eff * divU &
                          + Vpar0 * (Te0_x * ps0_y - Te0_y * ps0_x) / BigR &
                          - BigR  * (Te0_x * u0_y  - Te0_y * u0_x)         &
                          + F0    * Vpar0 * Te0_p / BigR**2
-                
+
                     d_p = (Ti0+Te0)*R_rho + rhoi_eff*R_Ti + rhoe_eff*R_Te + Ti0*R_rhon &
                         + (alpha_i*Ti0 + alpha_e*Te0 + (GAMMA-1.d0)*E_ion)*R_rhoimp
 # endif
 #else
-                
+
                   Ptot_corr = r0_corr * T0_corr
                   rho_eff   = r0_corr
-                
+
+                  R_T  = (GAMMA-1.d0) * T0 * divU &
+                       + Vpar0 * (T0_x * ps0_y - T0_y * ps0_x) / BigR &
+                       - BigR  * (T0_x * u0_y  - T0_y * u0_x)         &
+                       + F0    * Vpar0 * T0_p / BigR**2
+
+                  d_p = T0*R_rho + r0*R_T
+
 # ifdef WITH_Neutrals
                     Ptot     = Ptot      + 0.5d0 * rn0 * T0
                     Ptot_corr= Ptot_corr + 0.5d0 * rn0_corr * T0_corr
@@ -2020,7 +2119,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                       src_pe = src_pe                                        &
                              - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T         &
                              - r0_corr * rn0_corr * LradDrays_T              &
-                             - r0_corr * r0_corr  * LradDcont_T
+                             - r0_corr * r0_corr  * LradDcont_corr
 # endif
 # ifdef WITH_Impurities
                       src_pi = src_pi                                                        &
@@ -2038,7 +2137,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                             + ((GAMMA - 1.)/2.) * vv2 * ((r0_corr*rn0*Sion_T))           &
                             - ksi_ion_norm  * r0_corr * rn0_corr * Sion_T                      &
                             - r0_corr * rn0_corr * LradDrays_T                           &
-                            - r0_corr * r0_corr  * LradDcont_T                           &
+                            - r0_corr * r0_corr  * LradDcont_corr                           &
                             - r0_corr * frad_bg
 # endif
 # ifdef WITH_Impurities
@@ -2072,14 +2171,12 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 Dn0y        = Dn0y        + Dn_pol_sc_num     * tau_sc
                 Dn0p        = Dn0p        + Dn_p_sc_num       * tau_sc
                 D_prof_imp  = D_prof_imp  + D_perp_imp_sc_num * tau_sc
-                ! --- (end of shock-capturing stabilisation)
               endif
                 
     
     !--------------------------------------------------------
     
-              ! --- Test function: reference value ia set to one, the others zero. The toroidal
-              ! --- derivative v_p enters through the kind (amat_k, amat_kn, rhs_ij_k).
+              ! --- Test function: unit reference value ia (toroidal derivative in amat_k, amat_kn, rhs_ij_k)
                 hv(:)  = 0.d0
                 hv(ia) = 1.d0
 
@@ -2488,7 +2585,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
   
                                   - v * BigR * ksi_ion_norm  * (r0+alpha_e*rimp0) * rn0 * Sion_T                    * xjac * tstep * factor(var_Te,12) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * LradDrays_T * xjac * tstep * factor(var_Te,13) &
-                                  - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_T * xjac * tstep * factor(var_Te,14) &
+                                  - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_corr * xjac * tstep * factor(var_Te,14) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * frad_bg                * xjac * tstep * factor(var_Te,15) &
                                   - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad      * xjac * tstep * factor(var_Te,16) &
                                   ! Additional energy teleportation term for plasmoid drift
@@ -2625,7 +2722,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
     
                                 - v * BigR * ksi_ion_norm  * (r0+alpha_e*rimp0) * rn0 * Sion_T           * xjac * tstep * factor(var_T,12) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rn0_corr * LradDrays_T * xjac * tstep * factor(var_T,13) &
-                                - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_T * xjac * tstep * factor(var_T,14) &
+                                - v * BigR * (r0_corr+alpha_e*rimp0_corr) * (r0_corr-rimp0_corr) * LradDcont_corr * xjac * tstep * factor(var_T,14) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * frad_bg                * xjac * tstep * factor(var_T,15) &
                                 - v * BigR * (r0_corr+alpha_e*rimp0_corr) * rimp0_corr * Lrad      * xjac * tstep * factor(var_T,16) &
                                 -(GAMMA-1.) * v * 0.5d0 * T0 * BigR * r0_corr * r0_corr * Srec_T                  * xjac * tstep * factor(var_T,23) & ! ion thermal energy lost from plasma due to recombination
@@ -2793,14 +2890,13 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                 !#  RHS equations end                                                                              #
                 !###################################################################################################
     
-                ! --- Right-hand side coefficients of test reference value ia
+                ! --- Right-hand side coefficients
                 coef_rhs(ia, ms, mt, :, kind_rhs_p, ife) = rhs_ij  (1:n_var)
                 coef_rhs(ia, ms, mt, :, kind_rhs_k, ife) = rhs_ij_k(1:n_var)
 
                 enddo ! max_terms_loop for diagnostic purposes
 
-                ! --- Trial function: reference value ib set to one, the others zero. The toroidal
-                ! --- derivatives psi_p, psi_xpp, psi_ypp enter through the kind (amat_n, amat_kn, amat_nn).
+                ! --- Trial function: unit reference value ib (toroidal derivatives in amat_n, amat_kn, amat_nn)
                 do ib = 1, n_ref
 
                       amat = 0.d0; amat_k = 0.d0; amat_n = 0.d0; amat_kn = 0.d0; amat_nn = 0.d0
@@ -3231,7 +3327,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                                               - BigR**2 * (v_s * rimp0_t * alpha_e_bis * Te - v_t * rimp0_s * alpha_e_bis * Te) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_e_bis * Te_t - v_t * rimp0 * alpha_e_bis * Te_s) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_e_tri * Te * Te0_t - v_t * rimp0 * alpha_e_tri * Te * Te0_s) * theta * tstep
- # else
+# else
                           amat(var_u,var_T)  = amat(var_u,var_T) &
                                               - BigR**2 * (v_s * rimp0_t * alpha_imp_bis * T - v_t * rimp0_s * alpha_imp_bis * T) * theta * tstep  &
                                               - BigR**2 * (v_s * rimp0 * alpha_imp_bis * T_t - v_t * rimp0 * alpha_imp_bis * T_s) * theta * tstep  &
@@ -5197,8 +5293,7 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                       !# end equations                                                                                   #
                       !###################################################################################################
     
-                      ! --- Matrix coefficients of test reference value ia and trial reference value ib,
-                      ! --- by kind (see mod_elt_matrix_contract)
+                      ! --- Matrix coefficients
                       coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_p,  ife) = amat   (1:n_var, 1:n_var)
                       coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_n,  ife) = amat_n (1:n_var, 1:n_var)
                       coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_k,  ife) = amat_k (1:n_var, 1:n_var)
@@ -5206,181 +5301,6 @@ aux_BdivPI = 0.d0;      aux_BB2 = 0.d0
                       coef(ib, ia, ms + n_gauss*(mt-1), :, :, kind_nn, ife) = amat_nn(1:n_var, 1:n_var)
 
                 enddo ! ib: trial reference values
-
-#ifndef USE_GPU
-  ! (host only: the ADAS interpolation in construct_imp_charge_states is not device code)
-  CONTAINS
-
-  ! TODO : work on impuritues
-  ! Subroutine which constructs impurity charge state related quantities
-  ! such as Z_eff
-  subroutine construct_imp_charge_states()
-  
-    implicit none
-
-  ! select case ( trim(imp_type(index_main_imp)) )
-  ! case('D2')
-  !    m_i_over_m_imp = central_mass/2.
-  !    m_imp          = 2.
-  ! case('Ar')
-  !    m_i_over_m_imp = central_mass/40. * (2.d0/2.01455279245d0) !backwards compatibility  
-  !    m_imp          = 40.
-  ! case('Ne')
-  !    m_i_over_m_imp = central_mass/20. * (2.d0/2.01455279245d0) !backwards compatibility
-  !    m_imp          = 20.
-  ! case default
-  !    write(*,*) '!! Gas type "', trim(imp_type(index_main_imp)), '" unknown (in inj_source.f90) !!'
-  !    write(*,*) '=> We assume the gas is D2.'
-  !    m_i_over_m_imp = central_mass/2.
-  !    m_imp          = 2.
-  ! end select
-    
-    m_i_over_m_imp = central_mass/2.
-    m_imp          = 2.
-
-#ifdef WITH_TiTe
-    Te_corr_eV     = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
-    dTe_corr_eV_dT = dTe0_corr_dT/(EL_CHG*MU_ZERO*central_density*1.d20)
-    Te_eV          = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)
-#else
-    Te_corr_eV     = T0_corr/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
-    dTe_corr_eV_dT = dT0_corr_dT/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
-    Te_eV          = T0/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
-#endif
-
-  ! We estimate coefficients assuming a density of 10^20/m^3.
-  ! Later maybe we should implement an iterative method.
-
-  if (allocated(imp_adas(1)%ionisation_energy)) then
-
-     call imp_cor(1)%interp_linear(density=20.,temperature=log10(Te_corr_eV*EL_CHG/K_BOLTZ), &
-          p_out=P_imp,p_Te_out=dP_imp_dT,z_avg=Z_imp,z_avg_Te=dZ_imp_dT,                     &
-          z_avg_TeTe=d2Z_imp_dT2)
-
-     ! Calculate the ionization potential energy and its derivative wrt. temperature
-     E_ion     = 0.
-     dE_ion_dT = 0.
-     E_ion_bg  = 13.6 ! We neglect the small difference between hydrogen and deuterium
-
-     do ion_i=1, imp_adas(1)%n_Z
-        do ion_k=1, ion_i
-           E_ion     = E_ion + P_imp(ion_i)*imp_adas(1)%ionisation_energy(ion_k)
-           dE_ion_dT = dE_ion_dT + dP_imp_dT(ion_i)*imp_adas(1)%ionisation_energy(ion_k)
-        end do
-     end do
-
-     ! Convert from eV to JOREK unit
-     E_ion     = E_ion * EL_CHG*MU_ZERO*central_density*1.d20*m_i_over_m_imp
-     dE_ion_dT = dE_ion_dT * EL_CHG*MU_ZERO*central_density*1.d20*m_i_over_m_imp
-     dE_ion_dT = dE_ion_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit     
-     E_ion_bg  = E_ion_bg * EL_CHG*MU_ZERO*central_density*1.d20
-
-  else
-
-     call imp_cor(1)%interp_linear(density=20.,temperature=log10(Te_corr_eV*EL_CHG/K_BOLTZ), &
-          p_out=P_imp,p_Te_out=dP_imp_dT,                                                    &
-          z_avg=Z_imp,z_avg_Te=dZ_imp_dT,z_avg_TeTe=d2Z_imp_dT2)
-
-     E_ion     = 0.
-     dE_ion_dT = 0.
-     E_ion_bg  = 0.
-  end if
-
-  dZ_imp_dT = dZ_imp_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
-
-  ! Convert gradient in T(K) in to gradient in T (eV)
-  d2Z_imp_dT2 = d2Z_imp_dT2 * (EL_CHG / K_BOLTZ)**2.
-  ! Derivative wrt to T, with T in JOREK units
-  d2Z_imp_dT2 = d2Z_imp_dT2 / ((EL_CHG*MU_ZERO*central_density*1.d20)**2.)
-  d2Z_imp_dT2 = d2Z_imp_dT2 * d2Te0_corr_dT2 
-
-    if (Te_corr_eV < 0.1) then
-       Z_imp       = 0.
-       dZ_imp_dT   = 0.
-       d2Z_imp_dT2 = 0.
-    endif
-  
-    if (Z_imp /= Z_imp .or. dZ_imp_dT /= dZ_imp_dT) then
-       write(*,*) "WARNING!!! Z_imp:", Z_imp, dZ_imp_dT
-       write(*,*) "Te_corr_eV =", Te_corr_eV
-       stop
-    end if
-  
-    if (dZ_imp_dT < 0) then
-       write(*,*) "WARNING, ERROR with dZ_imp_dT = ", dZ_imp_dT
-       write(*,*) "Z_imp, T_e", Z_imp, Te_corr_eV, Te0
-       stop
-    end if
-  
-    alpha_i       = m_i_over_m_imp - 1.
-    dalpha_i_dT   = 0.
-    d2alpha_i_dT2 = 0.
-  
-    alpha_e       = m_i_over_m_imp*Z_imp - 1.
-    dalpha_e_dT   = m_i_over_m_imp*dZ_imp_dT
-    d2alpha_e_dT2 = m_i_over_m_imp*d2Z_imp_dT2
-    alpha_e_bis   = alpha_e + dalpha_e_dT*Te0
-    alpha_e_tri   = 2. * dalpha_e_dT + d2alpha_e_dT2 * Te0
-  
-    alpha_imp       = 0.5*m_i_over_m_imp*(Z_imp+1.) - 1.
-    dalpha_imp_dT   = 0.5*m_i_over_m_imp*dZ_imp_dT
-    d2alpha_imp_dT2 = 0.5*m_i_over_m_imp*d2Z_imp_dT2
-    alpha_imp_bis   = alpha_imp + dalpha_imp_dT*T0
-    alpha_imp_tri   = 2. * dalpha_imp_dT + d2alpha_imp_dT2 * T0
-  
-    ne_JOREK    = r0_corr + alpha_e * rimp0_corr                             ! Electron density in JOREK unit
-    ne_JOREK    = corr_neg_dens(ne_JOREK,(/1.d-1,1.d-1/),1.d-3)           
-       
-    Z_eff          = 0. ! Effective charge including all ion species
-    dZ_eff_dT      = 0.
-    dZ_eff_dr0     = 0.
-    dZ_eff_drimp0  = 0.
-  
-    Z_eff_imp      = 0. ! Effective charge including impurities only
-    dZ_eff_imp_dT  = 0.
-  
-    Z_eff = r0_corr - rimp0_corr ! Contribution from main ions
-    ! Contribution from each impurity charge state
-    do ion_i=1, imp_adas(1)%n_Z
-       Z_eff         = Z_eff + m_i_over_m_imp * rimp0_corr * P_imp(ion_i) * real(ion_i,8)**2
-       Z_eff_imp     = Z_eff_imp + P_imp(ion_i) * real(ion_i,8)**2 
-       dZ_eff_imp_dT = dZ_eff_imp_dT + dP_imp_dT(ion_i) * real(ion_i,8)**2
-    end do
-    Z_eff = Z_eff / ne_JOREK
-    dZ_eff_imp_dT = dZ_eff_imp_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
-  
-    if ((Z_eff_imp < 0.d0) .or. (Z_eff_imp > imp_adas(1)%n_Z**2)) then
-      Z_eff_imp = min(max(Z_eff_imp,0.d0),real(imp_adas(1)%n_Z)**2)
-      dZ_eff_imp_dT = 0.d0
-    endif
-  
-    ! Z_eff gradients wrt. T, r0 and rimp0
-    if ( (Z_eff >= 1.d0) .and. (Z_eff <= imp_adas(1)%n_Z) ) then
-       do ion_i=1, imp_adas(1)%n_Z
-          dZ_eff_dT  = dZ_eff_dT + m_i_over_m_imp * rimp0_corr * dP_imp_dT(ion_i) * real(ion_i,8)**2
-       end do
-       dZ_eff_dT = dZ_eff_dT / ne_JOREK
-       dZ_eff_dT = dZ_eff_dT * dTe_corr_eV_dT * EL_CHG / K_BOLTZ ! Convert gradient from /K to /JOREK unit
-       dZ_eff_dT = dZ_eff_dT - Z_eff * dalpha_e_dT * rimp0_corr / ne_JOREK
-  
-       dZ_eff_dr0 = (1.-Z_eff)/ne_JOREK
-  
-       dZ_eff_drimp0 = -1. ! Contribution from main ions
-       do ion_i=1, imp_adas(1)%n_Z
-          dZ_eff_drimp0 = dZ_eff_drimp0 + m_i_over_m_imp * P_imp(ion_i) * real(ion_i,8)**2
-       end do
-       dZ_eff_drimp0 = dZ_eff_drimp0 / ne_JOREK
-       dZ_eff_drimp0 = dZ_eff_drimp0 - Z_eff * alpha_e / ne_JOREK
-    else
-       if (Z_eff < 1.) Z_eff = 1.
-       if (Z_eff > imp_adas(1)%n_Z)  Z_eff = imp_adas(1)%n_Z
-       dZ_eff_dT     = 0.d0 
-       dZ_eff_dr0    = 0.d0 
-       dZ_eff_drimp0 = 0.d0 
-    end if
-    
-  end subroutine construct_imp_charge_states
-#endif
 
   end subroutine point_coefficients
 

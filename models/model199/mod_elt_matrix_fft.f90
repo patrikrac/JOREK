@@ -2,10 +2,8 @@ module mod_elt_matrix_fft
     implicit none
     contains
 
-  !> Plane matrices, right-hand sides and filled blocks of model 199 (mod_elt_matrix_contract) for a batch
-  !! of elements, local_elms(batch_start+1 : batch_start+n_batch_elms) (device path), or for the element
-  !! ielm_opt (host path): Gauss-point data and sources, then per toroidal plane the weak-form coefficients
-  !! (point_coefficients, all the physics of the model) contracted with the basis functions (contract_plane).
+  !> Plane matrices and right-hand sides of model 199 (see mod_elt_matrix_contract) for a batch of elements
+  !! (GPU) or for the single element ielm_opt (CPU)
   subroutine element_matrix_fft(local_elms, max_batch_size, n_batch_elms, batch_start, xpoint2, xcase2, R_axis, Z_axis, psi_axis, psi_bnd, R_xpoint, Z_xpoint, &
                                 ELM_plane, RHS_plane, filled, &
                                 eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t, ielm_opt)
@@ -57,11 +55,10 @@ module mod_elt_matrix_fft
 
     gamma = 5.d0 / 3.d0
 #ifdef USE_GPU
-    ! (gamma is declare target: only an update transfers it)
     !$omp target update to(gamma)
 #endif
 
-    ! --- Time integration (theta scheme; zeta corrected for a variable time step)
+    ! --- Time integration, zeta corrected for a variable time step
     theta = time_evol_theta
     zeta  = time_evol_zeta * 2.0d0 * tstep / (tstep + tstep_prev)
 
@@ -85,9 +82,7 @@ module mod_elt_matrix_fft
     !$omp              current_source, particle_source, heat_source, coef, coef_rhs)
 #endif
 
-    ! ------------------------------------------------------------------------------------------------
-    ! 1. Gauss-point data: geometry, fields (no auxiliary fields in this model), sources
-    ! ------------------------------------------------------------------------------------------------
+    ! --- Geometry, fields and sources at the Gauss points
     call gauss_point_data(n_batch_elms, max_batch_size, 0, ielm_batch, basis_size, h_e,          &
                           x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,     &
                           eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,          &
@@ -109,9 +104,7 @@ module mod_elt_matrix_fft
       end do
     end do
 
-    ! ------------------------------------------------------------------------------------------------
-    ! 2. Plane matrices: weak-form coefficients at the Gauss points, contracted with the basis functions
-    ! ------------------------------------------------------------------------------------------------
+    ! --- Weak-form coefficients and plane matrices
     do mp = 1, n_plane
 #ifdef USE_GPU
       !$omp target teams distribute parallel do collapse(4)
@@ -142,9 +135,8 @@ module mod_elt_matrix_fft
   end subroutine element_matrix_fft
 
 
-  !> The physics of model 199: the weak-form coefficients (mod_elt_matrix_contract) at the Gauss point
-  !! (ms, mt) of batch element ife on plane mp for the test reference value ia, from amat_<r><c>(_n, _k,
-  !! _kn) and rhs_ij_<r>(_k) with unit test and trial reference values. Host and device path.
+  !> Weak-form coefficients of model 199 at one Gauss point for the test reference value ia: amat and rhs_ij
+  !! are evaluated with unit reference values of the test and trial functions
   subroutine point_coefficients(ife, ms, mt, mp, ia, n_batch_elms, max_batch_size, theta, zeta, xpoint2, &
                                 x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,        &
                                 eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, delta_g, delta_s, delta_t,  &
@@ -164,16 +156,16 @@ module mod_elt_matrix_fft
       !$omp declare target
 #endif
 
-      ! --- Point, probe and batch layout
+      ! --- Routine parameters
       integer, intent(in) :: ife                !< batch entry
       integer, intent(in) :: ms, mt, mp         !< Gauss point and toroidal plane
       integer, intent(in) :: ia                 !< test reference value set to one (see mod_elt_matrix_contract)
       integer, intent(in) :: n_batch_elms, max_batch_size
-      ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+      ! Gauss points (ms,mt) in one dimension: nvfortran allows at most 7 dimensions
       real*8,  intent(inout) :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
       real*8,  intent(inout) :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
 
-      ! --- Probe values of the test (hv) and trial (hp) function: H, H_s, H_t, H_ss, H_st, H_tt
+      ! --- Reference values of the test (hv) and trial (hp) function
       real*8     :: hv(n_ref), hp(n_ref)
       integer    :: ib
       real*8     :: xjac, xjac_x, xjac_y, xjac_s, xjac_t, BigR, r2, phi, eps_cyl
@@ -207,7 +199,7 @@ module mod_elt_matrix_fft
       logical    :: xpoint2
     
     
-      ! --- Gauss-point data of the batch (see element_matrix_fft)
+      ! --- Gauss-point data of the batch
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_g, x_s, x_t
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: x_ss, x_st, x_tt
       real*8, dimension(n_gauss,n_gauss,n_batch_elms)    :: y_g, y_s, y_t
@@ -365,8 +357,7 @@ module mod_elt_matrix_fft
                 endif
               endif
       
-              ! --- Test function: reference value ia set to one, the others zero. The toroidal
-              ! --- derivative v_p enters through the kind (amat_*_k, amat_*_kn, rhs_ij_*_k).
+              ! --- Test function: unit reference value ia (toroidal derivative in amat_*_k, amat_*_kn, rhs_ij_*_k)
               hv(:)  = 0.d0
               hv(ia) = 1.d0
 
@@ -432,7 +423,7 @@ module mod_elt_matrix_fft
               rhs_ij_6_k = - (ZK_par-ZK_prof) * BigR / BB2 * Bgrad_T_k_star * Bgrad_T * xjac * tstep &
               - ZK_prof * BigR * (                + v_p*T0_p /BigR**2 )  * xjac * tstep
 
-              ! --- Right-hand side coefficients of test reference value ia
+              ! --- Right-hand side coefficients
               coef_rhs(ia, ms, mt, :, :, ife) = 0.d0
               coef_rhs(ia, ms, mt, 1, kind_rhs_p, ife) = rhs_ij_1
               coef_rhs(ia, ms, mt, 2, kind_rhs_p, ife) = rhs_ij_2
@@ -443,8 +434,7 @@ module mod_elt_matrix_fft
               coef_rhs(ia, ms, mt, 5, kind_rhs_k, ife) = rhs_ij_5_k
               coef_rhs(ia, ms, mt, 6, kind_rhs_k, ife) = rhs_ij_6_k
 
-              ! --- Trial function: reference value ib set to one, the others zero. The toroidal
-              ! --- derivative psi_p enters through the kind (amat_*_n, amat_*_kn).
+              ! --- Trial function: unit reference value ib (toroidal derivative in amat_*_n, amat_*_kn)
               do ib = 1, n_ref
 
                     hp(:)  = 0.d0
@@ -586,8 +576,7 @@ module mod_elt_matrix_fft
                     + ZK_prof * BigR   * (v_p*T_p /BigR**2 )                       * xjac * theta * tstep
   
   
-                    ! --- Matrix coefficients of test reference value ia and trial reference value ib,
-                    ! --- by kind (see mod_elt_matrix_contract)
+                    ! --- Matrix coefficients
                     coef(ib, ia, ms + n_gauss*(mt-1), :, :, :, ife) = 0.d0
                     coef(ib, ia, ms + n_gauss*(mt-1), 1, 1, kind_p,  ife) = amat_11
                     coef(ib, ia, ms + n_gauss*(mt-1), 1, 2, kind_p,  ife) = amat_12

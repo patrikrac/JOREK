@@ -76,7 +76,7 @@ subroutine gpu_enter_nodes_elements()
     !$omp target enter data map(to: bnd_node_list, bnd_elm_list)
 #endif
 
-    ! (new grid: the matrix assembly tables hold node data, the next construct_matrix rebuilds them)
+    ! --- Rebuild the assembly tables for the new grid
     assembly_tables%valid = .false.
 
 end subroutine gpu_enter_nodes_elements
@@ -168,8 +168,7 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     !$omp target enter data map(to: mhd_sim)
     !$omp target enter data map(to: mhd_sim%local_elms(:), local_elms_grouped(:), group_start_idx(:), group_size(:))
 
-    ! (new matrix structure and element grouping: the next construct_matrix rebuilds the assembly tables
-    ! and rewrites the matrix pattern)
+    ! --- Rebuild the assembly tables in the next matrix construction
     assembly_tables%valid = .false.
 
     ! Print various metrics about the setup for each process (for debugging and user information) 
@@ -195,7 +194,7 @@ subroutine gpu_init_batches(mhd_sim, a_mat)
     mhd_sim%group_size => group_size
     mhd_sim%group_size(1) = mhd_sim%n_local_elms
 
-    ! (new local elements: the next construct_matrix rebuilds the assembly tables)
+    ! --- Rebuild the assembly tables in the next matrix construction
     assembly_tables%valid = .false.
 #endif
 end subroutine gpu_init_batches
@@ -212,9 +211,12 @@ end subroutine gpu_update_phys_module_kinetic
 subroutine gpu_update_phys_module()
     use phys_module
     use pellet_module,         only: total_pellet_volume
+    use vacuum,                only: current_FB_fact
     use mod_coupling_settings, only: use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global
     use coupling_variables
 #ifdef USE_GPU
+    logical, save :: pellets_mapped = .false.
+
     ! Every phys_module variable in a declare target list has to be in this update: a map(to:) clause on a
     ! declare target variable never transfers it (the device copy is always present).
     !$omp target update to(gamma, bootstrap_psin_cutoff, mode_coord)
@@ -251,7 +253,6 @@ subroutine gpu_update_phys_module()
     !$omp                   ns_tor_norm, t_ns, ns_deltaphi, ns_radius, imp_type, &
     !$omp                   JET_MGI, ASDEX_MGI, index_main_imp, nimp_bg, A_Dmv, K_Dmv, V_Dmv, P_Dmv, L_tube, ksi_ion, &
     !$omp                   using_spi, spi_tor_rot, spi_num_vol, n_spi, n_spi_tot, ns_radius_ratio, ns_radius_min, n_inj, n_adas, &
-    !$omp                   imp_adas, imp_cor, pellets, &
     !$omp                   freeboundary_equil, &
     !$omp                   zkpar_t_dependent, &
     !$omp                   rho_0, rho_1, rho_coef, &
@@ -266,7 +267,7 @@ subroutine gpu_update_phys_module()
     !$omp                   V_0, V_1, V_coef, &
     !$omp                   num_rot, num_rot_len, &
     !$omp                   T_min, ne_SI_min, Te_eV_min, rho_min_neg, corr_neg_dens_coef, rho_min, rn0_min)
-    ! (the parameters of the weak form, see the list in phys_module)
+    ! parameters of the weak form, see phys_module
     !$omp target update to(bootstrap, NEO, tauIC, Wdia, thermalization, use_sc, use_pellet, energy_teleported, &
     !$omp                   implicit_heat_source, constant_imp_source, normalized_velocity_profile, delta_n_convection, &
     !$omp                   visco_old_setup, visco_heating, visco_par, visco_par_num, visco_par_par, visco_par_heating, &
@@ -283,8 +284,17 @@ subroutine gpu_update_phys_module()
     !$omp                   use_ZKperp_times_density, ZKperp_density_floor, &
     !$omp                   pellet_amplitude, pellet_R, pellet_Z, pellet_phi, pellet_radius, pellet_sig, pellet_length, &
     !$omp                   pellet_psi, pellet_delta_psi, pellet_theta, pellet_ellipse, pellet_density, pellet_particles)
-    ! (the impurity profile tables num_d_perp_*_imp are not updated: impurities are not supported on the GPU path)
-    !$omp target update to(total_pellet_volume)
+    if (num_d_perp_imp) then
+      !$omp target update to(num_d_perp_x_imp, num_d_perp_y_imp)
+    end if
+    if (allocated(pellets)) then
+      if (.not. pellets_mapped) then
+        !$omp target enter data map(always, to: pellets)
+        pellets_mapped = .true.
+      end if
+      !$omp target update to(pellets)
+    end if
+    !$omp target update to(total_pellet_volume, current_FB_fact)
     !$omp target update to(use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global)
     !$omp target update to(rho_idx_kin, mom_par_idx_kin, P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin, &
     !$omp                   PI_RR_idx_kin, PI_ZZ_idx_kin, PI_PHIPHI_idx_kin, PI_RZ_idx_kin, PI_RPHI_idx_kin, PI_ZPHI_idx_kin)

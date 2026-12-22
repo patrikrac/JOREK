@@ -1,23 +1,15 @@
-!> Model-independent parts of the element matrices of the fluid models 199 and 600 (host and device path).
+!> Model-independent parts of the element matrices of the fluid models 199 and 600.
 !!
-!! At a Gauss point and on a toroidal plane, every term of the linearised weak form is linear in the test
-!! and in the trial function, which enter the poloidal plane only through their six reference values
-!! (ref_g ... ref_tt: H, H_s, H_t, H_ss, H_st, H_tt) and the toroidal direction only through the kind of the
-!! term (kind_p ... kind_nn: no toroidal derivative, d/dphi on the trial / test function / both, d2/dphi2 on
-!! the trial function; right-hand side: kind_rhs_p, kind_rhs_k). A model evaluates its weak form with unit
-!! reference values and returns the coefficients
-!!   coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife)  (trial value beta, test value alpha, equation r,
-!!                                       variable c; the Gauss points are one dimension: nvfortran allows 7)
-!!   coef_rhs(alpha, ms, mt, r, kind, ife)
-!! This module
-!!  - contracts them with the basis functions into the plane matrices (contract_plane)
-!!      ELM_plane(mp, (a,r), (b,c), kind) = s_a s_b sum_q w_q sum_{alpha,beta} H_alpha(a,q) coef H_beta(b,q),
-!!    rows and columns n_var*(a-1) + r for the basis function a = n_degrees*(vertex-1) + degree,
-!!  - Fourier transforms their plane series (toroidal_dft) and projects every entry onto the toroidal
-!!    harmonics (plane_entry_block, plane_entry_rhs); construct_matrix adds these to the global matrix,
-!!  - gives the Gauss-point data (gauss_point_data) and the physical derivatives of a basis function from
-!!    its reference values (physical_derivatives).
-!! The routines work on a batch of elements: a GPU group on the device, one element per thread on the host.
+!! The weak form is linear in the test and the trial function, which enter through their reference values
+!! (ref_g ... ref_tt: H, H_s, H_t, H_ss, H_st, H_tt) and their toroidal derivatives (kind_p: none,
+!! kind_n: d/dphi of the trial function, kind_k: of the test function, kind_kn: of both, kind_nn: d2/dphi2 of
+!! the trial function). The models provide the coefficients of the weak form at the Gauss points,
+!!   coef(beta, alpha, ms + n_gauss*(mt-1), r, c, kind, ife)   trial value beta, test value alpha,
+!!   coef_rhs(alpha, ms, mt, r, kind, ife)                     equation r, variable c, batch element ife.
+!! contract_plane integrates them with the basis functions to one matrix per toroidal plane, with the rows
+!! and columns n_var*(a-1) + r for the basis function a = n_degrees*(vertex-1) + degree. toroidal_dft and
+!! plane_entry_block/plane_entry_rhs project the plane matrices onto the toroidal harmonics.
+
 module mod_elt_matrix_contract
   use mod_parameters, only: n_kind, n_kind_rhs
   implicit none
@@ -67,7 +59,7 @@ contains
   end subroutine reference_values
 
 
-  !> The reference values a coefficient block uses: alphas(1:n_alpha) of the test, betas(1:n_beta) of the
+  !> Reference values used by a coefficient block: alphas(1:n_alpha) of the test, betas(1:n_beta) of the
   !! trial function (n_beta = 0: empty block)
   subroutine used_lists(used, n_alpha, alphas, n_beta, betas)
     implicit none
@@ -93,9 +85,8 @@ contains
   end subroutine used_lists
 
 
-  !> Gauss-point data of a batch of elements: element size factors of the basis functions, element length
-  !! (shock capturing), R and Z with their s, t derivatives, and on every plane the fields with their
-  !! derivatives, the time increments (scaled to the current time step) and the n_aux kinetic-coupling fields.
+  !> Geometry, fields, time increments (scaled to the current time step) and auxiliary fields of a batch of
+  !! elements at the Gauss points
   subroutine gauss_point_data(n_batch_elms, max_batch_size, n_aux, ielm_batch, basis_size, h_e,       &
                               x_g, x_s, x_t, x_ss, x_st, x_tt, y_g, y_s, y_t, y_ss, y_st, y_tt,      &
                               eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt, eq_spp, eq_tpp,           &
@@ -135,7 +126,6 @@ contains
         do id = 1, n_degrees
           basis_size(n_degrees*(iv-1) + id, ife) = element_list_SoA%size(ielm, iv, id)
         end do
-        ! (midpoints of the element edges)
         inode  = element_list_SoA%vertex(ielm, iv)
         inode2 = element_list_SoA%vertex(ielm, mod(iv, n_vertex_max) + 1)
         midp(:, iv) = 0.5d0 * (node_list_SoA%x(1,1,:,inode) + node_list_SoA%x(1,1,:,inode2))
@@ -241,8 +231,7 @@ contains
   end subroutine gauss_point_data
 
 
-  !> Derivatives with respect to R (x) and Z (y) of a basis function with the reference values h at a Gauss
-  !! point, from the geometry there: R, Z derivatives xs ... ytt, the Jacobian xjac and its R, Z derivatives.
+  !> R (x) and Z (y) derivatives of a basis function from its reference values h
   subroutine physical_derivatives(h, xs, xt, ys, yt, xss, xst, xtt, yss, yst, ytt, xjac, xjac_x, xjac_y, &
                                   f_x, f_y, f_xx, f_yy, f_xy)
     implicit none
@@ -273,12 +262,9 @@ contains
   end subroutine physical_derivatives
 
 
-  !> Plane matrices and right-hand sides of the toroidal plane mp from the coefficients (module header).
-  !! Writes every entry of plane mp for the kinds 1..n_kind_used and of both right-hand sides.
-  !! filled(r, c, kind, ife): the block has a nonzero coefficient on one of the planes 1..mp (.false. for the
-  !! kinds > n_kind_used); the later steps skip the blocks that are not filled. The sums run only over the
-  !! reference values a block uses. Loop order: one thread per row (a, r) on the device, one block at a time
-  !! with the innermost loop over a on the host (the device order is 4-8x slower there).
+  !> Plane matrices and right-hand sides of the toroidal plane mp from the weak-form coefficients.
+  !! filled(r, c, kind, ife) is set for blocks with nonzero coefficients on one of the planes 1..mp.
+  !! Host and device use different loop orders (the device order is 4-8x slower on the host).
   subroutine contract_plane(mp, n_batch_elms, max_batch_size, n_kind_used, basis_size, coef, coef_rhs, &
                             ELM_plane, RHS_plane, filled)
 #include "mod_parameters.h"
@@ -290,9 +276,9 @@ contains
     integer, parameter :: nb      = n_basis*n_var            !< rows of a plane matrix
 
     integer, intent(in)    :: mp, n_batch_elms, max_batch_size
-    integer, intent(in)    :: n_kind_used                    !< 5, or 4 for models without d2/dphi2 terms
+    integer, intent(in)    :: n_kind_used                    !< 5, or 4 without d2/dphi2 terms
     real*8,  intent(in)    :: basis_size(n_basis, n_batch_elms)  !< element size factor of each basis function
-  ! (the Gauss points (ms,mt) are one dimension, ms + n_gauss*(mt-1): nvfortran allows at most 7 dimensions)
+    ! Gauss points (ms,mt) in one dimension: nvfortran allows at most 7 dimensions
     real*8,  intent(in)    :: coef    (n_ref, n_ref, n_gauss*n_gauss, n_var, n_var, n_kind, n_batch_elms)
     real*8,  intent(in)    :: coef_rhs(n_ref, n_gauss, n_gauss, n_var, n_kind_rhs, n_batch_elms)
     real*8,  intent(inout) :: ELM_plane(n_plane, nb, nb, n_kind, max_batch_size)
@@ -301,11 +287,11 @@ contains
 
     real*8  :: href(n_ref, n_basis, n_gauss, n_gauss)   !< reference values of the basis functions
     real*8  :: wref(n_basis, n_ref, n_gauss, n_gauss)   !< the same times the Gauss weight, basis index first
-    logical, allocatable :: used(:,:,:,:,:,:)           !< reference values (test, trial) a block uses
+    logical, allocatable :: used(:,:,:,:,:,:)           !< reference values (test, trial) used by a block
     integer :: ife, kind, r, c, a, b, ms, mt, alpha, beta, ia, ib, row, col
     integer :: n_alpha, n_beta, alphas(n_ref), betas(n_ref)
-    real*8  :: t(n_ref), acc(n_basis), sa, val                       ! (device loop order)
-    real*8  :: ta(n_basis, n_ref), block_acc(n_basis, n_basis)       ! (host loop order)
+    real*8  :: t(n_ref), acc(n_basis), sa, val                       ! device loop order
+    real*8  :: ta(n_basis, n_ref), block_acc(n_basis, n_basis)       ! host loop order
 
     do mt = 1, n_gauss
       do ms = 1, n_gauss
@@ -321,7 +307,7 @@ contains
     !$omp target data map(to: href, wref) map(alloc: used)
 #endif
 
-    ! --- Used reference values of every block; filled blocks
+    ! --- Used reference values and filled blocks
 #ifdef USE_GPU
     !$omp target teams distribute parallel do collapse(4) private(ms, mt, alpha, beta)
 #endif
@@ -360,7 +346,7 @@ contains
 #endif
 
 #ifdef USE_GPU
-    ! --- Matrix, device: one thread per row (a, r) of a block, the 16 columns accumulated in registers
+    ! --- Matrix (device): one thread per row of a block
     !$omp target teams distribute parallel do collapse(5) &
     !$omp   private(t, acc, sa, val, row, col, ms, mt, alpha, beta, ia, ib, b, n_alpha, n_beta, alphas, betas)
     do ife = 1, n_batch_elms
@@ -405,7 +391,7 @@ contains
     end do
     !$omp end target teams distribute parallel do
 #else
-    ! --- Matrix, host: one block at a time, the innermost loops over the test functions a (SIMD)
+    ! --- Matrix (host): vectorized over the test functions
     do ife = 1, n_batch_elms
       do kind = 1, n_kind_used
         do c = 1, n_var
@@ -482,10 +468,9 @@ contains
   end subroutine contract_plane
 
 
-  !> In-place discrete Fourier transform of the plane series of the filled blocks and of the right-hand
-  !! sides of a batch: X_l = sum_p f(p+1) exp(-2 pi i l p / n_plane), l = 0 .. min(n_tor-1, n_plane/2),
-  !! stored half-complex (h(1) = X_0, h(2l) = Re X_l, h(2l+1) = Im X_l); the entries after these are left
-  !! undefined.
+  !> In-place toroidal Fourier transform of the filled blocks and the right-hand sides of a batch,
+  !!   X_l = sum_p f(p+1) exp(-2 pi i l p / n_plane),   l = 0 .. min(n_tor-1, n_plane/2),
+  !! stored as h(1) = X_0, h(2l) = Re X_l, h(2l+1) = Im X_l; the remaining entries are undefined.
   subroutine toroidal_dft(n_batch_elms, max_batch_size, filled, ELM_plane, RHS_plane)
 #include "mod_parameters.h"
     use mod_parameters, only: n_var
@@ -547,7 +532,7 @@ contains
   end subroutine toroidal_dft
 
 
-  !> Half-complex DFT of one series in place (see toroidal_dft): h(s) = sum_p W(p, s) h(p), s = 1..n_slot
+  !> In-place transform of one series, h(s) = sum_p W(p, s) h(p) for s = 1..n_slot (see toroidal_dft)
   subroutine dft_series(h, W, n_slot)
 #include "mod_parameters.h"
     implicit none
@@ -572,7 +557,7 @@ contains
   end subroutine dft_series
 
 
-  !> Re and Im of the Fourier coefficient X_l, 0 <= l <= n_plane/2, of a half-complex series
+  !> Real and imaginary part of the Fourier coefficient X_l, 0 <= l <= n_plane/2
   subroutine fourier_coef(h, l, cr, ci)
 #include "mod_parameters.h"
     implicit none
@@ -594,7 +579,7 @@ contains
   end subroutine fourier_coef
 
 
-  !> Toroidal mode number of every harmonic pair k = 1..(n_tor+1)/2 (n = 0, then the (cos, sin) pairs)
+  !> Toroidal mode numbers of n=0 and of the (cos, sin) pairs
   subroutine harmonic_mode_numbers(fmode)
 #include "mod_parameters.h"
     use phys_module, only: mode
@@ -608,9 +593,7 @@ contains
   end subroutine harmonic_mode_numbers
 
 
-  !> Projection onto the toroidal harmonics of the plane-matrix entry (i, j) of batch element ife (after
-  !! toroidal_dft): blk(k, m), the element-matrix entry of test harmonic k and trial harmonic m; zero without
-  !! a filled kind.
+  !> Projection of the plane-matrix entry (i, j) onto the test harmonics k and trial harmonics m, blk(k, m)
   subroutine plane_entry_block(i, j, ife, max_batch_size, filled, ELM_plane, fmode, blk)
 #include "mod_parameters.h"
     use mod_parameters, only: n_var
@@ -638,8 +621,7 @@ contains
   end subroutine plane_entry_block
 
 
-  !> Projection onto the toroidal harmonics of the right-hand side entry i of batch element ife (after
-  !! toroidal_dft): rhs(k) for the harmonic k
+  !> Projection of the right-hand side entry i onto the toroidal harmonics
   subroutine plane_entry_rhs(i, ife, max_batch_size, RHS_plane, fmode, rhs)
 #include "mod_parameters.h"
     use mod_parameters, only: n_var
@@ -662,8 +644,8 @@ contains
     do k = 2, (n_tor+1)/2
       rhs(2*(k-1))   = 0.d0
       rhs(2*(k-1)+1) = 0.d0
-      if (k-1 > n_plane/2) cycle      ! (not resolved by the planes)
-      ! (cos -> Re X, sin -> -Im X; with the test function differentiated: n Im X, n Re X)
+      if (k-1 > n_plane/2) cycle      ! not resolved by the planes
+      ! cos: Re X, sin: -Im X; for the derivative of the test function: n Im X, n Re X
       call fourier_coef(RHS_plane(1, i, kind_rhs_p, ife), k-1, cr, ci)
       rhs(2*(k-1))   =   cr
       rhs(2*(k-1)+1) = - ci
@@ -674,11 +656,9 @@ contains
   end subroutine plane_entry_rhs
 
 
-  !> Adds twice the terms of one kind of a plane-matrix entry, with the Fourier coefficients h, to its
-  !! harmonic block blk(test harmonic, trial harmonic). The test pair k and the trial pair m couple through
-  !! X_l+ and X_l- (l+- = (k-1) +- (m-1), X_-l = conj X_l): Im X on the cos-cos and sin-sin entries for the
-  !! kinds with one toroidal derivative, Re X for the others, with the signs sgn and the mode-number factors
-  !! of the kind. n = 0 has no sine partner; frequencies above n_plane/2 are not resolved and dropped.
+  !> Add twice the terms of one kind to the harmonic block of a plane-matrix entry with the Fourier
+  !! coefficients h. The harmonic pairs k and m couple through X_l+ and X_l-, l+- = (k-1) +- (m-1);
+  !! frequencies above n_plane/2 are not resolved and dropped.
   subroutine add_harmonic_terms(kind, h, fmode, blk)
 #include "mod_parameters.h"
     implicit none
@@ -691,7 +671,7 @@ contains
     real*8,  intent(in)    :: h(n_plane), fmode(kh)
     real*8,  intent(inout) :: blk(n_tor, n_tor)
 
-    ! Sign of every contribution, per kind (column): (cc, sc, cs, ss) for l+, then the same for l-.
+    ! Signs of the (cos-cos, sin-cos, cos-sin, sin-sin) contributions of l+ and l-, for each kind
     real*8, parameter :: sgn(8, n_kind) = reshape( (/                    &
          1.d0, -1.d0, -1.d0, -1.d0,    1.d0, -1.d0,  1.d0,  1.d0,        &  ! p
          1.d0,  1.d0,  1.d0, -1.d0,   -1.d0, -1.d0,  1.d0, -1.d0,        &  ! n
@@ -718,7 +698,7 @@ contains
         end select
         if (fac == 0.d0) cycle
 
-        ! X_l for l+ >= 0 and l- (Im X carries the sign of l-, + for l- = 0)
+        ! X_-l is the complex conjugate of X_l
         l_p = (k-1) + (m-1)
         l_m = (k-1) - (m-1)
         r_p = 0.d0; s_p = 0.d0; r_m = 0.d0; s_m = 0.d0

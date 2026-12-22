@@ -53,7 +53,7 @@ subroutine initialise_and_broadcast_parameters(my_id, filename, init_particles)
   ! --- Initialize derived reference parameters
   call initialise_reference_parameters()
 
-  ! --- SPI shares the MGI parameters: with SPI the MGI settings are switched off
+  ! --- Switch off the MGI settings if SPI is used
   if (using_spi .and. (JET_MGI .or. ASDEX_MGI)) then
     if (my_id .eq. 0) write(*,*) 'WARNING: Using SPI, disabling MGI settings'
     JET_MGI   = .false.

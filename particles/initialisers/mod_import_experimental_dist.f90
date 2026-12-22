@@ -241,8 +241,7 @@ subroutine initialise_particles_experimental(particles,fields,filename, rng_base
     allocate(found(blocksize))
 
     ! OMP loop for particles
-    ! (nvfortran 25.11 drops the hidden argument of the polymorphic fields in calculate_B inside the
-    !  outlined region and fails in the LLVM backend: the loop runs serially there)
+    ! nvfortran 25.11 fails to compile the polymorphic fields argument in the parallel region
 #ifndef __NVCOMPILER
 #ifdef __GFORTRAN__
     !$omp parallel do default(shared) &

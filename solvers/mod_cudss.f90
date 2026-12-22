@@ -1,17 +1,11 @@
-!> cuDSS direct solver (NVIDIA GPUs; cuDSS 1.0.0 or newer, which provides the Fortran module cudss)
+!> cuDSS direct solver for NVIDIA GPUs (cuDSS 1.0.0 or newer)
 !!
-!! The factorization and the triangular solves run on the device. One MPI rank drives one device:
-!! with a single rank in the communicator of the matrix, cuDSS works on that one device; with more
-!! ranks it works in its distributed mode (MGMN) on the devices of all ranks. The distributed mode
-!! needs the cuDSS communication layer of the MPI library in use (environment variable
-!! CUDSS_COMM_LIB) and a GPU-aware MPI library.
+!! Each MPI rank uses one device. Several ranks use the distributed mode of cuDSS, which requires
+!! a GPU-aware MPI library and its cuDSS communication layer (environment variable CUDSS_COMM_LIB).
 !!
-!! Matrix input: the local part of the matrix (any set of rows; the row ranges of the ranks must
-!! not overlap) is converted from the coordinate format to CSR. The structure is built once; every
-!! factorization only moves the values. Right-hand side and solution live on the first rank.
-!!
-!! Without USE_GPU the vectors and the matrix are host arrays: that is only meaningful with a host
-!! implementation of the cuDSS interface (tests of this module without a device).
+!! The local matrix rows are converted to CSR format once; later factorizations only update the
+!! values. The row ranges of the ranks must not overlap. Right-hand side and solution are stored
+!! on the first rank.
 module mod_cudss
 #ifdef USE_CUDSS
   use iso_c_binding
@@ -34,20 +28,20 @@ module mod_cudss
     integer                                      :: my_id = 0                     !< rank in comm
     integer                                      :: n_mpi = 1                     !< number of ranks in comm
     logical                                      :: structured  = .false.         !< the CSR structure and the cuDSS matrix objects exist
-    logical                                      :: distributed = .false.         !< the matrix is passed distributed by rows (otherwise from the first rank)
-    integer(kind=int_all)                        :: nnz_coo = -1                  !< number of local entries of the matrix the structure was built from
+    logical                                      :: distributed = .false.         !< matrix distributed by rows (otherwise on the first rank)
+    integer(kind=int_all)                        :: nnz_coo = -1                  !< number of local entries of the input matrix
 
     integer(kind=c_int64_t)                      :: n = 0                         !< matrix total rank
     integer(kind=c_int64_t)                      :: nnz_glob = 0                  !< total number of nonzero entries
     integer(kind=c_int64_t)                      :: nnz_loc = 0                   !< number of local nonzero entries
     integer(kind=c_int64_t)                      :: row_first = 1                 !< first local row (one-based)
-    integer(kind=c_int64_t)                      :: row_last = 0                  !< last local row (no local rows if row_last < row_first)
+    integer(kind=c_int64_t)                      :: row_last = 0                  !< last local row (row_last < row_first: no local rows)
 
     integer(kind=c_int),     dimension(:), pointer :: row_start4 => Null()        !< CSR row offsets of the local rows (zero-based), 32 bit
-    integer(kind=c_int64_t), dimension(:), pointer :: row_start8 => Null()        !< same, 64 bit (used if the local entries exceed the 32 bit range)
+    integer(kind=c_int64_t), dimension(:), pointer :: row_start8 => Null()        !< same, 64 bit (if 32 bit are not sufficient)
     integer(kind=c_int),     dimension(:), pointer :: col_index => Null()         !< CSR column indices (zero-based, sorted within a row)
     real(kind=c_double),     dimension(:), pointer :: csr_val => Null()           !< CSR values
-    integer(kind=c_int64_t), dimension(:), pointer :: csr_pos => Null()           !< position in the CSR arrays of every entry of the matrix
+    integer(kind=c_int64_t), dimension(:), pointer :: csr_pos => Null()           !< CSR position of each matrix entry
 
     real(kind=c_double),     dimension(:), pointer :: b => Null()                 !< right-hand side (device)
     real(kind=c_double),     dimension(:), pointer :: x => Null()                 !< solution (device)
@@ -96,7 +90,7 @@ module mod_cudss
 
   contains
 
-  !> A device for the cuDSS solver is available
+  !> Check whether a device is available
   logical function cudss_device_available()
 #ifdef USE_GPU
     use omp_lib, only: omp_get_num_devices
@@ -107,8 +101,7 @@ module mod_cudss
   end function cudss_device_available
 
 
-  !> The preconditioner matrix is passed to cuDSS distributed by rows among the ranks of a mode
-  !! family (input cudss_distribute_matrix), or from the first rank of the family
+  !> The preconditioner matrix is distributed by rows if cudss_distribute_matrix is set
   logical function cudss_pc_row_distributed(self)
     use phys_module, only: cudss_distribute_matrix
     class(type_CUDSS_SOLVER), intent(in) :: self
@@ -116,8 +109,8 @@ module mod_cudss
   end function cudss_pc_row_distributed
 
 
-  !> Scale the matrix by columns, create the cuDSS instance and the CSR structure on the first call,
-  !! and move the values of the matrix into the CSR arrays on the device
+  !> Scale the matrix by columns and update its values on the device. The cuDSS instance and the
+  !! CSR structure are created on the first call.
   subroutine cudss_prepare(self, a_mat, rhs_vec, tag)
     use mpi_mod
     implicit none
@@ -134,14 +127,14 @@ module mod_cudss
 
     external :: scale_by_cols
 
-    ! --- A matrix on another communicator needs a new cuDSS instance
+    ! --- New cuDSS instance if the communicator has changed
     if (self%initialized .and. (a_mat%comm .ne. self%comm)) call cudss_finalize(self)
 
     if (.not. self%initialized) call cudss_initialize(self, a_mat%comm)
 
     call cudss_select_device()
 
-    ! --- The structure is kept as long as the matrix has the same entries on all ranks
+    ! --- Rebuild the structure if the matrix size has changed on any rank
     if (self%structured) then
       changed = (a_mat%nnz .ne. self%nnz_coo) .or. (int(a_mat%ng,c_int64_t) .ne. self%n)
       call MPI_Allreduce(changed, changed_any, 1, MPI_LOGICAL, MPI_LOR, self%comm, ierr)
@@ -187,7 +180,7 @@ module mod_cudss
     class(type_CUDSS_SOLVER) :: self
     integer                  :: comm
 
-    integer, parameter       :: MAJOR_VERSION = 0, MINOR_VERSION = 1, PATCH_LEVEL = 2  ! (library property types of the CUDA libraries)
+    integer, parameter       :: MAJOR_VERSION = 0, MINOR_VERSION = 1, PATCH_LEVEL = 2
     integer                  :: version(3), ierr, length, env_status
     integer(c_int)           :: status_comm
     character(len=1024)      :: library
@@ -213,7 +206,7 @@ module mod_cudss
     status = cudssCreate(self%handle)
     call cudss_check(status, 'cudssCreate')
 
-    ! --- Threading layer (optional): multi-threaded reordering on the host
+    ! --- Optional threading layer (reordering on the host)
     call get_environment_variable('CUDSS_THREADING_LIB', library, length, env_status)
     if ((env_status .eq. 0) .and. (length .gt. 0)) then
       status = cudssSetThreadingLayer(self%handle, library(1:length))
@@ -222,7 +215,7 @@ module mod_cudss
       endif
     endif
 
-    ! --- Communication layer (several ranks): cuDSS works on the devices of all ranks
+    ! --- Communication layer for several ranks
     if (self%n_mpi .gt. 1) then
       call get_environment_variable('CUDSS_COMM_LIB', library, length, env_status)
       if ((env_status .ne. 0) .or. (length .eq. 0)) then
@@ -245,15 +238,13 @@ module mod_cudss
       call cudss_check(status, 'cudssDataSet (communicator)')
     endif
 
-    ! --- Settings (the defaults of cuDSS otherwise: nested dissection reordering, matching and
-    ! --- scaling, pivoting within the diagonal blocks with perturbation of small pivots)
+    ! --- Solver settings
     if (.not. cudss_matching) then
       status = cudssConfigSet(self%config, CUDSS_CONFIG_MATCHING_ALG, CUDSS_MATCHING_ALG_NONE, c_sizeof(status_comm))
       call cudss_check(status, 'cudssConfigSet (matching)')
     endif
 
     if (cudss_hybrid_memory) then
-      ! (factors in host memory; the device memory limit is chosen by cuDSS)
       status = cudssConfigSet(self%config, CUDSS_CONFIG_HYBRID_MEMORY_MODE, 1_c_int, c_sizeof(status_comm))
       call cudss_check(status, 'cudssConfigSet (hybrid memory mode)')
     endif
@@ -263,8 +254,7 @@ module mod_cudss
   end subroutine cudss_initialize
 
 
-  !> Build the CSR structure of the local part of the matrix, map it to the device and create the
-  !! cuDSS matrix, right-hand side and solution objects
+  !> Build the CSR structure of the local matrix rows and create the cuDSS objects
   subroutine cudss_set_structure(self, a_mat, tag)
     use mpi_mod
     implicit none
@@ -306,7 +296,7 @@ module mod_cudss
     endif
     n_loc = self%row_last - self%row_first + 1
 
-    ! --- Total number of entries; the matrix is distributed if a rank other than the first has entries
+    ! --- The matrix is distributed if a rank other than the first has entries
     sizes(1) = self%nnz_loc
     sizes(2) = 0
     if (self%my_id .ne. 0) sizes(2) = self%nnz_loc
@@ -325,7 +315,7 @@ module mod_cudss
       allocate(self%row_start8(n_loc+1), self%col_index(self%nnz_loc), self%csr_val(self%nnz_loc), self%csr_pos(self%nnz_loc))
       allocate(next(n_loc), coo_of_csr(self%nnz_loc))
 
-      ! (number of entries per row, then the offsets)
+      ! row offsets
       self%row_start8(1:n_loc+1) = 0
       do k = 1, self%nnz_loc
         row = a_mat%irn(k) - self%row_first + 1
@@ -335,7 +325,7 @@ module mod_cudss
         self%row_start8(row+1) = self%row_start8(row+1) + self%row_start8(row)
       enddo
 
-      ! (entries in the order of the matrix)
+      ! unsorted entries of each row
       next(1:n_loc) = self%row_start8(1:n_loc)
       do k = 1, self%nnz_loc
         row = a_mat%irn(k) - self%row_first + 1
@@ -344,7 +334,7 @@ module mod_cudss
         coo_of_csr(next(row))     = k
       enddo
 
-      ! (columns sorted within every row; duplicate entries are not allowed)
+      ! sort the columns of each row; duplicate entries are not allowed
       duplicates = 0
       !$omp parallel do private(row, p0, p1, p, sorted) reduction(+:duplicates) schedule(dynamic,64)
       do row = 1, n_loc
@@ -374,7 +364,7 @@ module mod_cudss
 
       deallocate(next, coo_of_csr)
 
-      ! (32 bit offsets where they suffice)
+      ! use 32 bit offsets if possible
       if (self%nnz_loc .lt. huge(1_c_int)) then
         allocate(self%row_start4(n_loc+1))
         self%row_start4(1:n_loc+1) = int(self%row_start8(1:n_loc+1), c_int)
@@ -383,9 +373,7 @@ module mod_cudss
 
     endif
 
-    ! --- Arrays on the device: structure (copied once), values, right-hand side and solution.
-    ! --- Right-hand side and solution live on the first rank; with a distributed matrix cuDSS
-    ! --- takes a solution buffer on every rank.
+    ! --- Device arrays; for a distributed matrix cuDSS needs a solution buffer on every rank
     row_start_d = c_null_ptr; col_index_d = c_null_ptr; csr_val_d = c_null_ptr
     b_d = c_null_ptr; x_d = c_null_ptr
     offset_type = CUDSS_R_32I
@@ -429,7 +417,7 @@ module mod_cudss
     status = cudssMatrixCreateDn(self%mat_x, self%n, 1_c_int64_t, self%n, x_d, CUDSS_R_64F, CUDSS_LAYOUT_COL_MAJOR)
     call cudss_check(status, 'cudssMatrixCreateDn (solution)')
 
-    ! --- Row ranges (zero-based, inclusive; first row > last row: nothing on this rank)
+    ! --- Row ranges (zero-based, inclusive; empty if first_row > last_row)
     if (self%distributed) then
       first_row = self%row_first - 1
       last_row  = self%row_last  - 1
@@ -504,12 +492,12 @@ module mod_cudss
   end subroutine cudss_free_structure
 
 
-  !> Reordering and symbolic factorization (on the host and the device)
+  !> Reordering and symbolic factorization
   subroutine cudss_analyze(self, a_mat)
     implicit none
 
     class(type_CUDSS_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),     intent(inout) :: a_mat   !< (not used: the matrix was set in cudss_prepare)
+    type(type_SP_MATRIX),     intent(inout) :: a_mat   !< not used, see cudss_prepare
 
     integer(kind=c_int64_t), target :: lu_nnz, memory(16)
     type(cudssStatus)        :: status
@@ -522,7 +510,7 @@ module mod_cudss
 
     self%analyzed = .true.
 
-    ! --- Size of the factors and memory estimates (information only)
+    ! --- Print size of the factors and memory estimates
     lu_nnz = 0
     status = cudssDataGet(self%handle, self%data, CUDSS_DATA_LU_NNZ, lu_nnz, c_sizeof(lu_nnz))
     if ((status == cudss_status_success) .and. (self%my_id .eq. 0)) write(*,'(A,I0)') ' cuDSS nonzero entries of the factors: ', lu_nnz
@@ -530,7 +518,6 @@ module mod_cudss
     memory(:) = 0
     status = cudssDataGet(self%handle, self%data, CUDSS_DATA_MEMORY_ESTIMATES, c_loc(memory), c_sizeof(memory), c_null_ptr)
     if ((status == cudss_status_success) .and. (self%my_id .eq. 0)) then
-      ! (permanent and peak device memory, permanent and peak host memory, in bytes)
       write(*,'(A,2F10.3,A,2F10.3)') ' cuDSS memory estimates (GB), device permanent/peak: ', real(memory(1:2),8)/1024.d0**3, &
                                      ', host permanent/peak: ', real(memory(3:4),8)/1024.d0**3
     endif
@@ -538,12 +525,12 @@ module mod_cudss
   end subroutine cudss_analyze
 
 
-  !> Numerical factorization (on the device)
+  !> Numerical factorization
   subroutine cudss_factorize(self, a_mat)
     implicit none
 
     class(type_CUDSS_SOLVER), intent(inout) :: self
-    type(type_SP_MATRIX),     intent(inout) :: a_mat   !< (not used: the matrix was set in cudss_prepare)
+    type(type_SP_MATRIX),     intent(inout) :: a_mat   !< not used, see cudss_prepare
 
     integer(kind=4)          :: n_pivots
     integer                  :: ierr_sync
@@ -557,7 +544,7 @@ module mod_cudss
 
     ierr_sync = cudaDeviceSynchronize()
 
-    ! --- Number of pivots that were perturbed (the factorization is then inexact)
+    ! --- Perturbed pivots make the factorization inexact
     n_pivots = 0
     status = cudssDataGet(self%handle, self%data, CUDSS_DATA_NPIVOTS, n_pivots, c_sizeof(n_pivots))
     if ((status == cudss_status_success) .and. (self%my_id .eq. 0) .and. (n_pivots .gt. 0)) then
@@ -608,8 +595,8 @@ module mod_cudss
   end subroutine cudss_solve
 
 
-  !> Solve for a right-hand side on the device (rhs_vec%val is mapped). The device copy of the
-  !! first rank holds the solution on return: nothing passes through host memory.
+  !> Solve for a right-hand side on the device (rhs_vec%val is mapped); the solution is returned
+  !! on the first rank only
   subroutine cudss_solve_device(self, rhs_vec)
     implicit none
 
@@ -660,8 +647,7 @@ module mod_cudss
   end subroutine cudss_finalize
 
 
-  !> cuDSS works on the device that is current in the calling thread: the device of the OpenMP
-  !! target regions of this rank
+  !> Make the default OpenMP device the current CUDA device of the calling thread
   subroutine cudss_select_device()
 #ifdef USE_GPU
     use omp_lib, only: omp_get_default_device
@@ -679,7 +665,7 @@ module mod_cudss
   end subroutine cudss_select_device
 
 
-  !> Stop with a message if a cuDSS call has failed
+  !> Abort if a cuDSS call has failed
   subroutine cudss_check(status, action)
     use mpi_mod
     implicit none
@@ -705,7 +691,7 @@ module mod_cudss
   end subroutine cudss_memory_hint
 
 
-  !> Sort the n column indices of a row (and the entry numbers with them); heap sort
+  !> Heap sort of the column indices of a row, together with the entry numbers
   pure subroutine sort_row(n, col, entry)
     integer(kind=c_int64_t), intent(in)    :: n
     integer(kind=c_int),     intent(inout) :: col(n)
@@ -714,7 +700,6 @@ module mod_cudss
     integer(kind=c_int64_t) :: i, last, entry_tmp
     integer(kind=c_int)     :: col_tmp
 
-    ! (build the heap, then move the largest column to the end n-1 times)
     do i = n/2, 1, -1
       call sift_down(n, col, entry, i, n)
     enddo

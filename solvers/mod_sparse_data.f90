@@ -22,8 +22,8 @@ module mod_sparse_data
   end type type_newton_solver
 
   type type_SP_SOLVER
-    class(type_DIRECT_SOLVER), pointer :: direct => Null()             !< direct solver of the library in use (see set_direct_solver)
-    integer                     :: direct_library = 0                  !< library of the allocated direct solver (0: none)
+    class(type_DIRECT_SOLVER), pointer :: direct => Null()             !< direct solver (see set_direct_solver)
+    integer                     :: direct_library = 0                  !< library of the direct solver (0: none)
     type(type_PRECOND)          :: pc
     type(type_newton_solver)    :: newton
 
@@ -48,10 +48,10 @@ module mod_sparse_data
     logical                     :: use_newton = .false.                !< flag for using iterative Newton method
 
     integer                     :: library = pastix                    !< solver library (default=pastix)
-    integer                     :: library_host = pastix               !< host solver library: used where the cuDSS solver is not (equilibrium and projection systems)
+    integer                     :: library_host = pastix               !< host library for equilibrium and projection systems with cuDSS
 
     logical                     :: gpu     = .false.                   !< Perform the solution of the linear system on the device
-    logical                     :: device_vectors = .false.            !< Keep the vectors of the iterative solver on the device (input gmres_device_vectors)
+    logical                     :: device_vectors = .false.            !< Keep the vectors of the iterative solver on the device
     logical                     :: verbose = .true.                    !< flag for logfile printout
 
     logical                     :: projection = .false.                !< flag to set ONLY if using with the project particles module, it assumes matrix assembled only on rank zero and multiple rhs, use with care
@@ -111,8 +111,7 @@ module mod_sparse_data
     endif
     self%library_host = self%library
 
-    ! The cuDSS solver is used on request where it is available: without it (build without
-    ! USE_CUDSS, or no device at run time) the host library selected above takes its place.
+    ! Use the host library selected above if cuDSS is not available
     if (use_cudss) then
       call MPI_COMM_RANK(MPI_COMM_WORLD, my_id, ierr)
 #ifdef USE_CUDSS
@@ -129,10 +128,8 @@ module mod_sparse_data
     return
   end subroutine setup
 
-!> Make self%direct the direct solver of the library to be used for the next solve.
-!! The solver object is allocated on the first call, and replaced when the library has changed
-!! (the cuDSS solver serves the time stepping system only: equilibrium and projection systems
-!! go to the host library).
+!> Allocate the direct solver of the selected library; replace it if the library has changed.
+!! cuDSS is only used for the time stepping system, not for equilibrium and projection systems.
   subroutine set_direct_solver(self)
 #if (defined USE_PASTIX) || (defined USE_PASTIX6)
     use mod_pastix, only: type_PASTIX_SOLVER

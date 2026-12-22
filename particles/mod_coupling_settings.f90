@@ -24,8 +24,7 @@ logical :: use_kin_recomb_global = .false. !< whether recombination is required 
 integer :: n_ics                 = 0       !< number of ics groups in the simulation
 integer :: ierr                            !< mpi error code
 
-! Referenced by the weak form of the fluid models (device routine point_coefficients); updated on the
-! device by gpu_update_phys_module (core/mod_gpu.f90)
+! Used in point_coefficients (mod_elt_matrix_fft.f90), updated in gpu_update_phys_module
 !$omp declare target (use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global)
 contains
 

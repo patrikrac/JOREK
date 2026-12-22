@@ -144,8 +144,7 @@ module data_structure
   end type type_surface_list
 
   TYPE type_thread_buffer
-     !> Plane matrices and right-hand sides of the fluid models (mod_elt_matrix_contract):
-     !! (plane, row, column, kind, 1) and (plane, row, kind, 1)
+     !> Plane matrices and right-hand sides (see mod_elt_matrix_contract)
      real*8, dimension (:,:,:,:,:), allocatable :: ELM_plane
      real*8, dimension (:,:,:,:),   allocatable :: RHS_plane
      real*8, dimension (:,:,:,:), allocatable :: ELM_p
@@ -172,36 +171,34 @@ module data_structure
 
   TYPE type_gpu_buffer
     logical                              :: allocated = .false.
-    integer                              :: n_batch_elms = 0  !< number of elements per batch the buffers hold
-    !> Plane matrices and right-hand sides of the fluid models (mod_elt_matrix_contract):
-    !! (plane, row, column, kind, element) and (plane, row, kind, element)
+    integer                              :: n_batch_elms = 0  !< number of elements per batch
+    !> Plane matrices and right-hand sides (see mod_elt_matrix_contract)
     real*8, dimension(:,:,:,:,:), pointer :: ELM_plane
     real*8, dimension(:,:,:,:),   pointer :: RHS_plane
 
     real*8, dimension(:,:,:,:,:) , pointer :: eq_g, eq_s, eq_t
-    real*8, dimension(:,:,:,:,:) , pointer :: eq_p, eq_pp
+    real*8, dimension(:,:,:,:,:) , pointer :: eq_p
     real*8, dimension(:,:,:,:,:) , pointer:: eq_ss, eq_st, eq_tt
     real*8, dimension(:,:,:,:,:) , pointer :: delta_g, delta_s, delta_t
 
     real*8, dimension(:), pointer :: rhs_local => null()  !< right-hand side of the local matrix rows (construct_matrix)
   END TYPE type_gpu_buffer
 
-  !> Tables of the matrix assembly (init_assembly_tables in construct_matrix) for the local elements,
-  !! numbered as in local_elms_grouped (host path: local_elms). They depend on the grid and the matrix
-  !! structure only and are rebuilt when invalid (mod_gpu) or with a new matrix pattern; kept on the device.
+  !> Assembly tables of the local elements, in the order of local_elms_grouped (GPU) or local_elms (CPU).
+  !! They must be invalidated (valid = .false.) if the grid or the matrix structure changes.
   type type_assembly_tables
     logical :: valid  = .false.
     integer :: n_elms = 0          !< number of local elements
-    !> Position in a_mat%val of the block (column (vertex, degree), row (vertex, degree), element), with
-    !! (vertex, degree) -> (vertex-1)*n_degrees + degree; 0 = row not local
+    !> Position of the block (column, row, element) in a_mat%val, 0: row not local.
+    !! Row and column index: (vertex-1)*n_degrees + degree
     integer(kind=int_all), dimension(:,:,:), allocatable :: block_position
-    !> Matrix index (node%index) of the row (vertex, degree) of each local element, 0 = not a local row
+    !> Matrix index (node%index) of each row of the local elements, 0: row not local
     integer,               dimension(:,:),   allocatable :: row_index
-    !> treat_axis: slot of each local element in axis_basis, 0 = element without an axis node
+    !> Index of each local element in axis_basis, 0: no axis node (treat_axis)
     integer,               dimension(:),     allocatable :: axis_slot
-    !> treat_axis: (n_degrees, n_degrees, vertex, slot) basis change of the axis elements (axis_vertex_basis)
+    !> Basis change (degree, degree, vertex, slot) of the axis elements, see axis_vertex_basis
     real*8,                dimension(:,:,:,:), allocatable :: axis_basis
-    !> treat_axis: (vertex, slot) whether the basis change of the vertex differs from the identity
+    !> The basis change (vertex, slot) differs from the identity
     logical,               dimension(:,:),   allocatable :: axis_vertex
   end type type_assembly_tables
 
@@ -273,11 +270,11 @@ module data_structure
     integer(kind=int_all), dimension(:), pointer :: ifinish => Null()             !< end-index for split communication
     integer                                      :: nsplit                        !< number of communication splits
     integer(kind=int_all), dimension(:), pointer :: n_per_rank => Null()          !< min number of rows/cols per MPI rank for each family
-! the pattern of the PC matrix is distributed once; while it is valid an update only distributes the values
-    integer(kind=int_all), dimension(:), pointer :: send_index => Null()          !< entries of the global matrix sent to the PC matrices, in the order they are sent (PC distribution)
-    integer(kind=int_all), dimension(:), pointer :: send_start => Null()          !< position in send_index before the first entry of each communication split
-    integer(kind=int_all)                        :: nnz_pattern = -1              !< local entries of the global matrix the pattern was distributed for
-    logical                                      :: pattern_valid = .false.       !< irn and jcn of the PC matrix hold its pattern
+! the pattern of the PC matrix is distributed once, later updates only distribute the values
+    integer(kind=int_all), dimension(:), pointer :: send_index => Null()          !< global matrix entries sent to the PC matrices
+    integer(kind=int_all), dimension(:), pointer :: send_start => Null()          !< offset of each communication split in send_index
+    integer(kind=int_all)                        :: nnz_pattern = -1              !< number of global matrix entries of the pattern
+    logical                                      :: pattern_valid = .false.       !< irn and jcn of the PC matrix are set
     logical                                      :: send_index_on_device = .false. !< send_index is mapped to the device
 
     logical                                      :: initialized = .false.
@@ -413,8 +410,7 @@ contains
 
   end subroutine init_node_list_SoA
 
-  !> Copy values and deltas of the node list into the SoA list. The SoA list holds the first
-  !! size(node_list_SoA%values,3) fields of every node (the node list may store more).
+  !> Copy values and deltas of the node list into the SoA list (which may hold fewer variables per node)
   subroutine update_SoA_values_and_deltas(node_list_SoA, node_list)
     implicit none
     type(type_node_list_SoA), intent(inout) :: node_list_SoA
@@ -507,8 +503,6 @@ contains
        call tr_register_mem(sizeof(thread_struct),"thread_struct",CAT_MATELEM)
        do i = 1, nbthreads
           call tr_debug_write("Init thread_struct, thread_id=",i)
-          ! (plane matrices; construct_matrix adds their projections to the global matrix one (vertex, degree)
-          ! block at a time, in synch_buff)
           call tr_allocate(thread_struct(i)%ELM_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_vertex_max*n_var*n_degrees, &
                            1,n_kind,1,1,"ELM_plane",CAT_MATELEM)
           call tr_allocate(thread_struct(i)%RHS_plane, 1,n_plane,1,n_vertex_max*n_var*n_degrees,1,n_kind_rhs,1,1,"RHS_plane",CAT_MATELEM)
@@ -574,7 +568,6 @@ contains
     call tr_allocatep(gpu_struct%eq_ss  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_ss",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%eq_st  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_st",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%eq_tt  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_tt",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
-    call tr_allocatep(gpu_struct%eq_pp  ,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"eq_pp",CAT_MATELEM, pzeroing=.false., pgpu=.true.) 
     call tr_allocatep(gpu_struct%delta_g,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_g",CAT_MATELEM, pzeroing=.false., pgpu=.true.) 
     call tr_allocatep(gpu_struct%delta_s,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_s",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
     call tr_allocatep(gpu_struct%delta_t,1,n_plane,1,n_var,1,n_gauss,1,n_gauss,1,n_batch_elms,"delta_t",CAT_MATELEM, pzeroing=.false., pgpu=.true.)
@@ -624,7 +617,6 @@ contains
     call tr_deallocatep(gpu_struct%eq_ss  ,"eq_ss",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_st  ,"eq_st",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%eq_tt  ,"eq_tt",CAT_MATELEM, pgpu=.true.)
-    call tr_deallocatep(gpu_struct%eq_pp  ,"eq_pp",CAT_MATELEM, pgpu=.true.) 
     call tr_deallocatep(gpu_struct%delta_g,"delta_g",CAT_MATELEM, pgpu=.true.) 
     call tr_deallocatep(gpu_struct%delta_s,"delta_s",CAT_MATELEM, pgpu=.true.)
     call tr_deallocatep(gpu_struct%delta_t,"delta_t",CAT_MATELEM, pgpu=.true.)
@@ -638,7 +630,7 @@ contains
   end subroutine del_gpu_buffer
 #endif
 
-  !> Free the tables of the matrix assembly (host, and device on the GPU path) and mark them invalid
+  !> Free the assembly tables on host and device
   subroutine del_assembly_tables(tables)
     type(type_assembly_tables), intent(inout) :: tables
 
