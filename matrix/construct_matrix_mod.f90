@@ -395,8 +395,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
   ! --- Update the node values and deltas used by the element kernels
   if (allocated(node_list_soa%values)) then
     call update_SoA_values_and_deltas(node_list_soa, mhd_sim%node_list)
+    call update_SoA_indices(node_list_soa, mhd_sim%node_list)
 #ifdef USE_GPU
     !$omp target update to(node_list_soa%values, node_list_soa%deltas)
+    !$omp target update to(node_list_soa%index, node_list_soa%boundary, node_list_soa%boundary_index)
 #endif
   endif
   xpoint2         = mhd_sim%es%xpoint

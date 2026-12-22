@@ -55,6 +55,9 @@ module data_structure
     real*8, dimension(:,:,:,:), allocatable    :: x        !< x,y,z coordinates of points and additional nodal geometry
     real*8, dimension(:,:,:,:), allocatable    :: values   !< Variable values and derivatives (contiguous)
     real*8, dimension(:,:,:,:), allocatable    :: deltas   !< Change of variable values and derivatives in last timestep (contiguous)
+    integer, dimension(:,:),    allocatable    :: index          !< index in the main matrix (degree, node)
+    integer, dimension(:),      allocatable    :: boundary       !< boundary type of the node, 0: no boundary node
+    integer, dimension(:),      allocatable    :: boundary_index !< index of the boundary node
   end type type_node_list_SoA
 
   type type_node_list                                                        !< type definition of a list of nodes
@@ -397,20 +400,41 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
+    if (allocated(node_list_SoA%index))          deallocate(node_list_SoA%index)
+    if (allocated(node_list_SoA%boundary))       deallocate(node_list_SoA%boundary)
+    if (allocated(node_list_SoA%boundary_index)) deallocate(node_list_SoA%boundary_index)
 
     ! ATTENTION: this layout follow the GPU implementation
     allocate(node_list_SoA%x(n_coord_tor, n_degrees, n_dim, node_list%n_nodes))
     allocate(node_list_SoA%values(n_tor, n_degrees, n_var_size, node_list%n_nodes))
     allocate(node_list_SoA%deltas(n_tor, n_degrees, n_var_size, node_list%n_nodes))
+    allocate(node_list_SoA%index(n_degrees, node_list%n_nodes))
+    allocate(node_list_SoA%boundary(node_list%n_nodes), node_list_SoA%boundary_index(node_list%n_nodes))
 
     node_list_SoA%n_nodes = node_list%n_nodes
 
     do j = 1, node_list%n_nodes
       node_list_SoA%x(:,:,:,j)      = node_list%node(j)%x(:,:,:)
     enddo
+    call update_SoA_indices(node_list_SoA, node_list)
     call update_SoA_values_and_deltas(node_list_SoA, node_list)
 
   end subroutine init_node_list_SoA
+
+  !> Copy the matrix indices (changed by exchange_indices) and boundary types of the node list into the SoA list
+  subroutine update_SoA_indices(node_list_SoA, node_list)
+    implicit none
+    type(type_node_list_SoA), intent(inout) :: node_list_SoA
+    type(type_node_list), intent(in)        :: node_list
+    integer :: j
+
+    do j = 1, node_list%n_nodes
+      node_list_SoA%index(:,j)        = node_list%node(j)%index(:)
+      node_list_SoA%boundary(j)       = node_list%node(j)%boundary
+      node_list_SoA%boundary_index(j) = node_list%node(j)%boundary_index
+    enddo
+
+  end subroutine update_SoA_indices
 
   !> Copy values and deltas of the node list into the SoA list (which may hold fewer variables per node)
   subroutine update_SoA_values_and_deltas(node_list_SoA, node_list)
@@ -435,6 +459,9 @@ contains
     if (allocated(node_list_SoA%x))      deallocate(node_list_SoA%x)
     if (allocated(node_list_SoA%values)) deallocate(node_list_SoA%values)
     if (allocated(node_list_SoA%deltas)) deallocate(node_list_SoA%deltas)
+    if (allocated(node_list_SoA%index))          deallocate(node_list_SoA%index)
+    if (allocated(node_list_SoA%boundary))       deallocate(node_list_SoA%boundary)
+    if (allocated(node_list_SoA%boundary_index)) deallocate(node_list_SoA%boundary_index)
 
     ! Reset the node counter
     node_list_SoA%n_nodes = 0
