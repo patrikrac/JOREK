@@ -16,7 +16,7 @@ module mod_sparse
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
     use mod_simulation_data, only: type_MHD_SIM
     use mod_sparse_data, only: type_SP_SOLVER, library_name
-    use mod_preconditioner, only: initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution
+    use mod_preconditioner, only: initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution, map_pc_vectors
 #ifdef DIRECT_CONSTRUCTION
     use mod_direct_construction, only: update_pc_mat
 #else
@@ -26,11 +26,12 @@ module mod_sparse
     use mod_bicgstab, only: bicgstab_driver
 #else
     !use mod_gmres, only: gmres_driver !< Legacy gmres_driver
-    use mod_gmres2, only: gmres2_driver
+    use mod_gmres2, only: gmres2_driver, prec_device
 #endif
     use matio_module, only: save_mat_h5
     use sorting_module, only : convert_sorting, set_block_csr_permutations
     use mpi_mod
+    use mod_device_arrays, only: device_enter, device_exit, device_copy, device_update_from
 #ifdef USE_GPU
     use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
 #endif
@@ -53,6 +54,8 @@ module mod_sparse
     real*8                   :: tsecond
     integer(kind=int_all)    :: i
     logical                  :: verbose = .false.
+    logical                  :: on_device                !< the vectors stay on the device
+    integer(kind=c_int64_t)  :: n8
     integer                  :: tag = -1   !< tag for log file output
     character(len=13)        :: fname
 
@@ -160,6 +163,7 @@ module mod_sparse
         ! set whether to distribute pc matrix when constructing by communication
         if (solver%direct%pc_row_distributed()) solver%pc%mat%row_distributed = .true.
         if (solver%direct%pc_col_distributed()) solver%pc%mat%col_distributed = .true.
+        solver%pc%matrix_on_device = solver%direct%matrix_on_device()
       endif
 
 ! Finding PC solution
@@ -179,7 +183,21 @@ module mod_sparse
 #endif 
       endif
 
-      call update_pc_rhs(solver%pc,rhs_vec)
+#ifdef USE_BICGSTAB
+      on_device = .false.
+#else
+      on_device = solver%device_vectors
+#endif
+
+      if (on_device) then
+        ! --- rhs_vec is mapped by construct_matrix (rhs_vec%allocated) or here
+        n8 = rhs_vec%n
+        if (.not. rhs_vec%allocated) call device_enter(rhs_vec%val, n8, copy=.true.)
+        call device_enter(sol_vec%val, n8, copy=.false.)
+        call map_pc_vectors(solver%pc)
+      else
+        call update_pc_rhs(solver%pc,rhs_vec)
+      endif
 #ifdef SAVEMATRIX
       if (.not.solver%solve_only) then
         write(fname,'(A3,I2.2,A3)') "pc_",my_id,".h5"
@@ -192,14 +210,20 @@ module mod_sparse
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_factor_0)
 #endif
-      call solver%direct%solve_all(solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
+      if (on_device) then
+        if (.not. solver%solve_only) call solver%direct%factorize_all(solver%pc%mat, solver%pc%rhs, tag)
+        call device_copy(n8, rhs_vec%val, sol_vec%val)
+        call prec_device(solver, sol_vec%val, int(sol_vec%n), a_mat%comm)
+      else
+        call solver%direct%solve_all(solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
+      endif
 #ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
 #endif
 
       call MPI_Barrier(a_mat%comm, ierr)
 
-      call gather_solution(solver%pc,sol_vec)
+      if (.not. on_device) call gather_solution(solver%pc,sol_vec)
 
 ! iterative part
       solver%iter_prev  = solver%iter_gmres
@@ -215,7 +239,9 @@ module mod_sparse
       endif
 
 # ifdef USE_GPU
-      !$omp target update from(rhs_vec%val)
+      if (.not. on_device) then
+        !$omp target update from(rhs_vec%val)
+      endif
 # endif
 
 # ifdef USE_ADVANCED_TIMING
@@ -243,6 +269,13 @@ module mod_sparse
             !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 # endif
+
+      if (on_device) then
+        ! --- Copy the solution to the host
+        call device_update_from(sol_vec%val, n8)
+        call device_exit(sol_vec%val, n8)
+        if (.not. rhs_vec%allocated) call device_exit(rhs_vec%val, n8)
+      endif
 
 # ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_solve_tot_1); call clck_ldiff(t_solve_tot_0, t_solve_tot_1, t_solve_tot)

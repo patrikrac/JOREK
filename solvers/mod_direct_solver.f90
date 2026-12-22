@@ -35,8 +35,10 @@ module mod_direct_solver
     procedure :: pc_row_distributed  => direct_false
     procedure :: pc_col_distributed  => direct_false
     procedure :: takes_matrix_arrays => direct_false
+    procedure :: matrix_on_device    => direct_false
 
-    procedure, non_overridable :: solve_all => direct_solve_all
+    procedure, non_overridable :: factorize_all => direct_factorize_all
+    procedure, non_overridable :: solve_all     => direct_solve_all
   end type type_DIRECT_SOLVER
 
   abstract interface
@@ -72,6 +74,47 @@ module mod_direct_solver
 
   contains
 
+  !> Pass a_mat to the direct solver and factorize it
+  subroutine direct_factorize_all(self, a_mat, rhs_vec, tag)
+    use mpi_mod
+    use mod_clock
+
+    class(type_DIRECT_SOLVER), intent(inout) :: self
+    type(type_SP_MATRIX),      intent(inout) :: a_mat
+    type(type_RHS),            intent(inout) :: rhs_vec
+    integer,                   intent(in)    :: tag        !< tag for log file output (no output if negative)
+
+    type(clcktype) :: t0, t1
+    real*8         :: tsecond
+    integer        :: my_id, ierr
+    logical        :: verbose
+
+    call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
+    verbose = (tag .ge. 0) .and. (my_id .eq. 0)
+
+    call self%prepare(a_mat, rhs_vec, tag)
+
+    if (.not. self%analyzed) then
+      call clck_time(t0)
+
+      call self%analyze(a_mat)
+
+      call clck_time(t1); call clck_ldiff(t0,t1,tsecond)
+      if (verbose) write(*,FMT_TIMING) tag, '## Elapsed time analysis:', tsecond
+    endif
+
+    call clck_time(t0)
+
+    call self%factorize(a_mat)
+
+    call clck_time(t1); call clck_ldiff(t0,t1,tsecond)
+    if (verbose) write(*,FMT_TIMING) tag, '## Elapsed time factorize:', tsecond
+
+    call self%release_matrix(a_mat)
+
+  end subroutine direct_factorize_all
+
+
   !> Solve a_mat x = rhs_vec with a direct solver; rhs_vec holds the solution on return.
   !! With solve_only the existing factorization is used.
   subroutine direct_solve_all(self, a_mat, rhs_vec, solve_only, tag)
@@ -92,29 +135,7 @@ module mod_direct_solver
     call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
     verbose = (tag .ge. 0) .and. (my_id .eq. 0)
 
-    if (.not. solve_only) then
-
-      call self%prepare(a_mat, rhs_vec, tag)
-
-      if (.not. self%analyzed) then
-        call clck_time(t0)
-
-        call self%analyze(a_mat)
-
-        call clck_time(t1); call clck_ldiff(t0,t1,tsecond)
-        if (verbose) write(*,FMT_TIMING) tag, '## Elapsed time analysis:', tsecond
-      endif
-
-      call clck_time(t0)
-
-      call self%factorize(a_mat)
-
-      call clck_time(t1); call clck_ldiff(t0,t1,tsecond)
-      if (verbose) write(*,FMT_TIMING) tag, '## Elapsed time factorize:', tsecond
-
-      call self%release_matrix(a_mat)
-
-    endif
+    if (.not. solve_only) call self%factorize_all(a_mat, rhs_vec, tag)
 
     call clck_time(t0)
 
@@ -161,6 +182,7 @@ module mod_direct_solver
   !!   pc_row_distributed   preconditioner matrix distributed by rows
   !!   pc_col_distributed   preconditioner matrix distributed by columns
   !!   takes_matrix_arrays  the library frees irn, jcn and val of the input matrix
+  !!   matrix_on_device     the library reads the matrix values on the device
   logical function direct_false(self)
     class(type_DIRECT_SOLVER), intent(in) :: self
     direct_false = .false.

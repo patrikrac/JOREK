@@ -4,12 +4,13 @@
 !! Without USE_GPU all routines work on the host arrays.
 module mod_device_arrays
   use iso_c_binding
+  use mod_integer_types
 
   implicit none
 
   private
-  public :: device_enter, device_exit, device_update_to, device_update_from, device_loc
-  public :: device_copy, device_divide
+  public :: device_enter, device_exit, device_update_to, device_update_from, device_loc, device_pointer
+  public :: device_copy, device_divide, device_fill, device_gather, device_scatter, device_sum_over_ranks
 
   !> Map an array to the device (copy: transfer its values)
   interface device_enter
@@ -31,7 +32,8 @@ module mod_device_arrays
     module procedure device_update_from_r8
   end interface device_update_from
 
-  !> Device address of a mapped array
+  !> Device address of a mapped array. nvfortran does not translate the address with use_device_addr,
+  !! hence omp_get_mapped_ptr.
   interface device_loc
     module procedure device_loc_r8, device_loc_i4, device_loc_i8
   end interface device_loc
@@ -118,43 +120,68 @@ module mod_device_arrays
   end subroutine device_update_from_r8
 
   function device_loc_r8(a, n) result(address)
+#ifdef USE_GPU
+    use omp_lib, only: omp_get_mapped_ptr, omp_get_default_device
+#endif
     integer(kind=c_int64_t), intent(in) :: n
     real(kind=c_double),     target     :: a(n)
     type(c_ptr)                         :: address
 #ifdef USE_GPU
-    !$omp target data use_device_addr(a)
-    address = c_loc(a)
-    !$omp end target data
+    address = omp_get_mapped_ptr(c_loc(a), omp_get_default_device())
 #else
     address = c_loc(a)
 #endif
   end function device_loc_r8
 
   function device_loc_i4(a, n) result(address)
+#ifdef USE_GPU
+    use omp_lib, only: omp_get_mapped_ptr, omp_get_default_device
+#endif
     integer(kind=c_int64_t), intent(in) :: n
     integer(kind=c_int),     target     :: a(n)
     type(c_ptr)                         :: address
 #ifdef USE_GPU
-    !$omp target data use_device_addr(a)
-    address = c_loc(a)
-    !$omp end target data
+    address = omp_get_mapped_ptr(c_loc(a), omp_get_default_device())
 #else
     address = c_loc(a)
 #endif
   end function device_loc_i4
 
   function device_loc_i8(a, n) result(address)
+#ifdef USE_GPU
+    use omp_lib, only: omp_get_mapped_ptr, omp_get_default_device
+#endif
     integer(kind=c_int64_t), intent(in) :: n
     integer(kind=c_int64_t), target     :: a(n)
     type(c_ptr)                         :: address
 #ifdef USE_GPU
-    !$omp target data use_device_addr(a)
-    address = c_loc(a)
-    !$omp end target data
+    address = omp_get_mapped_ptr(c_loc(a), omp_get_default_device())
 #else
     address = c_loc(a)
 #endif
   end function device_loc_i8
+
+  !> Pointer to the device copy of a mapped array, to be passed to a GPU-aware MPI library
+  function device_pointer(a, n) result(p)
+    integer(kind=c_int64_t), intent(in)       :: n
+    real(kind=c_double),     target           :: a(n)
+    real(kind=c_double), pointer, contiguous  :: p(:)
+    call c_f_pointer(device_loc_r8(a, n), p, (/ n /))
+  end function device_pointer
+
+  !> x = value (mapped array)
+  subroutine device_fill(n, value, x)
+    integer(kind=c_int64_t), intent(in)    :: n
+    real(kind=c_double),     intent(in)    :: value
+    real(kind=c_double),     intent(inout) :: x(n)
+    integer(kind=c_int64_t) :: i
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(tofrom: x)
+#endif
+    do i = 1, n
+      x(i) = value
+    enddo
+  end subroutine device_fill
 
   !> y = x (mapped arrays)
   subroutine device_copy(n, x, y)
@@ -183,5 +210,66 @@ module mod_device_arrays
       z(i) = x(i)/y(i)
     enddo
   end subroutine device_divide
+
+  !> y(offset_y+i) = x(index(offset_index+i)), i = 1..n (mapped arrays)
+  subroutine device_gather(n, n_index, offset_index, index, n_x, x, n_y, offset_y, y)
+    integer(kind=int_all),   intent(in)    :: n, n_index, offset_index, n_x, n_y, offset_y
+    integer(kind=int_all),   intent(in)    :: index(n_index)
+    real(kind=c_double),     intent(in)    :: x(n_x)
+    real(kind=c_double),     intent(inout) :: y(n_y)
+    integer(kind=int_all) :: i
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(to: index, x) map(tofrom: y)
+#else
+    !$omp parallel do
+#endif
+    do i = 1, n
+      y(offset_y+i) = x(index(offset_index+i))
+    enddo
+  end subroutine device_gather
+
+  !> y(index(i)) = x(i), i = 1..n (mapped arrays, no index occurs twice)
+  subroutine device_scatter(n, index, x, y)
+    integer(kind=int_all),   intent(in)    :: n
+    integer(kind=int_all),   intent(in)    :: index(n)
+    real(kind=c_double),     intent(in)    :: x(n)
+    real(kind=c_double),     intent(inout) :: y(n)
+    integer(kind=int_all) :: i
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(to: index, x) map(tofrom: y)
+#else
+    !$omp parallel do
+#endif
+    do i = 1, n
+      y(index(i)) = x(i)
+    enddo
+  end subroutine device_scatter
+
+  !> Sum of a mapped array over the MPI ranks; x is zero on ranks that do not contribute
+  subroutine device_sum_over_ranks(n, x, contributes, comm)
+    use mpi_mod
+    integer,             intent(in)    :: n
+    real(kind=c_double), intent(inout) :: x(n)
+    logical,             intent(in)    :: contributes
+    integer,             intent(in)    :: comm
+    integer :: n_mpi, ierr
+    real(kind=c_double), pointer, contiguous :: x_device(:)
+
+    call MPI_COMM_SIZE(comm, n_mpi, ierr)
+    if (n_mpi .eq. 1) return
+
+#if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
+    x_device => device_pointer(x, int(n,c_int64_t))
+    call MPI_AllReduce(MPI_IN_PLACE,x_device,n,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
+#else
+    if (contributes) then
+      call device_update_from(x, int(n,c_int64_t))
+    else
+      x(1:n) = 0.d0
+    endif
+    call MPI_AllReduce(MPI_IN_PLACE,x,n,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
+    call device_update_to(x, int(n,c_int64_t))
+#endif
+  end subroutine device_sum_over_ranks
 
 end module mod_device_arrays

@@ -29,6 +29,8 @@ contains
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
     use mod_simulation_data, only: type_MHD_SIM    
+    use iso_c_binding,     only: c_int64_t
+    use mod_device_arrays, only: device_enter, device_update_to
     
     implicit none
     
@@ -80,6 +82,15 @@ contains
                   .and. associated(pc%mat%val) .and. associated(pc%mat%irn) .and. associated(pc%mat%jcn)
     call MPI_Allreduce(values_only, values_only_all, 1, MPI_LOGICAL, MPI_LAND, a_mat%comm, ierr)
     values_only = values_only_all
+
+! --- Update of the values on the device
+    if (values_only .and. pc%matrix_on_device .and. a_mat%device_mapped) then
+      call update_pc_values_device(pc, a_mat)
+      deallocate(indx)
+      call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
+      if (pc%my_id.eq.0) write(*,'(A42,F6.2)') " Elapsed time updating preconditioner (s):",t1-t0
+      return
+    endif
 
 ! --- Allocate PC matrices
     if (.not.associated(pc%mat%val)) allocate(pc%mat%val(pc%mat%nnz))
@@ -258,6 +269,16 @@ contains
 
     endif ! .not. values_only
 
+! --- Copy the values to the device for solvers that read them there
+    if (pc%matrix_on_device) then
+      if (pc%mat%device_mapped) then
+        call device_update_to(pc%mat%val, int(pc%mat%nnz,c_int64_t))
+      else
+        call device_enter(pc%mat%val, int(pc%mat%nnz,c_int64_t), copy=.true.)
+        pc%mat%device_mapped = .true.
+      endif
+    endif
+
     call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
 !    write(*,*) "PC row range:", pc%my_id, minval(pc%mat%irn(1:pc%mat%nnz)), maxval(pc%mat%irn(1:pc%mat%nnz))
     if (pc%my_id.eq.0) write(*,'(A42,F6.2)') " Elapsed time updating preconditioner (s):",t1-t0
@@ -265,11 +286,113 @@ contains
 
   end subroutine update_pc_mat
 
+  !> Update the values of the PC matrix (pattern unchanged) without copies to the host. They are
+  !! only copied for the communication if the MPI library is not GPU-aware.
+  subroutine update_pc_values_device(pc, a_mat)
+    use iso_c_binding,     only: c_int64_t
+    use mpi_mod
+    use data_structure,    only: type_SP_MATRIX, type_PRECOND
+    use mod_device_arrays, only: device_enter, device_exit, device_gather, device_update_from, device_update_to, device_pointer
+
+    implicit none
+
+    type(type_PRECOND)    :: pc
+    type(type_SP_MATRIX)  :: a_mat
+
+    real*8,  allocatable  :: snd(:), rcv(:)
+    real*8,  pointer, contiguous :: snd_device(:), rcv_device(:)
+    integer, allocatable  :: snd_counts(:), snd_disp(:), rcv_counts(:), rcv_disp(:)
+    integer(kind=int_all) :: n_index, n_send, n_recv
+    integer               :: isplit, i_mpi, ierr
+
+    n_index = size(pc%send_index, kind=int_all)
+    call map_send_index(pc)
+
+    do isplit = 1, pc%nsplit
+
+      n_send = sum(int(pc%send_counts(isplit,1:pc%n_mpi), int_all))
+      n_recv = sum(int(pc%recv_counts(isplit,1:pc%n_mpi), int_all))
+
+      if (pc%n_mpi .eq. 1) then
+        call device_gather(n_send, n_index, pc%send_start(isplit), pc%send_index, a_mat%nnz, a_mat%val, &
+                           pc%mat%nnz, pc%recv_disp(isplit,1), pc%mat%val)
+        cycle
+      endif
+
+      ! --- The buffers have at least one entry
+      allocate(snd(n_send+1), rcv(n_recv+1))
+      call device_enter(snd, int(n_send+1,c_int64_t), copy=.false.)
+      call device_enter(rcv, int(n_recv+1,c_int64_t), copy=.false.)
+
+      call device_gather(n_send, n_index, pc%send_start(isplit), pc%send_index, a_mat%nnz, a_mat%val, n_send+Int1, Int0, snd)
+
+      snd_counts = pc%send_counts(isplit,1:pc%n_mpi); snd_disp = pc%send_disp(isplit,1:pc%n_mpi)
+      rcv_counts = pc%recv_counts(isplit,1:pc%n_mpi); rcv_disp = pc%splt_disp(isplit,1:pc%n_mpi)
+
+#ifdef USE_GPU_AWARE_MPI
+      snd_device => device_pointer(snd, int(n_send+1,c_int64_t))
+      rcv_device => device_pointer(rcv, int(n_recv+1,c_int64_t))
+      call MPI_Alltoallv(snd_device, snd_counts, snd_disp, MPI_DOUBLE_PRECISION, &
+                         rcv_device, rcv_counts, rcv_disp, MPI_DOUBLE_PRECISION, a_mat%comm, ierr)
+#else
+      call device_update_from(snd, int(n_send+1,c_int64_t))
+      call MPI_Alltoallv(snd, snd_counts, snd_disp, MPI_DOUBLE_PRECISION, rcv, rcv_counts, rcv_disp, MPI_DOUBLE_PRECISION, a_mat%comm, ierr)
+      call device_update_to(rcv, int(n_recv+1,c_int64_t))
+#endif
+
+      do i_mpi = 1, pc%n_mpi
+        call copy_section(int(rcv_counts(i_mpi),int_all), n_recv+Int1, int(rcv_disp(i_mpi),int_all), rcv, &
+                          pc%mat%nnz, pc%recv_disp(isplit,i_mpi), pc%mat%val)
+      enddo
+
+      call device_exit(snd, int(n_send+1,c_int64_t))
+      call device_exit(rcv, int(n_recv+1,c_int64_t))
+      deallocate(snd, rcv)
+
+    enddo
+
+  end subroutine update_pc_values_device
+
+  !> y(offset_y+i) = x(offset_x+i), i = 1..n (mapped arrays)
+  subroutine copy_section(n, n_x, offset_x, x, n_y, offset_y, y)
+    implicit none
+
+    integer(kind=int_all), intent(in)    :: n, n_x, offset_x, n_y, offset_y
+    real*8,                intent(in)    :: x(n_x)
+    real*8,                intent(inout) :: y(n_y)
+
+    integer(kind=int_all) :: i
+
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(to: x) map(tofrom: y)
+#else
+    !$omp parallel do
+#endif
+    do i = 1, n
+      y(offset_y+i) = x(offset_x+i)
+    enddo
+
+  end subroutine copy_section
+
+  !> Map the list of matrix entries sent to the PC matrices to the device
+  subroutine map_send_index(pc)
+    use iso_c_binding,     only: c_int64_t
+    use data_structure,    only: type_PRECOND
+    use mod_device_arrays, only: device_enter
+
+    implicit none
+
+    type(type_PRECOND) :: pc
+
+    if (pc%send_index_on_device) return
+    call device_enter(pc%send_index, size(pc%send_index, kind=c_int64_t), copy=.true.)
+    pc%send_index_on_device = .true.
+
+  end subroutine map_send_index
+
   !> Collect the global matrix values sent to the PC matrices in one communication split
   subroutine gather_matrix_values(pc, a_mat, send_offset, n_send, buffer)
-    use iso_c_binding,     only: c_int64_t
     use data_structure,    only: type_SP_MATRIX, type_PRECOND
-    use mod_device_arrays, only: device_enter
 
     implicit none
 
@@ -282,10 +405,7 @@ contains
 
 #ifdef USE_GPU
     if (a_mat%device_mapped) then
-      if (.not. pc%send_index_on_device) then
-        call device_enter(pc%send_index, size(pc%send_index, kind=c_int64_t), copy=.true.)
-        pc%send_index_on_device = .true.
-      endif
+      call map_send_index(pc)
       call gather_values(n_send, pc%send_index(send_offset+1:send_offset+n_send), a_mat%nnz, a_mat%val, .true., buffer)
       return
     endif

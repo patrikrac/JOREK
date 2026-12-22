@@ -334,6 +334,10 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 #if JOREK_MODEL == 183
   use mod_boundary_ndotB, only: init_boundary_ndotB, finalize_boundary_ndotB, check_sbc_settings
 #endif
+#ifdef USE_GPU
+  use mod_device_arrays, only: device_copy, device_sum_over_ranks
+  use iso_c_binding,     only: c_int64_t
+#endif
   use omp_lib
   implicit none
   
@@ -698,23 +702,25 @@ subroutine construct_matrix(mhd_sim, local_elms, n_local_elms, local_elms_groupe
 
   counts = a_mat%ng
 
-
-#ifdef USE_GPU
-  !!$omp target data use_device_addr(rhs_local, rhs_vec%val)
-  !$omp target update from(rhs_local)
-#endif 
-
   ! --- Add vacuum response (boundary integral) for free boundary computations. On the GPU, the matrix is on
   !     the device and the host copy of rhs_local is used.
   if ( freeboundary .and. ( sr%n_tor_sr /= 0 ) ) then
+#ifdef USE_GPU
+    !$omp target update from(rhs_local)
+#endif
     call vacuum_boundary_integral(my_id, bnd_node_list, node_list, bnd_elm_list, freeboundary_equil, &
                                   resistive_wall, my_ind_min, my_ind_max, rhs_local, tstep, index_now, a_mat)
+#ifdef USE_GPU
+    !$omp target update to(rhs_local)
+#endif
   endif
 
-  call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
 #ifdef USE_GPU
-  !!$omp end target data
-  !$omp target update to(rhs_vec%val)
+  ! --- The right-hand side is only valid on the device
+  call device_copy(int(a_mat%ng,c_int64_t), rhs_local, rhs_vec%val)
+  call device_sum_over_ranks(counts, rhs_vec%val, .true., comm)
+#else
+  call MPI_AllReduce(RHS_local,rhs_vec%val,counts,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
 #endif
 
   rhs_vec%n  = a_mat%ng

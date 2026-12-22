@@ -4,7 +4,7 @@
 !! a GPU-aware MPI library and its cuDSS communication layer (environment variable CUDSS_COMM_LIB).
 !!
 !! The local matrix rows are converted to CSR format once; later factorizations only update the
-!! values. The row ranges of the ranks must not overlap. Right-hand side and solution are stored
+!! values, on the device. The row ranges of the ranks must not overlap. Right-hand side and solution are stored
 !! on the first rank.
 module mod_cudss
 #ifdef USE_CUDSS
@@ -41,7 +41,7 @@ module mod_cudss
     integer(kind=c_int64_t), dimension(:), pointer :: row_start8 => Null()        !< same, 64 bit (if 32 bit are not sufficient)
     integer(kind=c_int),     dimension(:), pointer :: col_index => Null()         !< CSR column indices (zero-based, sorted within a row)
     real(kind=c_double),     dimension(:), pointer :: csr_val => Null()           !< CSR values
-    integer(kind=c_int64_t), dimension(:), pointer :: csr_pos => Null()           !< CSR position of each matrix entry
+    integer(kind=int_all),   dimension(:), pointer :: csr_pos => Null()           !< CSR position of each matrix entry
 
     real(kind=c_double),     dimension(:), pointer :: b => Null()                 !< right-hand side (device)
     real(kind=c_double),     dimension(:), pointer :: x => Null()                 !< solution (device)
@@ -55,6 +55,7 @@ module mod_cudss
     procedure :: solve_device       => cudss_solve_device
     procedure :: finalize           => cudss_finalize
     procedure :: pc_row_distributed => cudss_pc_row_distributed
+    procedure :: matrix_on_device   => cudss_matrix_on_device
   end type type_CUDSS_SOLVER
 
   private
@@ -109,8 +110,19 @@ module mod_cudss
   end function cudss_pc_row_distributed
 
 
-  !> Scale the matrix by columns and update its values on the device. The cuDSS instance and the
-  !! CSR structure are created on the first call.
+  !> The matrix values are read on the device
+  logical function cudss_matrix_on_device(self)
+    class(type_CUDSS_SOLVER), intent(in) :: self
+#ifdef USE_GPU
+    cudss_matrix_on_device = .true.
+#else
+    cudss_matrix_on_device = .false.
+#endif
+  end function cudss_matrix_on_device
+
+
+  !> Convert the matrix values to CSR order and scale them by columns, on the device. The cuDSS
+  !! instance and the CSR structure are created on the first call. The input matrix is not changed.
   subroutine cudss_prepare(self, a_mat, rhs_vec, tag)
     use mpi_mod
     implicit none
@@ -120,12 +132,9 @@ module mod_cudss
     type(type_RHS),           intent(inout) :: rhs_vec
     integer,                  intent(in)    :: tag
 
-    integer(kind=int_all)    :: k
     integer                  :: ierr
     logical                  :: changed, changed_any
     type(cudssStatus)        :: status
-
-    external :: scale_by_cols
 
     ! --- New cuDSS instance if the communicator has changed
     if (self%initialized .and. (a_mat%comm .ne. self%comm)) call cudss_finalize(self)
@@ -144,31 +153,95 @@ module mod_cudss
       endif
     endif
 
-    call scale_by_cols(a_mat)
-
     if (.not. self%structured) call cudss_set_structure(self, a_mat, tag)
-
-    if (self%my_id .eq. 0) then
-      do k = 1, a_mat%ng
-        self%solution_scaling(k) = a_mat%column_scaling(k)
-      enddo
-      call device_update_to(self%solution_scaling, self%n)
-    endif
 
     ! --- Values of the matrix in CSR order
     if (self%nnz_loc .gt. 0) then
-      !$omp parallel do private(k)
-      do k = 1, a_mat%nnz
-        self%csr_val(self%csr_pos(k)) = a_mat%val(k)
-      enddo
-      !$omp end parallel do
-      call device_update_to(self%csr_val, self%nnz_loc)
+      if (.not. a_mat%device_mapped) call device_enter(a_mat%val, self%nnz_loc, copy=.true.)
+      call device_scatter(a_mat%nnz, self%csr_pos, a_mat%val, self%csr_val)
+      if (.not. a_mat%device_mapped) call device_exit(a_mat%val, self%nnz_loc)
+    endif
+
+    ! --- Column scaling
+    call device_fill(self%n, 1.d-20, self%solution_scaling)
+    if (self%nnz_loc .gt. 0) call column_maximum(self%n, self%nnz_loc, self%col_index, self%csr_val, self%solution_scaling)
+    call maximum_over_ranks(int(self%n), self%n_mpi, self%solution_scaling, self%comm)
+
+    if (self%nnz_loc .gt. 0) then
+      call divide_columns(self%n, self%nnz_loc, self%col_index, self%solution_scaling, self%csr_val)
 
       status = cudssMatrixSetValues(self%mat_a, device_loc(self%csr_val, self%nnz_loc))
       call cudss_check(status, 'cudssMatrixSetValues')
     endif
 
   end subroutine cudss_prepare
+
+
+  !> scaling(j) = max(scaling(j), largest absolute value of the local entries in column j) (mapped arrays)
+  subroutine column_maximum(n, nnz, col_index, val, scaling)
+    integer(kind=c_int64_t), intent(in)    :: n, nnz
+    integer(kind=c_int),     intent(in)    :: col_index(nnz)
+    real(kind=c_double),     intent(in)    :: val(nnz)
+    real(kind=c_double),     intent(inout) :: scaling(n)
+
+    integer(kind=c_int64_t) :: j, k
+
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do private(j) map(to: col_index, val) map(tofrom: scaling)
+#else
+    !$omp parallel do private(j)
+#endif
+    do k = 1, nnz
+      j = col_index(k) + 1
+      !$omp atomic update
+      scaling(j) = max(scaling(j), abs(val(k)))
+    enddo
+
+  end subroutine column_maximum
+
+
+  !> Maximum of a mapped array over the MPI ranks
+  subroutine maximum_over_ranks(n, n_mpi, x, comm)
+    use mpi_mod
+    integer,             intent(in)    :: n, n_mpi, comm
+    real(kind=c_double), intent(inout) :: x(n)
+
+    integer :: ierr
+    real(kind=c_double), pointer, contiguous :: x_device(:)
+
+    if (n_mpi .eq. 1) return
+
+#if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
+    x_device => device_pointer(x, int(n,c_int64_t))
+    call MPI_AllReduce(MPI_IN_PLACE,x_device,n,MPI_DOUBLE_PRECISION,MPI_MAX,comm,ierr)
+#else
+    call device_update_from(x, int(n,c_int64_t))
+    call MPI_AllReduce(MPI_IN_PLACE,x,n,MPI_DOUBLE_PRECISION,MPI_MAX,comm,ierr)
+    call device_update_to(x, int(n,c_int64_t))
+#endif
+
+  end subroutine maximum_over_ranks
+
+
+  !> Divide each matrix entry by the scaling of its column (mapped arrays)
+  subroutine divide_columns(n, nnz, col_index, scaling, val)
+    integer(kind=c_int64_t), intent(in)    :: n, nnz
+    integer(kind=c_int),     intent(in)    :: col_index(nnz)
+    real(kind=c_double),     intent(in)    :: scaling(n)
+    real(kind=c_double),     intent(inout) :: val(nnz)
+
+    integer(kind=c_int64_t) :: k
+
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(to: col_index, scaling) map(tofrom: val)
+#else
+    !$omp parallel do
+#endif
+    do k = 1, nnz
+      val(k) = val(k)/scaling(col_index(k)+1)
+    enddo
+
+  end subroutine divide_columns
 
 
   !> Create the cuDSS instance (handle, settings, data) for the communicator comm
@@ -389,16 +462,15 @@ module mod_cudss
       endif
       call device_enter(self%col_index, self%nnz_loc, copy=.true.)
       call device_enter(self%csr_val,   self%nnz_loc, copy=.false.)
+      call device_enter(self%csr_pos,   self%nnz_loc, copy=.true.)
       col_index_d = device_loc(self%col_index, self%nnz_loc)
       csr_val_d   = device_loc(self%csr_val,   self%nnz_loc)
     endif
 
     if (self%my_id .eq. 0) then
-      allocate(self%b(self%n), self%solution_scaling(self%n))
+      allocate(self%b(self%n))
       self%b(1:self%n) = 0.d0
-      self%solution_scaling(1:self%n) = 1.d0
       call device_enter(self%b, self%n, copy=.true.)
-      call device_enter(self%solution_scaling, self%n, copy=.true.)
       b_d = device_loc(self%b, self%n)
     endif
     if ((self%my_id .eq. 0) .or. self%distributed) then
@@ -407,6 +479,9 @@ module mod_cudss
       call device_enter(self%x, self%n, copy=.true.)
       x_d = device_loc(self%x, self%n)
     endif
+
+    allocate(self%solution_scaling(self%n))
+    call device_enter(self%solution_scaling, self%n, copy=.false.)
 
     ! --- cuDSS objects
     status = cudssMatrixCreateCsr(self%mat_a, self%n, self%n, self%nnz_glob, row_start_d, col_index_d, csr_val_d, &
@@ -471,6 +546,7 @@ module mod_cudss
       deallocate(self%csr_val); self%csr_val => Null()
     endif
     if (associated(self%csr_pos)) then
+      call device_exit(self%csr_pos, self%nnz_loc)
       deallocate(self%csr_pos); self%csr_pos => Null()
     endif
     if (associated(self%b)) then
@@ -581,9 +657,10 @@ module mod_cudss
     ierr = cudaDeviceSynchronize()
 
     if (self%my_id .eq. 0) then
-      call device_update_from(self%x, self%n)
+      call device_divide(self%n, self%x, self%solution_scaling, self%b)
+      call device_update_from(self%b, self%n)
       do i = 1, self%n
-        rhs_vec%val(i) = self%x(i)/self%solution_scaling(i)
+        rhs_vec%val(i) = self%b(i)
       enddo
     endif
 

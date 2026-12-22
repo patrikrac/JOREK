@@ -52,6 +52,9 @@ module mod_newton_solver
     call a_mat%copy_to(a_matk)
     call node_list_save(mhd_sim%node_list, solver%newton%store_value, solver%newton%store_delta)
 
+#ifdef USE_GPU
+    !$omp target update from(rhs_vec%val(1:rhs_vec%n))
+#endif
     normRHSn = dnrm2(rhs_vec%n, rhs_vec%val, 1)
     normRHScurrent = normRHSn
 

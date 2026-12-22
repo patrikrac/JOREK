@@ -276,6 +276,8 @@ module data_structure
     integer(kind=int_all)                        :: nnz_pattern = -1              !< number of global matrix entries of the pattern
     logical                                      :: pattern_valid = .false.       !< irn and jcn of the PC matrix are set
     logical                                      :: send_index_on_device = .false. !< send_index is mapped to the device
+    logical                                      :: matrix_on_device = .false.    !< the solver reads the matrix values on the device
+    logical                                      :: vectors_on_device = .false.   !< rhs and row_index are mapped to the device
 
     logical                                      :: initialized = .false.
     logical                                      :: structured = .false.          !< flag indicating the allocation of PC matrix structure

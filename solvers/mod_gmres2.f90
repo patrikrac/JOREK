@@ -8,14 +8,15 @@ module mod_gmres2
   use mod_device_arrays
 
   private
-  public :: gmres2_driver
+  public :: gmres2_driver, prec_device
 contains
 
 !> solve a_mat x=b using iterative GMRES method with left preconditioning
 !!
 !! By default the vectors are stored on the host, and with solver%gpu only the matrix-vector product
-!! runs on the device. With solver%device_vectors all vectors stay on the device; without a GPU-aware
-!! MPI library (USE_GPU_AWARE_MPI) they are copied to the host for the MPI communication.
+!! runs on the device. With solver%device_vectors all vectors stay on the device, and x, b and the
+!! vectors of the preconditioner have to be mapped by the caller; without a GPU-aware MPI library
+!! (USE_GPU_AWARE_MPI) they are copied to the host for the MPI communication.
 subroutine gmres2_driver(a_mat,b,x,n,solver)
   use mod_sparse_data, only: type_SP_SOLVER
   use data_structure,  only: type_SP_MATRIX
@@ -38,7 +39,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   integer :: my_id, my_id_n, n_cpu, ierr
   integer :: MPI_GLOB, MPI_COMM_N
   integer :: n_local
-  integer(kind=c_int64_t) :: n8, n_pc8
+  integer(kind=c_int64_t) :: n8
 
   external :: dtrsv, daxpy
 
@@ -65,17 +66,12 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   givens_s(1:restart) = 0.
 
   ldh = restart+1
-  call kry_copy(.false., n, b, b_prec)
 
   if (on_device) then
-    ! --- Map the vectors and the preconditioner right-hand side to the device
-    n8    = n
-    n_pc8 = solver%pc%rhs%n
-    call device_enter(x,      n8, copy=.true.)
-    call device_enter(b_prec, n8, copy=.true.)
+    ! --- Allocate the work vectors on the device
+    n8 = n
+    call device_enter(b_prec, n8, copy=.false.)
     call device_enter(V,      n8*(restart+1), copy=.false.)
-    call device_enter(solver%pc%rhs%val,   n_pc8, copy=.false.)
-    call device_enter(solver%pc%row_index, n_pc8, copy=.true.)
 
     ! --- Number of rows and first row of each rank
     allocate(counts(n_cpu), displs(n_cpu))
@@ -90,6 +86,8 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
       call MPI_Abort(MPI_COMM_WORLD, 3, ierr)
     endif
   endif
+
+  call kry_copy(on_device, n, b, b_prec)
 
   ! --- b = M^-1 b ---
   if (on_device) then
@@ -221,13 +219,8 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   enddo
 
   if (on_device) then
-    ! --- Copy the solution to the host
-    call device_update_from(x, n8)
-    call device_exit(solver%pc%row_index, n_pc8)
-    call device_exit(solver%pc%rhs%val,   n_pc8)
     call device_exit(V,      n8*(restart+1))
     call device_exit(b_prec, n8)
-    call device_exit(x,      n8)
     deallocate(counts, displs)
   endif
 
@@ -302,7 +295,7 @@ end subroutine gmres2_driver
 
     call scatter_rows_device(n_pc, solver%pc%row_index, family_master, solver%pc%row_factor, solver%pc%rhs%val, n_glob, x)
 
-    call sum_over_ranks_device(n_glob, x, family_master, MPI_GLOB)
+    call device_sum_over_ranks(n_glob, x, family_master, MPI_GLOB)
 
   end subroutine prec_device
 
@@ -366,34 +359,6 @@ end subroutine gmres2_driver
   end subroutine scatter_rows_device
 
 
-!> Sum of a device vector over the MPI ranks; x is zero on ranks that do not contribute
-  subroutine sum_over_ranks_device(n, x, contributes, comm)
-    implicit none
-
-    integer,      intent(in)    :: n
-    real(kind=8), intent(inout) :: x(n)
-    logical,      intent(in)    :: contributes
-    integer,      intent(in)    :: comm
-
-    integer :: ierr
-
-#if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
-    !$omp target data use_device_addr(x)
-    call MPI_AllReduce(MPI_IN_PLACE,x,n,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
-    !$omp end target data
-#else
-    if (contributes) then
-      call device_update_from(x, int(n,c_int64_t))
-    else
-      x(1:n) = 0.d0
-    endif
-    call MPI_AllReduce(MPI_IN_PLACE,x,n,MPI_DOUBLE_PRECISION,MPI_SUM,comm,ierr)
-    call device_update_to(x, int(n,c_int64_t))
-#endif
-
-  end subroutine sum_over_ranks_device
-
-
 !> Matrix-vector product y = A x for vectors on the device (block CSR matrix)
   subroutine bcsr_matv_device(a_mat, n_glob, x, y, counts, displs)
     use data_structure,  only: type_SP_MATRIX
@@ -412,6 +377,7 @@ end subroutine gmres2_driver
     integer                           :: blocksize, blocksize2
     integer                           :: index_offset, n_local, n_local_block
     integer                           :: n_before, n_after
+    real(kind=8), pointer, contiguous :: y_device(:)
 
     call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
 
@@ -447,10 +413,11 @@ end subroutine gmres2_driver
       enddo
     enddo
 
+    if (size(counts) .eq. 1) return
+
 #if (defined USE_GPU) && (defined USE_GPU_AWARE_MPI)
-    !$omp target data use_device_addr(y)
-    call MPI_Allgatherv(MPI_IN_PLACE,0,MPI_DATATYPE_NULL,y,counts,displs,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
-    !$omp end target data
+    y_device => device_pointer(y, int(n_glob,c_int64_t))
+    call MPI_Allgatherv(MPI_IN_PLACE,0,MPI_DATATYPE_NULL,y_device,counts,displs,MPI_DOUBLE_PRECISION,a_mat%comm,ierr)
 #else
     ! --- Copy the local rows to the host and the received rows to the device
     n_before = index_offset
