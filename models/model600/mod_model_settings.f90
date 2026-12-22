@@ -62,9 +62,10 @@ integer, parameter :: n_var_impurities  = sum(merge( (/1/), (/0/), with_impuriti
 integer, parameter :: n_var_refluid     = sum(merge( (/1/), (/0/), with_refluid   )) !### not yet
 integer, parameter :: n_var_ext(n_mod_ext) = (/ n_var_TiTe, n_var_vpar, n_var_rho, n_var_neutrals,         &
   n_var_impurities, n_var_refluid /)
-integer, parameter :: n_var_ext_sum_3 = sum(n_var_ext(1:3))
-integer, parameter :: n_var_ext_sum_4 = sum(n_var_ext(1:4))
-integer, parameter :: n_var_ext_sum_5 = sum(n_var_ext(1:5))
+! (written out, since nvfortran evaluates sum(n_var_ext(1:3)) to 0 in constant expressions)
+integer, parameter :: n_var_ext_sum_3 = n_var_TiTe + n_var_vpar + n_var_rho
+integer, parameter :: n_var_ext_sum_4 = n_var_ext_sum_3 + n_var_neutrals
+integer, parameter :: n_var_ext_sum_5 = n_var_ext_sum_4 + n_var_impurities
 integer, parameter :: n_var = n_var_base + sum(n_var_ext) !< total number of variables
 integer, parameter :: n_eq_var = n_var
 integer, private :: i_var_index

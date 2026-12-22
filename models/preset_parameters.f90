@@ -680,6 +680,11 @@ subroutine preset_parameters
   use_pastix         = .false.              ! Use PASTIX solver
   use_strumpack      = .true.               ! Use STRUMPACK solver  
   use_wsmp           = .false.              ! Use WSMP solver (use with care, still in development!)
+  use_cudss          = .false.              ! Use cuDSS GPU solver for the time stepping system
+  cudss_matching     = .true.               ! Matching and scaling in cuDSS
+  cudss_hybrid_memory = .false.             ! cuDSS factors in host memory
+  cudss_distribute_matrix = .true.          ! cuDSS matrix input distributed by rows
+  gmres_device_vectors = .false.            ! GMRES vectors on the device
   
   use_mumps_eq       = .false.              ! Use MUMPS equilibrium solver
   use_pastix_eq      = .false.              ! Use PASTIX equilibrium solver

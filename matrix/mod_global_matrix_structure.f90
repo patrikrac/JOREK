@@ -48,6 +48,7 @@ subroutine global_matrix_structure(node_list, element_list, boundary_list, freeb
   n_tor_local = i_tor_max - i_tor_min + 1
   
   a_mat%block_size = n_tor_local*n_var
+  a_mat%pattern_valid = .false.   ! (irn/jcn are rewritten by the next construct_matrix)
   
   a_mat%i_tor_min = i_tor_min
   a_mat%i_tor_max = i_tor_max

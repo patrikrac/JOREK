@@ -1,7 +1,7 @@
 module mod_preconditioner
 
   private
-  public initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution
+  public initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution, map_pc_vectors
 
   contains
 
@@ -265,6 +265,22 @@ module mod_preconditioner
 
   end subroutine update_pc_rhs
   
+  !> Map the right-hand side vector of the preconditioner and its row indices to the device
+  subroutine map_pc_vectors(pc)
+    use iso_c_binding,     only: c_int64_t
+    use data_structure,    only: type_PRECOND
+    use mod_device_arrays, only: device_enter
+    implicit none
+
+    type(type_PRECOND) :: pc
+
+    if (pc%vectors_on_device) return
+    call device_enter(pc%rhs%val,   int(pc%rhs%n,c_int64_t), copy=.false.)
+    call device_enter(pc%row_index, int(pc%rhs%n,c_int64_t), copy=.true.)
+    pc%vectors_on_device = .true.
+
+  end subroutine map_pc_vectors
+
   !> Collect the solution vector from the individual mode groups
   subroutine gather_solution(pc,sol_vec)
     use data_structure, only: type_PRECOND, type_RHS
@@ -293,7 +309,9 @@ module mod_preconditioner
 
 !> Deallocate arrays and reset to the default values
   subroutine reset_preconditioner(pc)
-    use data_structure, only: type_PRECOND
+    use iso_c_binding,     only: c_int64_t
+    use data_structure,    only: type_PRECOND
+    use mod_device_arrays, only: device_exit
     implicit none
 
     type(type_PRECOND) :: pc !, pc_def
@@ -301,6 +319,16 @@ module mod_preconditioner
     if (pc%initialized) then
 
       if (pc%structured) then
+
+        if (pc%vectors_on_device) then
+          call device_exit(pc%rhs%val,   int(pc%rhs%n,c_int64_t))
+          call device_exit(pc%row_index, int(pc%rhs%n,c_int64_t))
+          pc%vectors_on_device = .false.
+        endif
+        if (pc%mat%device_mapped) then
+          call device_exit(pc%mat%val, int(pc%mat%nnz,c_int64_t))
+          pc%mat%device_mapped = .false.
+        endif
 
         deallocate(pc%rhs%val)
         pc%rhs%val => Null()

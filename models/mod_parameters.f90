@@ -5,6 +5,9 @@ use mod_model_settings
 
 implicit none
 
+! --- Kinds of toroidal derivatives in the plane matrices (see mod_elt_matrix_contract)
+integer, parameter :: n_kind     = 5   !< matrix terms: no d/dphi, d/dphi on trial, test, both, d2/dphi2 on trial
+integer, parameter :: n_kind_rhs = 2   !< right-hand-side terms: no d/dphi, d/dphi on the test function
 
 
 contains

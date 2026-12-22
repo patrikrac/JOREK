@@ -23,6 +23,9 @@ logical :: use_epf               = .false. !< use full anisotropic pressure tens
 logical :: use_kin_recomb_global = .false. !< whether recombination is required (has effect on both fluid and kinetic side)
 integer :: n_ics                 = 0       !< number of ics groups in the simulation
 integer :: ierr                            !< mpi error code
+
+! Used in point_coefficients (mod_elt_matrix_fft.f90), updated in gpu_update_phys_module
+!$omp declare target (use_ncs, use_ics, use_rep, use_epf, use_kin_recomb_global)
 contains
 
     

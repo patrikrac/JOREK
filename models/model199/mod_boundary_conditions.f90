@@ -34,6 +34,7 @@ contains
     use mod_integer_types
     use mod_assembly, only : boundary_conditions_add_one_entry, boundary_conditions_add_RHS
     use mod_node_indices
+    use nodes_elements, only: node_list_SoA, element_list_SoA
 #include "mod_parameters.h"
 
     implicit none
@@ -88,8 +89,10 @@ contains
 
 #ifdef USE_GPU
     !$omp target update to(group_start_idx(ib))
-    !$omp target teams distribute parallel do map(to: node_list%node, a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
-    !$omp                       private(ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
+    !$omp target teams distribute parallel do map(to: a_mat, a_mat%irn, a_mat%jcn, a_mat%val) &
+    !$omp                       map(to: node_list_SoA, node_list_SoA%index, node_list_SoA%boundary) &
+    !$omp                       map(to: element_list_SoA, element_list_SoA%vertex) &
+    !$omp                       private(zbig, ielm, iv, inode, k, index_tmp, index_node, kk, ll, iv_dir)
 #endif
     do i=1,  group_size(ib)
 
@@ -97,9 +100,9 @@ contains
 
        do iv=1, n_vertex_max
 
-          inode = element_list%element(ielm)%vertex(iv)
+          inode = element_list_SoA%vertex(ielm,iv)
 
-          if (node_list%node(inode)%boundary .ne. 0) then
+          if (node_list_SoA%boundary(inode) .ne. 0) then
 
              do in=a_mat%i_tor_min, a_mat%i_tor_max 
                if (keep_n0_const  .and.  in .eq. 1 ) then
@@ -111,7 +114,7 @@ contains
                 do k=1, n_var
 
                    !------------------------------------ the open field lines (in case of x-point grid)
-                   if ((node_list%node(inode)%boundary .eq. 1) .or. (node_list%node(inode)%boundary .eq. 3)) then
+                   if ((node_list_SoA%boundary(inode) .eq. 1) .or. (node_list_SoA%boundary(inode) .eq. 3)) then
 
                       if ((k .eq. 1) .or. (k .eq. 2) .or. (k .eq. 3) .or. &
                            (k .eq. 4) .or. (k .eq. 5) .or. (k .eq. 6) ) then
@@ -125,7 +128,7 @@ contains
                            do ll = 1,(n_order+1)/2
                              if ( (iv_dir .eq. 2) .and. (ll .gt. 1) ) cycle ! do only s-derivatives and node value
                              index_tmp = node_indices(kk,ll)
-                             index_node = node_list%node(inode)%index(index_tmp)
+                             index_node = node_list_SoA%index(index_tmp,inode)
                              call boundary_conditions_add_one_entry(                 &
                                     index_node, k, in, index_node, k, in,            &
                                     zbig, index_min, index_max, a_mat)
@@ -137,7 +140,7 @@ contains
                    endif
 
                    !------------------------------------ wall aligned with fluxsurface (in case of x-point grid)
-                   if ((node_list%node(inode)%boundary .eq. 2) .or. (node_list%node(inode)%boundary .eq. 3)) then
+                   if ((node_list_SoA%boundary(inode) .eq. 2) .or. (node_list_SoA%boundary(inode) .eq. 3)) then
 
                       if ( (.not. is_freebound(in,k)) ) then ! apply fixed boundary conditions where necessary
 
@@ -148,7 +151,7 @@ contains
                            do ll = 1,(n_order+1)/2
                              if ( (iv_dir .eq. 2) .and. (ll .gt. 1) ) cycle ! do only s-derivatives and node value
                              index_tmp = node_indices(kk,ll)
-                             index_node = node_list%node(inode)%index(index_tmp)
+                             index_node = node_list_SoA%index(index_tmp,inode)
                              call boundary_conditions_add_one_entry(                 &
                                     index_node, k, in, index_node, k, in,            &
                                     zbig, index_min, index_max, a_mat)

@@ -766,10 +766,6 @@ module vacuum_response
       if ( vacuum_debug) write(*,*) 'End of routine read_starwall_response.'
     end if
 
-#ifdef USE_GPU
-    !$omp target update to(sr)
-#endif
-
   end subroutine read_starwall_response
   
   
@@ -1246,10 +1242,7 @@ module vacuum_response
     end if  
     call MPI_BARRIER(MPI_COMM_WORLD, ierr)
 
-#ifdef USE_GPU
-    !$omp target enter data map(always, to: sr%i_tor) 
-    !$omp target update to(sr)
-#endif
+    call set_freebound_harmonics()
 
   end subroutine broadcast_starwall_response
   
@@ -1890,6 +1883,9 @@ module vacuum_response
   !! The magnetic field parallel to the interface (boundary of JOREK computational domain) is
   !! expressed by the STARWALL vacuum response in terms of the poloidal magnetic field at the
   !! interface (ideal and resistive wall) and the wall currents (resistive wall).
+  !!
+  !! GPU version: the integral is evaluated on the host. The matrix contributions are collected and added to
+  !! a_mat%val on the device; rhs_loc is the host copy.
   subroutine vacuum_boundary_integral(my_id, bnd_node_list, node_list,bnd_elm_list,               &
     freeboundary_equil, resistive_wall, index_min, index_max, rhs_loc, tstep, index_now, a_mat)
 
@@ -1932,8 +1928,7 @@ module vacuum_response
     type(type_bnd_element) :: bndelem_m     ! Boundary element corresponding to index m_bndelem
     integer  :: ms                          ! Gauss point index
     integer  :: m_plane                     ! Toroidal plane index
-    integer  :: sparsepos_jp, sparsepos_pp  ! Position of lhs contribution in the sparse matrix
-    integer  :: blockpos_jp, blockpos_pp    ! Position of respective block in sparse matrix
+    integer(kind=int_all) :: sparsepos_jp   ! Position of lhs contribution in the sparse matrix
     !   --- Test function related quantities
     integer  :: l_vertex, l_dof, l_dir, l_node, l_node_bnd, l_index, l_tor, l_row_j, l_row_psi
     real*8   :: l_size
@@ -1955,6 +1950,12 @@ module vacuum_response
     integer  :: ierr,i
     real*8, allocatable :: rhs_contrib_arr(:)
     real*8, allocatable :: diag_1(:)
+#ifdef USE_GPU
+    integer, allocatable :: row_vac(:)                   ! Position of a boundary dof in val_vac
+    integer  :: n_row_vac, n_col_vac, i_row_vac, i_col_vac
+    real*8,                allocatable :: val_vac(:,:)   ! Matrix contributions, (column, row)
+    integer(kind=int_all), allocatable :: pos_vac(:,:)   ! Their positions in the sparse matrix (0: not used)
+#endif
 
     if ( sr%n_tor_sr == 0 ) then
       write(*,*) 'Skipping vacuum_boundary_integral since sr%n_tor_sr==0.'
@@ -1963,7 +1964,9 @@ module vacuum_response
     
     if ( vacuum_debug ) t_elaps_start = MPI_WTIME()  ! for timing
 
+#ifndef USE_GPU
     if ( vacuum_debug ) write(*,*) my_id, 'Before:', sum(abs(rhs_loc)),sum(abs(a_mat%val))
+#endif
 
     ! --- Determine vectors of the psi and deltapsi boundary values.
     call det_psibnd_vec(bnd_node_list, node_list, psibnd_vec, dpsibnd_vec, psibnd_coils)
@@ -2010,6 +2013,30 @@ module vacuum_response
 #ifdef __GFORTRAN__
     wgauss_copy(1:4) = wgauss(1:4)
 #endif
+#ifdef USE_GPU
+    ! --- Boundary dofs this MPI proc is responsible for
+    allocate( row_vac(index_min:index_max) )
+    row_vac   = 0
+    n_row_vac = 0
+    do m_bndelem = 1, bnd_elm_list%n_bnd_elements
+      do l_vertex = 1, 2
+        do l_dof = 1, 2
+          l_node  = bnd_elm_list%bnd_element(m_bndelem)%vertex(l_vertex)
+          l_index = node_list%node(l_node)%index( bnd_elm_list%bnd_element(m_bndelem)%direction(l_vertex,l_dof) )
+          if ( (l_index < index_min) .or. (l_index > index_max) ) cycle
+          if ( row_vac(l_index) /= 0 ) cycle
+          n_row_vac = n_row_vac + 1
+          row_vac(l_index) = n_row_vac
+        end do
+      end do
+    end do
+    n_row_vac = n_row_vac * (a_mat%i_tor_max - a_mat%i_tor_min + 1)
+    n_col_vac = 2 * bnd_node_list%n_bnd_nodes * sr%n_tor_sr
+    allocate( val_vac(n_col_vac, n_row_vac), pos_vac(n_col_vac, n_row_vac) )
+    val_vac = 0.d0
+    pos_vac = 0
+#endif
+
     ! --- Sum over boundary elements
     !$omp parallel do                                                                                         &
     !$omp default(none)                                                                                       &    
@@ -2019,13 +2046,19 @@ module vacuum_response
 #ifdef __GFORTRAN__
     !$omp   wgauss_copy,                                                                                      &
 #endif
+#ifdef USE_GPU
+    !$omp   row_vac, val_vac, pos_vac,                                                                        &
+#endif
     !$omp   starwall_equil_coils,  Y_coils0,rhs_contrib_arr, resistive_wall) &
     !$omp private(m_bndelem, bndelem_m, x_s, y_s, l_vertex, l_dof, l_node,l_dir, l_node_bnd,                  &
     !$omp   l_index, l_size, l_tor, l_row_j, l_row_psi, ms, dA, m_plane,common_prefactor,                     &
     !$omp   testfunc_l, i_vertex, i_dof, i_node, i_dir, i_node_bnd, i_index, i_size, i_starwall,              &
     !$omp   i_tor, i_resp, i_resp_old, i_resp_0, basfunc_i, j_node_bnd, j_dof, j_node, j_dir,                 &
-    !$omp   j_index, j_starwall, j_tor, j_resp, j_col_psi, sparsepos_jp, sparsepos_pp,                        &
-    !$omp   amat_contrib, rhs_contrib, blockpos_jp, blockpos_pp, ierr     )                                   &
+#ifdef USE_GPU
+    !$omp   i_row_vac, i_col_vac,                                                                             &
+#endif
+    !$omp   j_index, j_starwall, j_tor, j_resp, j_col_psi, sparsepos_jp,                                      &
+    !$omp   amat_contrib, rhs_contrib, ierr     )                                                             &
     !$omp schedule(dynamic,1) collapse(4)
     L_MB: do m_bndelem = 1, bnd_elm_list%n_bnd_elements
 
@@ -2050,6 +2083,10 @@ module vacuum_response
             ! --- Determine the row in the main matrix.
             l_row_psi = det_row_col(l_index, var_psi, l_tor, a_mat%i_tor_min, a_mat%i_tor_max)
             l_row_j   = det_row_col(l_index, var_zj,  l_tor, a_mat%i_tor_min, a_mat%i_tor_max)
+#ifdef USE_GPU
+            i_row_vac = (row_vac(l_index) - 1) * (a_mat%i_tor_max - a_mat%i_tor_min + 1) &
+                      + l_tor - a_mat%i_tor_min + 1
+#endif
 
             ! --- Sum over boundary dofs at which response is calculated
             L_IV: do i_vertex = 1, 2 ! (loop over nodes in element m_bndelem)
@@ -2140,12 +2177,19 @@ module vacuum_response
                         ! --- Determine the position in the sparse matrix data structure
                         !     which corresponds to the matrix entry at  l_row_j, j_col_psi.
                         sparsepos_jp = det_sparse_pos(l_row_j,   j_col_psi, index_min, a_mat)
-                        sparsepos_pp = det_sparse_pos(l_row_psi, j_col_psi, index_min, a_mat)
 
                         ! --- Vacuum response contribution to the lhs of the current equation
                         amat_contrib = - common_prefactor * response_m_e(i_resp, j_resp)
+#ifdef USE_GPU
+                        i_col_vac = 2*(sr%n_tor_sr*(j_node_bnd-1) + j_starwall-1) + j_dof
+                        !$omp atomic write
+                        pos_vac(i_col_vac, i_row_vac) = sparsepos_jp
+                        !$omp atomic
+                        val_vac(i_col_vac, i_row_vac) = val_vac(i_col_vac, i_row_vac) + amat_contrib
+#else
                         !$omp atomic
                         a_mat%val(sparsepos_jp) = a_mat%val(sparsepos_jp) + amat_contrib
+#endif
 
                       end do L_JS
                     end do L_JD
@@ -2177,18 +2221,62 @@ module vacuum_response
     end do L_MB
     !$omp end parallel do
 
+#ifdef USE_GPU
+    if ( any(pos_vac < 0) ) then
+      write(*,*) my_id, 'ERROR in vacuum_boundary_integral: matrix entry not in the sparsity pattern'
+      stop
+    end if
+    if ( n_row_vac > 0 ) call add_vacuum_response_gpu(a_mat%val, a_mat%nnz, n_col_vac, n_row_vac, val_vac, pos_vac)
+#endif
+
     ! --- timing
     if ( vacuum_debug ) then
       t_elaps_end = MPI_WTIME()
       write(*,'(I4,A,F10.7,A)') my_id, '  Elapsed time vacuum_boundary_integral', t_elaps_end - t_elaps_start, ' s'
     end if
     
+#ifndef USE_GPU
     if ( vacuum_debug ) write(*,*) my_id, 'After:', sum(abs(rhs_loc)),sum(abs(a_mat%val))
+#endif
 
     if ( allocated(psibnd_vec ) ) deallocate( psibnd_vec  )
     if ( allocated(dpsibnd_vec) ) deallocate( dpsibnd_vec )
 
   end subroutine vacuum_boundary_integral
+
+
+
+#ifdef USE_GPU
+  !> Add the matrix contributions of the vacuum response on the device.
+  subroutine add_vacuum_response_gpu(val, nnz, n_col, n_row, val_vac, pos_vac)
+
+    use mod_integer_types
+
+    implicit none
+
+    ! --- Routine parameters
+    integer(kind=int_all), intent(in)    :: nnz
+    real*8,                intent(inout) :: val(nnz)               !< Matrix values (on the device)
+    integer,               intent(in)    :: n_col, n_row
+    real*8,                intent(in)    :: val_vac(n_col, n_row)  !< Contributions
+    integer(kind=int_all), intent(in)    :: pos_vac(n_col, n_row)  !< Positions in val (0: not used)
+
+    ! --- Local variables
+    integer :: i_col, i_row
+
+    ! Boundary nodes that belong to the same grid node share matrix entries
+    !$omp target teams distribute parallel do collapse(2) map(to: val_vac, pos_vac)
+    do i_row = 1, n_row
+      do i_col = 1, n_col
+        if (pos_vac(i_col, i_row) == 0) cycle
+        !$omp atomic
+        val(pos_vac(i_col, i_row)) = val(pos_vac(i_col, i_row)) + val_vac(i_col, i_row)
+      end do
+    end do
+    !$omp end target teams distribute parallel do
+
+  end subroutine add_vacuum_response_gpu
+#endif
   
   
 

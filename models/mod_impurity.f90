@@ -9,6 +9,7 @@ module mod_impurity
     use phys_module
     use mod_openadas
     use mod_coronal
+    use mod_impurity_tables, only: init_impurity_tables, gas_species, gas_other
 #include "mod_parameters.h"
 !use mod_parameters, only: with_impurities
 
@@ -74,6 +75,16 @@ module mod_impurity
         ! function of temperature assuming constant density
         if (my_id == 0) call output_coronal(imp_cor(i),i)
       end do
+
+      ! --- Tables for the weak form
+      call init_impurity_tables(imp_adas, imp_cor)
+
+      if (with_impurities .and. my_id == 0) then
+        if (gas_species(index_main_imp) == gas_other) then
+          write(*,*) '!! Gas type "', trim(imp_type(index_main_imp)), '" unknown (in the weak form and mod_injection_source.f90) !!'
+          write(*,*) '=> We assume the gas is D2.'
+        end if
+      end if
     end if
 
     if (allocated(xtime_radiation)) call tr_deallocate(xtime_radiation,"xtime_radiation",CAT_GRID)
@@ -85,9 +96,6 @@ module mod_impurity
     if (allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
     if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,nstep,"xtime_E_ion_power")
 
-#ifdef USE_GPU
-    !$omp target enter data map(always, to: imp_adas, imp_cor)
-#endif
 
   end subroutine init_imp_adas
 
@@ -103,6 +111,9 @@ module mod_impurity
     real*8              :: aux1, aux2
     integer             :: left, mid, right
     real*8              :: leftvalue, rightvalue
+#ifdef USE_GPU
+    !$omp declare target
+#endif
 
     if  ( .not. num_nimp_bg .or. nimp_bg_profile_type(i_imp) == 0 ) then
       ! Previous behavior, uniform density
@@ -249,15 +260,19 @@ module mod_impurity
       Lrad = 0.
       if (present(dLrad_dT)) dLrad_dT = 0.
     end if  
+#ifndef USE_GPU
     if (Lrad/=Lrad) then
       write(*,*) "WARNING: Lrad ", Lrad
       stop
     end if
+#endif
     if (present(dLrad_dT)) then
+#ifndef USE_GPU
       if (dLrad_dT/=dLrad_dT) then
         write(*,*) "WARNING: dLrad_dT ", dLrad_dT
         stop
       endif
+#endif
     end if
   end subroutine radiation_function_linear
 

@@ -290,10 +290,12 @@ integer                         :: iz
 p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
 dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
 
+#ifndef USE_GPU
 if (abs(sum(p)-1.)>1.d-3) then
 write(*,*) "WARNING: Interpolation returns non-unity total fractional abundance, probably approaching ADAS parameter boundary!"
 write(*,*) "sum(p)=",sum(p),", log10(T_e(K))=",temperature,", log10(n_e(m^-3))=",density
 endif
+#endif
 
 if (present(rad_out)) then
 rad_out = L2Dinterp(cor%density,cor%temperature,cor%Prad(:,:),density,temperature)
@@ -319,10 +321,12 @@ integer                         :: iz
 p = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z(:,:,:),density,temperature)
 dp_dT = L2D2interp(cor%density,cor%temperature,cor%n_Z+1,cor%Z_1T(:,:,:),density,temperature)
 
+#ifndef USE_GPU
 if (abs(sum(p)-1.)>1.d-3) then
 write(*,*) "WARNING: Interpolation returns non-unity total fractional abundance, probably approaching ADAS parameter boundary!"
 write(*,*) "sum(p)=",sum(p),", log10(T_e(K))=",temperature,", log10(n_e(m^-3))=",density
 endif
+#endif
 
 if (present(p_out))    p_out    = p/sum(p)
 if (present(p_Te_out)) p_Te_out = dp_dT/sum(p)

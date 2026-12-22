@@ -84,6 +84,8 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 wall_resistivity, wall_resistivity_fact,            &
                 bc_natural_open,                                    &
                 use_mumps, mumps_ordering,                          &
+                use_cudss, cudss_matching, cudss_hybrid_memory,     &
+                cudss_distribute_matrix, gmres_device_vectors,      &
                 use_BLR_compression, epsilon_BLR, just_in_time_BLR, &
                 use_pastix, use_murge, use_murge_element, use_wsmp, &
                 n_tor_fft_thresh, use_strumpack,                    &

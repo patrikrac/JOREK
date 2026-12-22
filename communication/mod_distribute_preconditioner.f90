@@ -29,6 +29,8 @@ contains
     use mod_integer_types
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
     use mod_simulation_data, only: type_MHD_SIM    
+    use iso_c_binding,     only: c_int64_t
+    use mod_device_arrays, only: device_enter, device_update_to
     
     implicit none
     
@@ -48,10 +50,12 @@ contains
     integer(kind=int_all), allocatable :: indx(:)
 
     logical                            :: distribute_row, distribute_col
+    logical                            :: values_only, values_only_all
+    integer(kind=int_all)              :: send_offset
 
     integer :: cc, cr
     real t0, t1
-    
+
     my_id   = pc%my_id
     n_mpi   = pc%n_mpi
 
@@ -73,91 +77,129 @@ contains
 
     if (.not.pc%structured) call set_pc_structure(pc,a_mat)
 
+! --- Only distribute the values if the pattern of the PC matrices is available (some solvers free irn and jcn)
+    values_only = pc%pattern_valid .and. (a_mat%nnz .eq. pc%nnz_pattern) &
+                  .and. associated(pc%mat%val) .and. associated(pc%mat%irn) .and. associated(pc%mat%jcn)
+    call MPI_Allreduce(values_only, values_only_all, 1, MPI_LOGICAL, MPI_LAND, a_mat%comm, ierr)
+    values_only = values_only_all
+
+! --- Update of the values on the device
+    if (values_only .and. pc%matrix_on_device .and. a_mat%device_mapped) then
+      call update_pc_values_device(pc, a_mat)
+      deallocate(indx)
+      call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
+      if (pc%my_id.eq.0) write(*,'(A42,F6.2)') " Elapsed time updating preconditioner (s):",t1-t0
+      return
+    endif
+
 ! --- Allocate PC matrices
     if (.not.associated(pc%mat%val)) allocate(pc%mat%val(pc%mat%nnz))
     if (.not.associated(pc%mat%irn)) allocate(pc%mat%irn(pc%mat%nnz))
     if (.not.associated(pc%mat%jcn)) allocate(pc%mat%jcn(pc%mat%nnz))
+
+! --- Global matrix entries sent by this rank
+    if (.not.associated(pc%send_index)) then
+      allocate(pc%send_start(pc%nsplit))
+      pc%send_start(1) = 0
+      do isplit = 2, pc%nsplit
+        pc%send_start(isplit) = pc%send_start(isplit-1) + sum(pc%send_counts(isplit-1,1:n_mpi))
+      enddo
+      allocate(pc%send_index(pc%send_start(pc%nsplit) + sum(pc%send_counts(pc%nsplit,1:n_mpi)) + 1))
+    endif
 
 ! --- Loop over communication splits
     do isplit = 1, pc%nsplit
 
       i0 = pc%istart(isplit); i1 = pc%ifinish(isplit)
 
-#ifdef USE_GPU
-      !$omp target update from(a_mat%val(i0:i1), a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
-#endif
-
       ibufsize = sum(pc%send_counts(isplit,1:n_mpi))
+      send_offset = pc%send_start(isplit)
 
       allocate(Asnd_buffer(ibufsize))
-      allocate(isnd_buffer(ibufsize))
-      allocate(jsnd_buffer(ibufsize))
 
-      call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
+      if (values_only) then
 
-    ! prepare data to be distributed from the current rank
-      indx(1) = 0 ! starting index for a particular destination rank
-      do i = 2, n_mpi
-        indx(i) = indx(i-1) + pc%send_counts(isplit,i-1)
-      enddo
-
-      if (pc%autodistribute_modes) then
-
-        do i = i0, i1
-          !i_loc = i - i0 + 1
-          n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1)/2
-          n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1)/2
-          if (n_i .eq. n_j) then
-            j = n_i + 1
-            ji = pc%rank_range(j)
-            if (distribute_row) then
-              nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
-            elseif (distribute_col) then
-              nr = pc%ranks_per_family(j)
-              ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
-            endif
-            indx(ji) = indx(ji) + 1
-            Asnd_buffer(indx(ji)) = a_mat%val(i)
-            isnd_buffer(indx(ji)) = a_mat%irn(i)
-            jsnd_buffer(indx(ji)) = a_mat%jcn(i)
-          endif
-        enddo
+        call gather_matrix_values(pc, a_mat, send_offset, ibufsize, Asnd_buffer)
 
       else
 
-  !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
-        do i = i0,i1
-          !i_loc = i - i0 + 1
-          n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
-          n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+#ifdef USE_GPU
+        ! irn and jcn are set on the host
+        !$omp target update from(a_mat%val(i0:i1))
+#endif
 
-          do j = 1, pc%n_mode_families
-            nm = pc%modes_per_family(j) ! number of modes per j-th family
-            do k = 1, nm
-              kmode = pc%mode_families_modes(j,k)
-              do l = 1, nm
-                lmode = pc%mode_families_modes(j,l)
-                if ((n_i.eq.kmode).and.(n_j.eq.lmode)) then
-                  ji = pc%rank_range(j)
-                  if (distribute_row) then
-                    nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%irn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
-                  elseif (distribute_col) then
-                    nr = pc%ranks_per_family(j)
-                    ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+        allocate(isnd_buffer(ibufsize))
+        allocate(jsnd_buffer(ibufsize))
+
+        call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
+
+        ! prepare data to be distributed from the current rank
+        indx(1) = 0 ! starting index for a particular destination rank
+        do i = 2, n_mpi
+          indx(i) = indx(i-1) + pc%send_counts(isplit,i-1)
+        enddo
+
+        if (pc%autodistribute_modes) then
+
+          do i = i0, i1
+            !i_loc = i - i0 + 1
+            n_i = (mod(a_mat%irn(i)-Int1,n_tor_int) + 1)/2
+            n_j = (mod(a_mat%jcn(i)-Int1,n_tor_int) + 1)/2
+            if (n_i .eq. n_j) then
+              j = n_i + 1
+              ji = pc%rank_range(j)
+              if (distribute_row) then
+                nr = pc%ranks_per_family(j)
+                ji =  ji + min((a_mat%irn(i)-Int1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+              elseif (distribute_col) then
+                nr = pc%ranks_per_family(j)
+                ji =  ji + min((a_mat%jcn(i)-Int1)/pc%n_per_rank(j), nr-1) ! column bin index for j-th family
+              endif
+              indx(ji) = indx(ji) + 1
+              Asnd_buffer(indx(ji)) = a_mat%val(i)
+              isnd_buffer(indx(ji)) = a_mat%irn(i)
+              jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+              pc%send_index(send_offset + indx(ji)) = i
+            endif
+          enddo
+
+        else
+
+          !$omp do private(i, j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j)
+          do i = i0,i1
+            !i_loc = i - i0 + 1
+            n_i = mod(a_mat%irn(i)-Int1,n_tor_int) + 1
+            n_j = mod(a_mat%jcn(i)-Int1,n_tor_int) + 1
+
+            do j = 1, pc%n_mode_families
+              nm = pc%modes_per_family(j) ! number of modes per j-th family
+              do k = 1, nm
+                kmode = pc%mode_families_modes(j,k)
+                do l = 1, nm
+                  lmode = pc%mode_families_modes(j,l)
+                  if ((n_i.eq.kmode).and.(n_j.eq.lmode)) then
+                    ji = pc%rank_range(j)
+                    if (distribute_row) then
+                      nr = pc%ranks_per_family(j)
+                      ji =  ji + min((a_mat%irn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    elseif (distribute_col) then
+                      nr = pc%ranks_per_family(j)
+                      ji =  ji + min((a_mat%jcn(i)-1)/pc%n_per_rank(j), nr-1) ! row bin index for j-th family
+                    endif
+                    indx(ji) = indx(ji) + 1
+                    Asnd_buffer(indx(ji)) = a_mat%val(i)
+                    isnd_buffer(indx(ji)) = a_mat%irn(i)
+                    jsnd_buffer(indx(ji)) = a_mat%jcn(i)
+                    pc%send_index(send_offset + indx(ji)) = i
                   endif
-                  indx(ji) = indx(ji) + 1
-                  Asnd_buffer(indx(ji)) = a_mat%val(i)
-                  isnd_buffer(indx(ji)) = a_mat%irn(i)
-                  jsnd_buffer(indx(ji)) = a_mat%jcn(i)
-                endif
+                enddo
               enddo
             enddo
           enddo
-        enddo
 
-      endif
+        endif
+
+      endif ! values_only
 
 
       allocate(Arcv_buffer(sum(pc%recv_counts(isplit,1:n_mpi))))
@@ -170,6 +212,8 @@ contains
       enddo
       deallocate(Arcv_buffer)
       deallocate(Asnd_buffer)
+
+      if (values_only) cycle
 
       allocate(ircv_buffer(sum(pc%recv_counts(isplit,1:n_mpi))))
       call mpi_alltoallv(isnd_buffer, pc%send_counts(isplit,1:n_mpi), pc%send_disp(isplit,1:n_mpi), MPI_INTEGER_ALL, &
@@ -198,25 +242,42 @@ contains
 
     deallocate(indx)
 
+    if (.not. values_only) then
+
 ! --- Change indices of the local matrices to local indices
 !$omp do private(i,j,n_i,n_j)
-    do i=1,pc%mat%nnz
-      n_i = mod(pc%mat%irn(i)-Int1,n_tor_int) + 1
-      do j=1, pc%mode_set_n
-        if (n_i.eq.pc%mode_set(j)) then
-          pc%mat%irn(i) = int((pc%mat%irn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
-          exit
-        endif
+      do i=1,pc%mat%nnz
+        n_i = mod(pc%mat%irn(i)-Int1,n_tor_int) + 1
+        do j=1, pc%mode_set_n
+          if (n_i.eq.pc%mode_set(j)) then
+            pc%mat%irn(i) = int((pc%mat%irn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
+            exit
+          endif
+        enddo
+
+        n_j = mod(pc%mat%jcn(i)-Int1,n_tor_int) + 1
+        do j=1, pc%mode_set_n
+          if (n_j.eq.pc%mode_set(j)) then
+            pc%mat%jcn(i) = int((pc%mat%jcn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
+            exit
+          endif
+        enddo
       enddo
 
-      n_j = mod(pc%mat%jcn(i)-Int1,n_tor_int) + 1
-      do j=1, pc%mode_set_n
-        if (n_j.eq.pc%mode_set(j)) then
-          pc%mat%jcn(i) = int((pc%mat%jcn(i)-Int1)/n_tor_int)*pc%mode_set_n + j
-          exit
-        endif
-      enddo
-    enddo
+      pc%pattern_valid = .true.
+      pc%nnz_pattern   = a_mat%nnz
+
+    endif ! .not. values_only
+
+! --- Copy the values to the device for solvers that read them there
+    if (pc%matrix_on_device) then
+      if (pc%mat%device_mapped) then
+        call device_update_to(pc%mat%val, int(pc%mat%nnz,c_int64_t))
+      else
+        call device_enter(pc%mat%val, int(pc%mat%nnz,c_int64_t), copy=.true.)
+        pc%mat%device_mapped = .true.
+      endif
+    endif
 
     call system_clock(count=cc, count_rate=cr); t1 =  real(cc)/cr
 !    write(*,*) "PC row range:", pc%my_id, minval(pc%mat%irn(1:pc%mat%nnz)), maxval(pc%mat%irn(1:pc%mat%nnz))
@@ -224,6 +285,163 @@ contains
     return
 
   end subroutine update_pc_mat
+
+  !> Update the values of the PC matrix (pattern unchanged) without copies to the host. They are
+  !! only copied for the communication if the MPI library is not GPU-aware.
+  subroutine update_pc_values_device(pc, a_mat)
+    use iso_c_binding,     only: c_int64_t
+    use mpi_mod
+    use data_structure,    only: type_SP_MATRIX, type_PRECOND
+    use mod_device_arrays, only: device_enter, device_exit, device_gather, device_update_from, device_update_to, device_pointer
+
+    implicit none
+
+    type(type_PRECOND)    :: pc
+    type(type_SP_MATRIX)  :: a_mat
+
+    real*8,  allocatable  :: snd(:), rcv(:)
+    real*8,  pointer, contiguous :: snd_device(:), rcv_device(:)
+    integer, allocatable  :: snd_counts(:), snd_disp(:), rcv_counts(:), rcv_disp(:)
+    integer(kind=int_all) :: n_index, n_send, n_recv
+    integer               :: isplit, i_mpi, ierr
+
+    n_index = size(pc%send_index, kind=int_all)
+    call map_send_index(pc)
+
+    do isplit = 1, pc%nsplit
+
+      n_send = sum(int(pc%send_counts(isplit,1:pc%n_mpi), int_all))
+      n_recv = sum(int(pc%recv_counts(isplit,1:pc%n_mpi), int_all))
+
+      if (pc%n_mpi .eq. 1) then
+        call device_gather(n_send, n_index, pc%send_start(isplit), pc%send_index, a_mat%nnz, a_mat%val, &
+                           pc%mat%nnz, pc%recv_disp(isplit,1), pc%mat%val)
+        cycle
+      endif
+
+      ! --- The buffers have at least one entry
+      allocate(snd(n_send+1), rcv(n_recv+1))
+      call device_enter(snd, int(n_send+1,c_int64_t), copy=.false.)
+      call device_enter(rcv, int(n_recv+1,c_int64_t), copy=.false.)
+
+      call device_gather(n_send, n_index, pc%send_start(isplit), pc%send_index, a_mat%nnz, a_mat%val, n_send+Int1, Int0, snd)
+
+      snd_counts = pc%send_counts(isplit,1:pc%n_mpi); snd_disp = pc%send_disp(isplit,1:pc%n_mpi)
+      rcv_counts = pc%recv_counts(isplit,1:pc%n_mpi); rcv_disp = pc%splt_disp(isplit,1:pc%n_mpi)
+
+#ifdef USE_GPU_AWARE_MPI
+      snd_device => device_pointer(snd, int(n_send+1,c_int64_t))
+      rcv_device => device_pointer(rcv, int(n_recv+1,c_int64_t))
+      call MPI_Alltoallv(snd_device, snd_counts, snd_disp, MPI_DOUBLE_PRECISION, &
+                         rcv_device, rcv_counts, rcv_disp, MPI_DOUBLE_PRECISION, a_mat%comm, ierr)
+#else
+      call device_update_from(snd, int(n_send+1,c_int64_t))
+      call MPI_Alltoallv(snd, snd_counts, snd_disp, MPI_DOUBLE_PRECISION, rcv, rcv_counts, rcv_disp, MPI_DOUBLE_PRECISION, a_mat%comm, ierr)
+      call device_update_to(rcv, int(n_recv+1,c_int64_t))
+#endif
+
+      do i_mpi = 1, pc%n_mpi
+        call copy_section(int(rcv_counts(i_mpi),int_all), n_recv+Int1, int(rcv_disp(i_mpi),int_all), rcv, &
+                          pc%mat%nnz, pc%recv_disp(isplit,i_mpi), pc%mat%val)
+      enddo
+
+      call device_exit(snd, int(n_send+1,c_int64_t))
+      call device_exit(rcv, int(n_recv+1,c_int64_t))
+      deallocate(snd, rcv)
+
+    enddo
+
+  end subroutine update_pc_values_device
+
+  !> y(offset_y+i) = x(offset_x+i), i = 1..n (mapped arrays)
+  subroutine copy_section(n, n_x, offset_x, x, n_y, offset_y, y)
+    implicit none
+
+    integer(kind=int_all), intent(in)    :: n, n_x, offset_x, n_y, offset_y
+    real*8,                intent(in)    :: x(n_x)
+    real*8,                intent(inout) :: y(n_y)
+
+    integer(kind=int_all) :: i
+
+#ifdef USE_GPU
+    !$omp target teams distribute parallel do map(to: x) map(tofrom: y)
+#else
+    !$omp parallel do
+#endif
+    do i = 1, n
+      y(offset_y+i) = x(offset_x+i)
+    enddo
+
+  end subroutine copy_section
+
+  !> Map the list of matrix entries sent to the PC matrices to the device
+  subroutine map_send_index(pc)
+    use iso_c_binding,     only: c_int64_t
+    use data_structure,    only: type_PRECOND
+    use mod_device_arrays, only: device_enter
+
+    implicit none
+
+    type(type_PRECOND) :: pc
+
+    if (pc%send_index_on_device) return
+    call device_enter(pc%send_index, size(pc%send_index, kind=c_int64_t), copy=.true.)
+    pc%send_index_on_device = .true.
+
+  end subroutine map_send_index
+
+  !> Collect the global matrix values sent to the PC matrices in one communication split
+  subroutine gather_matrix_values(pc, a_mat, send_offset, n_send, buffer)
+    use data_structure,    only: type_SP_MATRIX, type_PRECOND
+
+    implicit none
+
+    type(type_PRECOND)                 :: pc
+    type(type_SP_MATRIX)               :: a_mat
+    integer(kind=int_all), intent(in)  :: send_offset, n_send
+    real*8,                intent(out) :: buffer(n_send)
+
+    if (n_send .le. 0) return
+
+#ifdef USE_GPU
+    if (a_mat%device_mapped) then
+      call map_send_index(pc)
+      call gather_values(n_send, pc%send_index(send_offset+1:send_offset+n_send), a_mat%nnz, a_mat%val, .true., buffer)
+      return
+    endif
+#endif
+
+    call gather_values(n_send, pc%send_index(send_offset+1:send_offset+n_send), a_mat%nnz, a_mat%val, .false., buffer)
+
+  end subroutine gather_matrix_values
+
+  !> buffer(k) = val(index(k)) on the host or on the device (index and val are mapped)
+  subroutine gather_values(n_send, index, nnz, val, on_device, buffer)
+    implicit none
+
+    integer(kind=int_all), intent(in)  :: n_send, nnz
+    integer(kind=int_all), intent(in)  :: index(n_send)
+    real*8,                intent(in)  :: val(nnz)
+    logical,               intent(in)  :: on_device
+    real*8,                intent(out) :: buffer(n_send)
+
+    integer(kind=int_all) :: k
+
+    if (on_device) then
+#ifdef USE_GPU
+      !$omp target teams distribute parallel do map(to: index, val) map(from: buffer)
+      do k = 1, n_send
+        buffer(k) = val(index(k))
+      enddo
+#endif
+    else
+      !$omp parallel do
+      do k = 1, n_send
+        buffer(k) = val(index(k))
+      enddo
+    endif
+
+  end subroutine gather_values
 
   subroutine set_pc_structure(pc,a_mat)
     use mpi_mod
@@ -391,10 +609,7 @@ use mod_parameters, only: n_var
     integer                                           :: j, ji, nm, nr, k, kmode, l, lmode, n_i, n_j, ierr
     logical                                           :: distribute_row, distribute_col
 
-#ifdef USE_GPU
-      !$omp target update from(a_mat%irn(i0:i1), a_mat%jcn(i0:i1))
-#endif
-
+    ! irn and jcn are also valid on the host
     distribute_row = pc%mat%row_distributed.and.(.not.pc%mat%col_distributed)
     distribute_col = pc%mat%col_distributed.and.(.not.pc%mat%row_distributed)
 

@@ -15,25 +15,23 @@ module mod_sparse
     use mod_clock
     use data_structure, only: type_SP_MATRIX, type_PRECOND, type_RHS
     use mod_simulation_data, only: type_MHD_SIM
-    use mod_sparse_data, only: type_SP_SOLVER, mumps, pastix, strumpack
-    use mod_preconditioner, only: initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution
+    use mod_sparse_data, only: type_SP_SOLVER, library_name
+    use mod_preconditioner, only: initialize_preconditioner, reset_preconditioner, update_pc_rhs, gather_solution, map_pc_vectors
 #ifdef DIRECT_CONSTRUCTION
     use mod_direct_construction, only: update_pc_mat
 #else
     use mod_distribute_preconditioner, only: update_pc_mat
 #endif
-#ifdef USE_STRUMPACK
-    use mod_strumpack, only: spk_delete_factors
-#endif
 #ifdef USE_BICGSTAB
     use mod_bicgstab, only: bicgstab_driver
 #else
     !use mod_gmres, only: gmres_driver !< Legacy gmres_driver
-    use mod_gmres2, only: gmres2_driver
+    use mod_gmres2, only: gmres2_driver, prec_device
 #endif
     use matio_module, only: save_mat_h5
     use sorting_module, only : convert_sorting, set_block_csr_permutations
     use mpi_mod
+    use mod_device_arrays, only: device_enter, device_exit, device_copy, device_update_from
 #ifdef USE_GPU
     use omp_lib, only: omp_target_memcpy, omp_get_initial_device, omp_get_default_device, omp_target_is_present
 #endif
@@ -56,6 +54,8 @@ module mod_sparse
     real*8                   :: tsecond
     integer(kind=int_all)    :: i
     logical                  :: verbose = .false.
+    logical                  :: on_device                !< the vectors stay on the device
+    integer(kind=c_int64_t)  :: n8
     integer                  :: tag = -1   !< tag for log file output
     character(len=13)        :: fname
 
@@ -69,9 +69,6 @@ module mod_sparse
 
     integer                  :: cc, cr
     real                     :: tt1,tt0
-
-
-    external :: solve_mumps_all, solve_pastix_all, solve_strumpack_all
 
     call MPI_COMM_SIZE(a_mat%comm, n_mpi, ierr)
     call MPI_COMM_RANK(a_mat%comm, my_id, ierr)
@@ -89,6 +86,9 @@ module mod_sparse
 #ifdef USE_GPU
       device_id = omp_get_default_device()
 #endif
+
+    ! Direct solver for the full system or the preconditioner blocks
+    call solver%set_direct_solver()
 
     if (.not.solver%iterative) then
 
@@ -112,35 +112,19 @@ module mod_sparse
       endif
 #endif
 
-      if (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-        if (verbose) write(*,*) "Using MUMPS solver"
-        solver%mmss%equilibrium = solver%equilibrium
-        call solve_mumps_all(solver%mmss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-        if (verbose) write(*,*) "Using STRUMPACK solver"
-# ifdef USE_GPU
-        ! In the case of STRUMPACK the matrix is deallocated, but since it is renamed this only works here
+      if (verbose) write(*,*) "Using ", trim(library_name(solver%direct_library)), " solver"
+
+      if (solver%direct%takes_matrix_arrays()) then
+#ifdef USE_GPU
+        ! STRUMPACK and PaStiX deallocate the matrix arrays: remove the device copies first
         !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
+#endif
+        ! construct_matrix allocates the arrays again
         a_mat%allocated = .false.
-# endif
-        solver%spss%equilibrium = solver%equilibrium
-        call solve_strumpack_all(solver%spss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.pastix) then
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-        if (verbose) write(*,*) "Using PaStiX solver"
-# ifdef USE_GPU
-      ! In the case of STRUMPACK/pastix the matrix is deallocated, but since it is renamed this only works here
-      !$omp target exit data map(delete: a_mat%val(1:a_mat%nnz), a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz))
-# endif
-        solver%ptss%equilibrium = solver%equilibrium
-        solver%ptss%refine = .true.
-        call solve_pastix_all(solver%ptss, a_mat, rhs_vec, solver%solve_only, tag)
-#endif
       endif
+
+      solver%direct%refine = .true.
+      call solver%direct%solve_all(a_mat, rhs_vec, solver%solve_only, tag)
 
       do i=1,rhs_vec%n
         sol_vec%val(i) =  rhs_vec%val(i)
@@ -177,17 +161,15 @@ module mod_sparse
       if (.not.solver%pc%initialized) then
         call initialize_preconditioner(solver%pc,a_mat%comm)
         ! set whether to distribute pc matrix when constructing by communication
-        if (solver%library.eq.strumpack) solver%pc%mat%row_distributed = .true.
-#if (defined USE_PASTIX6)
-        if (solver%library.eq.pastix) solver%pc%mat%col_distributed = .true.
-#endif
+        if (solver%direct%pc_row_distributed()) solver%pc%mat%row_distributed = .true.
+        if (solver%direct%pc_col_distributed()) solver%pc%mat%col_distributed = .true.
+        solver%pc%matrix_on_device = solver%direct%matrix_on_device()
       endif
 
 ! Finding PC solution
       if (.not.solver%solve_only) then
-#ifdef USE_STRUMPACK
-        if ((solver%library.eq.strumpack).and.(solver%spss%analyzed)) call spk_delete_factors(solver%spss%sscp)
-#endif
+        ! free the old factors before the new matrix is built
+        call solver%direct%release_factors()
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_extract_0)
 #endif 
@@ -201,7 +183,21 @@ module mod_sparse
 #endif 
       endif
 
-      call update_pc_rhs(solver%pc,rhs_vec)
+#ifdef USE_BICGSTAB
+      on_device = .false.
+#else
+      on_device = solver%device_vectors
+#endif
+
+      if (on_device) then
+        ! --- rhs_vec is mapped by construct_matrix (rhs_vec%allocated) or here
+        n8 = rhs_vec%n
+        if (.not. rhs_vec%allocated) call device_enter(rhs_vec%val, n8, copy=.true.)
+        call device_enter(sol_vec%val, n8, copy=.false.)
+        call map_pc_vectors(solver%pc)
+      else
+        call update_pc_rhs(solver%pc,rhs_vec)
+      endif
 #ifdef SAVEMATRIX
       if (.not.solver%solve_only) then
         write(fname,'(A3,I2.2,A3)') "pc_",my_id,".h5"
@@ -214,18 +210,12 @@ module mod_sparse
 #ifdef USE_ADVANCED_TIMING
         call clck_time_barrier(t_pc_factor_0)
 #endif
-      if (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-        call solve_mumps_all(solver%mmss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-        call solve_strumpack_all(solver%spss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
-      elseif (solver%library.eq.pastix) then
-#if (defined USE_PASTIX) || (defined USE_PASTIX6)
-        call solve_pastix_all(solver%ptss, solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
-#endif
+      if (on_device) then
+        if (.not. solver%solve_only) call solver%direct%factorize_all(solver%pc%mat, solver%pc%rhs, tag)
+        call device_copy(n8, rhs_vec%val, sol_vec%val)
+        call prec_device(solver, sol_vec%val, int(sol_vec%n), a_mat%comm)
+      else
+        call solver%direct%solve_all(solver%pc%mat, solver%pc%rhs, solver%solve_only, tag)
       endif
 #ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_pc_factor_1); call clck_ldiff(t_pc_factor_0, t_pc_factor_1, t_pc_factor)
@@ -233,7 +223,7 @@ module mod_sparse
 
       call MPI_Barrier(a_mat%comm, ierr)
 
-      call gather_solution(solver%pc,sol_vec)
+      if (.not. on_device) call gather_solution(solver%pc,sol_vec)
 
 ! iterative part
       solver%iter_prev  = solver%iter_gmres
@@ -249,7 +239,9 @@ module mod_sparse
       endif
 
 # ifdef USE_GPU
-      !$omp target update from(rhs_vec%val)
+      if (.not. on_device) then
+        !$omp target update from(rhs_vec%val)
+      endif
 # endif
 
 # ifdef USE_ADVANCED_TIMING
@@ -262,7 +254,8 @@ module mod_sparse
 
 # ifdef USE_GPU
       if (solver%gpu .and. .not. a_mat%device_mapped) then
-            !$omp target enter data map(alloc: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
+            ! matrix built on the host: copy it to the device for the matrix-vector product
+            !$omp target enter data map(to: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 
       !$omp target data use_device_ptr(jcn, val, iptr) if(solver%gpu)
@@ -276,6 +269,13 @@ module mod_sparse
             !$omp target exit data map(delete: a_mat%irn(1:a_mat%nnz), a_mat%jcn(1:a_mat%nnz), a_mat%val(1:a_mat%nnz))
       endif
 # endif
+
+      if (on_device) then
+        ! --- Copy the solution to the host
+        call device_update_from(sol_vec%val, n8)
+        call device_exit(sol_vec%val, n8)
+        if (.not. rhs_vec%allocated) call device_exit(rhs_vec%val, n8)
+      endif
 
 # ifdef USE_ADVANCED_TIMING
       call clck_time_barrier(t_solve_tot_1); call clck_ldiff(t_solve_tot_0, t_solve_tot_1, t_solve_tot)

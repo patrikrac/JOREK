@@ -219,15 +219,6 @@ module mod_bicgstab
 !> apply preconditioner b = M\x
   subroutine prec(solver,x,b)
     use mod_sparse_data, only: type_SP_SOLVER
-#ifdef USE_STRUMPACK
-    use mod_strumpack, only: strumpack_solve
-#endif
-#ifdef USE_PASTIX
-    use mod_pastix, only: pastix_solve
-#endif
-#ifdef USE_MUMPS
-    use mod_mumps, only: mumps_solve
-#endif
     implicit none
 
     type(type_SP_SOLVER)         :: solver
@@ -243,19 +234,7 @@ module mod_bicgstab
     enddo
 
     !t1 = get_time()
-    if (solver%library.eq.strumpack) then
-#ifdef USE_STRUMPACK
-      call strumpack_solve(solver%spss, solver%pc%rhs)
-#endif
-    elseif (solver%library.eq.pastix) then
-#ifdef USE_PASTIX
-      call pastix_solve(solver%ptss, solver%pc%rhs)
-#endif
-    elseif (solver%library.eq.mumps) then
-#ifdef USE_MUMPS
-      call mumps_solve(solver%mmss, solver%pc%rhs)
-#endif
-    endif
+    call solver%direct%solve(solver%pc%rhs)
 
     !if (my_id_n.eq.0) write(*,*) my_id, "bicgstab pc solve time", get_time() - t1
 

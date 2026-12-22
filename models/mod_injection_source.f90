@@ -41,7 +41,7 @@ module mod_injection_source
   !  More details in the JOREK wiki or by asking A.Fil or E.Nardon
   !=================================================================================
 
-    use phys_module, only: imp_type
+    use mod_impurity_tables, only: gas_species, gas_Ar, gas_Ne
     use mod_source_shape, only: source_shape
 
     implicit none
@@ -50,7 +50,6 @@ module mod_injection_source
     integer:: n_gas                    ! = 2/(gamma-1) where gamma = heat capacity ratio of gas
     real*8 :: A_gas                    ! Atomic number of gas particles
     real*8 :: mass_gas                 ! Mass of a gas particles
-    real*8 :: mol_atom                 ! Number of atoms in a molecular
     real*8 :: ns_shape
     real*8 :: V_ns
     real*8 :: f_Nbar
@@ -98,41 +97,26 @@ module mod_injection_source
     real*8, intent(in)  :: source_volume ! numerically integrated gas source volume (if larger than 0.)
     integer, intent(in) :: i_main_imp
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
-    ! select case ( trim(imp_type(i_main_imp)) )
-    !   case('D2')
-    !     n_gas  = 5
-    !     A_gas  = 4.
-    !     mol_atom = 2.
-    !     mass_gas = A_gas*ATOMIC_MASS_UNIT
-    !     c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(7.d0/5.d0))
-    !   case('Ar')
-    !     n_gas  = 3
-    !     A_gas  = 40.
-    !     mol_atom = 1.
-    !     mass_gas = A_gas*ATOMIC_MASS_UNIT
-    !     c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(5.d0/3.d0))
-    !   case('Ne')
-    !     n_gas  = 3
-    !     A_gas  = 20.
-    !     mol_atom = 1.
-    !     mass_gas = A_gas*ATOMIC_MASS_UNIT
-    !     c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(5.d0/3.d0))
-    !   case default
-    !     write(*,*) '!! Gas type "', trim(imp_type(i_main_imp)), '" unknown (in mod_injection_source.f90) !!'
-    !     write(*,*) '=> We assume the gas is D2.'
-    !     n_gas  = 5
-    !     A_gas  = 4.
-    !     mol_atom = 2.
-    !     mass_gas = A_gas*MASS_PROTON
-    !     c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(7.d0/5.d0))
-    ! end select
-    n_gas  = 5
-    A_gas  = 4.
-    mol_atom = 2.
+    ! Unknown gases are treated as D2 (see the warning in init_imp_adas)
+    select case (gas_species(i_main_imp))
+      case (gas_Ar)
+        n_gas  = 3
+        A_gas  = 40.
+        c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(5.d0/3.d0))
+      case (gas_Ne)
+        n_gas  = 3
+        A_gas  = 20.
+        c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(5.d0/3.d0))
+      case default
+        n_gas  = 5
+        A_gas  = 4.
+        c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(7.d0/5.d0))
+    end select
     mass_gas = A_gas*ATOMIC_MASS_UNIT
-    c0_gas = sqrt(8.3145d0*293.d0/(A_gas*1.d-3)*(7.d0/5.d0))
 
     ! ===================================================================
     ! Parameters related to the spatial distribution of the gas source:
@@ -314,7 +298,9 @@ module mod_injection_source
     real*8     :: spi_vol_tmp !< Numerically integrated gas source volume
     real*8     :: spi_vol_tmp_drift
 
+#ifdef USE_GPU
     !$omp declare target
+#endif
 
     source_background_arr = 0.d0
     source_impurity_arr   = 0.d0
@@ -327,21 +313,18 @@ module mod_injection_source
 
     if (using_spi) then
 
-      if (JET_MGI .or. ASDEX_MGI) then
-        write(*,*) "WARNING: Using SPI, disabling MGI settings"
-        JET_MGI = .false.
-        ASDEX_MGI = .false.
-      end if
-
+      ! with SPI, the MGI settings are switched off in initialise_and_broadcast_parameters
       n_spi_begin = 1
 
       do i_inj = 1,n_inj
 
+#ifndef USE_GPU
         if (present(source_background_drift_arr) .or. present(source_impurity_drift_arr)) then
           if (drift_distance(i_inj) /= 0.d0 .and. i_main_imp/=0) then ! For non-pure D SPI
             write(*,*) 'WARNING: Do you really want to put <plasmoid teleportation> to non-pure D SPI?'
           end if
         end if
+#endif
 
         do i = 1,n_spi(i_inj)
           spi_i = n_spi_begin + i - 1
